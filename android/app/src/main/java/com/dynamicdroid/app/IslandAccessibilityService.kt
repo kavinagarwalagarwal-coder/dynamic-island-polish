@@ -1,5 +1,7 @@
 package com.dynamicdroid.app
 
+import android.os.Build
+
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
@@ -54,7 +56,7 @@ class IslandAccessibilityService : AccessibilityService() {
         // kind arrive at most every 500 ms and only the newest is kept, so a slow app still
         // settling (Settings, say) can hide the event of the app that opened after it.
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            if (event.windowChanges and APP_WINDOW_CHANGES != 0) activeAppPackage()?.let(::reportFront)
+            if (Build.VERSION.SDK_INT >= 28 && (event.windowChanges and APP_WINDOW_CHANGES != 0)) activeAppPackage()?.let(::reportFront)
             return
         }
         val pkg = event.packageName?.toString() ?: return

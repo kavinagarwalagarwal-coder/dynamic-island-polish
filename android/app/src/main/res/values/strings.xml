@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="accessibility_label">Dynamic Droid island</string>
     <string name="accessibility_description">Places the island above the status bar, uses app package names to detect app switches, and lets the volume keys show the volume island. Only the volume keys are checked; every other key passes through untouched. If you turn on hiding the phone\'s pop-ups, it also finds the system\'s pop-up for a notification the island is showing and swipes it into the shade; it looks only at System UI for that and nothing else on screen. If you turn on hiding during videos and photos, it checks the type and size of views in the app on screen (never their text) to tell when a video or photo fills the screen. Screen frames are captured only after you start Live Glass and approve Android\'s screen-sharing prompt; frames stay in memory and are not saved or sent.</string>
     <!-- Island -->

@@ -1,5 +1,7 @@
 package com.dynamicdroid.app
 
+import android.annotation.SuppressLint
+
 import android.content.Context
 import android.graphics.Bitmap
 import kotlin.math.roundToInt
@@ -658,8 +660,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val topS = Spring(baseTop, IslandMotion.SHAPE_K, 0.86f, 0.5f)
     private val centerS = Spring(resources.displayMetrics.widthPixels / 2f / fit.scale, IslandMotion.SHAPE_K, IslandMotion.FLUID_CENTER_DAMPING, 0.5f)
     // Content and gesture feedback
-    private val expandedA = Spring(0f, IslandMotion.CONTENT_IN_K, 1f, 0.004f)
-    private val compactA = Spring(0f, IslandMotion.CONTENT_IN_K, 1f, 0.004f)
+    private val expandedA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
+    private val compactA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
     // Stiffer press so the squish lands on the finger's first frame.
     private val pressS = Spring(1f, 760f, 0.76f, 0.0008f)
     private val stretchS = Spring(0f, 360f, 0.78f, 0.5f)
@@ -705,7 +707,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // Wake/unlock intro: 0 = hidden dot, 1 = fully present
     private val introS = Spring(1f, 160f, 0.7f, 0.002f)
     // Status-bar content of the idle pill
-    private val idleA = Spring(0f, IslandMotion.CONTENT_IN_K, 1f, 0.004f)
+    private val idleA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
     // 1 = shown, 0 = tucked away (fullscreen media)
     private val concealS = Spring(1f, 230f, 0.9f, 0.003f)
     // Sheen that sweeps across the pill once the intro lands
@@ -2251,7 +2253,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (a.mode == IslandMode.LIVE && a.scoreboard != null) { drawScoreCompact(canvas, a.scoreboard, alpha); return }
         val cy = rect.centerY()
         val s = dp(22f)
-        val l = rect.left + dp(7f)
+        val l = rect.left + dp(10f)
         // A new glyph or icon for the same activity replaces the old one with a small
         // scale-and-fade (Apple's symbol "replace"), never a hard swap.
         val swap = leadingSwap(a)
@@ -2371,11 +2373,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun drawMusicExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         if (showsDrive(a)) { drawMusicDrive(canvas, a, alpha, late); return }
-        val pad = dp(22f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val t = rect.top + pad
         val rr = rect.right - pad
-        val art = dp(58f)
+        val art = dp(56f)
         if (usesDots(a)) {
             // The record spins inside its ring of bouncing dots.
             advanceDots(a)
@@ -2513,10 +2515,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      * under it, and the trip (ETA, distance left) along the bottom.
      */
     private fun drawNavigationExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
-        val pad = dp(22f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val top = rect.top + dp(20f)
+        val top = rect.top + dp(16f)
         val arrow = dp(56f)
         val step = NavigationStep.parse(a.title, a.subtitle)
         val img = a.artwork
@@ -2623,10 +2625,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      */
     private fun drawLiveExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         a.scoreboard?.let { drawScoreExpanded(canvas, a, it, alpha, late); return }
-        val pad = dp(20f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val top = rect.top + dp(18f)
+        val top = rect.top + dp(16f)
         val tint = liveTint(a)
         val icon = dp(20f)
         val glyph = a.glyph
@@ -2750,7 +2752,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      */
     private fun drawScoreCompact(canvas: Canvas, b: Scoreboard, alpha: Int) {
         val cy = rect.centerY()
-        val d = min(dp(22f), rect.height() - dp(12f))
+        val d = min(dp(26f), rect.height() - dp(12f))
         val inset = (rect.height() - d) / 2f
         val l = rect.left + inset
         val r = rect.right - inset
@@ -2769,15 +2771,23 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun compactScore(canvas: Canvas, slot: String, b: Scoreboard, t: Scoreboard.Team, x: Float, room: Float, cy: Float,
                              alpha: Int, alignRight: Boolean) {
         if (room <= dp(8f)) return
-        val baseline = cy + dp(4.5f)
+        val baseline = cy + dp(4f)
         if (t.score.isBlank()) {
             val yet = context.getString(R.string.score_yet_to_bat)
             text(canvas, if (smallPaint.measureText(yet) <= room) yet else "–", x, baseline, room, smallPaint, GREY, alpha, alignRight)
             return
         }
         val a = scoreAlpha(b, t, alpha)
-        if (smallPaint.measureText(t.score) <= room) rolling(canvas, slot, t.score, x, baseline, smallPaint, cFg, a, alignRight)
-        else text(canvas, t.score, x, baseline, room, smallPaint, cFg, a, alignRight)
+        // Clean, prominent score like an iOS sports live activity: bold, readable, no clutter.
+        val scorePaint = smallPaint
+        val prevSize = scorePaint.textSize
+        val prevTypeface = scorePaint.typeface
+        scorePaint.textSize = dp(if (apple) 14f else 12.5f)
+        scorePaint.typeface = Typeface.DEFAULT_BOLD
+        if (scorePaint.measureText(t.score) <= room) rolling(canvas, slot, t.score, x, baseline, scorePaint, cFg, a, alignRight)
+        else text(canvas, t.score, x, baseline, room, scorePaint, cFg, a, alignRight)
+        scorePaint.textSize = prevSize
+        scorePaint.typeface = prevTypeface
     }
 
     /**
@@ -2786,7 +2796,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      * about the match.
      */
     private fun drawScoreExpanded(canvas: Canvas, a: LiveActivity, b: Scoreboard, alpha: Int, late: Int) {
-        val pad = dp(if (apple) 20f else 18f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
         val top = rect.top + dp(18f)
@@ -2911,11 +2921,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun drawMessageExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
-        val pad = dp(20f)
+        val pad = dp(16f)
         val l = rect.left + pad
-        val t = rect.top + dp(20f)
+        val t = rect.top + dp(16f)
         val rr = rect.right - pad
-        val av = dp(44f)
+        val av = dp(40f)
         drawAvatar(canvas, a, l, t, av, alpha)
         val tx = l + av + dp(12f)
         text(canvas, context.getString(R.string.island_now), rr, t + dp(11f), dp(40f), smallPaint, GREY, alpha, alignRight = true)
@@ -2956,15 +2966,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val callTint: Int get() = if (apple) AppStyle.GREEN else cMuted
 
     private fun drawCallExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
-        val pad = dp(20f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val av = dp(48f)
+        val av = dp(40f)
         val cy = rect.centerY()
         drawAvatar(canvas, a, l, cy - av / 2, av, alpha)
         val decline = findAction(a, "decline", "reject", "hang up", "end", "dismiss")
         val accept = findAction(a, "answer", "accept")
-        val btn = dp(44f)
+        val btn = dp(36f)
         var buttonsLeft = rr
         // iOS order: red decline on the left, green answer on the far right.
         for ((action, isDecline) in listOf(accept to false, decline to true)) {
@@ -2993,10 +3003,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun drawGenericExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
-        val pad = dp(20f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val s = dp(44f)
+        val s = dp(40f)
         val cy = rect.centerY()
         val img = a.artwork ?: a.appIcon
         if (img != null) drawImage(canvas, img, l, cy - s / 2, s, dp(12f), alpha)
@@ -3015,8 +3025,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun drawChargingExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val cy = rect.centerY()
-        val l = rect.left + dp(22f)
-        val rr = rect.right - dp(22f)
+        val l = rect.left + dp(16f)
+        val rr = rect.right - dp(16f)
         drawBolt(canvas, l + dp(9f), cy, dp(18f), withAlpha(cGreen, alpha))
         text(canvas, context.getString(R.string.island_charging), l + dp(26f), cy + dp(6f), dp(140f), titlePaint, Color.WHITE, alpha)
         // Battery pill
@@ -3432,10 +3442,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** The resting pill's card: the time, the date, the battery and quick buttons. */
     private fun drawHomeExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, later: Int) {
-        val pad = dp(22f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val top = rect.top + dp(18f)
+        val top = rect.top + dp(16f)
         fadeText(canvas, a, 0, a.title, l, top + dp(34f), rr - l - dp(90f), bigPaint.apply { textSize = dp(34f) }, Color.WHITE, alpha)
         bigPaint.textSize = dp(26f)
         fadeText(canvas, a, 1, a.subtitle, l, top + dp(56f), rr - l - dp(90f), bodyPaint,
@@ -3459,9 +3469,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      * The cover shows only while music is actually playing; pausing fades it back to black. A new
      * cover crossfades from the old one. All the blurring happens once per cover, off the frame path.
      */
+    @SuppressLint("WrongThread")
     private fun updateArtBackdrop(next: LiveActivity?) {
         val art = next?.takeIf { it.mode == IslandMode.MUSIC }?.artwork
-        val on = features.artworkBackdrop && art != null && next?.isPlaying == true
+        val on = features.artworkBackdrop && art != null && next.isPlaying
         if (art != null && art !== artSource && features.artworkBackdrop) {
             artSource = art
             val blurred = blurredCover(art)
@@ -3870,8 +3881,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Title and buttons; the ring and digits are drawn by drawTimerMorph. */
     private fun drawTimerExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
-        val l = rect.left + dp(20f)
-        val rr = rect.right - dp(20f)
+        val l = rect.left + dp(16f)
+        val rr = rect.right - dp(16f)
         fadeText(canvas, a, 0, a.title, l, rect.top + dp(27f), rr - l, titlePaint, Color.WHITE, alpha)
         val status = when {
             a.pausedTimerMs != null -> context.getString(R.string.timer_paused)

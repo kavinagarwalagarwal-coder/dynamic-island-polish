@@ -1,5 +1,7 @@
 package com.dynamicdroid.app
 
+import android.annotation.SuppressLint
+
 import android.Manifest
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
@@ -80,6 +82,7 @@ class DeviceMonitor(private val context: Context, private val onEvent: (LiveActi
         if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
         else intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
 
+    @SuppressLint("MissingPermission")
     private fun relevant(device: BluetoothDevice): Boolean = runCatching {
         when (device.bluetoothClass?.majorDeviceClass) {
             BluetoothClass.Device.Major.AUDIO_VIDEO, BluetoothClass.Device.Major.WEARABLE -> true
@@ -87,6 +90,7 @@ class DeviceMonitor(private val context: Context, private val onEvent: (LiveActi
         }
     }.getOrDefault(false)
 
+    @SuppressLint("MissingPermission")
     private fun displayName(device: BluetoothDevice): String = runCatching {
         (if (Build.VERSION.SDK_INT >= 30) device.alias else null) ?: device.name
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: context.getString(R.string.bluetooth_device)

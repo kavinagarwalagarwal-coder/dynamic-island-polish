@@ -1334,10 +1334,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val blur = glassWindow ?: return
         val window = glassDialog?.window ?: return
         if (active) {
-            window.setBackgroundBlurRadius((24f * resources.displayMetrics.density).toInt())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setBackgroundBlurRadius((24f * resources.displayMetrics.density).toInt())
             updateLiveGlassWindow()
         } else {
-            window.setBackgroundBlurRadius(0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setBackgroundBlurRadius(0)
             blur.visibility = View.INVISIBLE
             glassAppliedBounds.setEmpty()
         }
@@ -1349,7 +1349,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && wm != null && listener != null) {
             runCatching { wm.removeCrossWindowBlurEnabledListener(listener) }
         }
-        runCatching { glassDialog?.window?.setBackgroundBlurRadius(0) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { glassDialog?.window?.setBackgroundBlurRadius(0) }
         runCatching { glassDialog?.dismiss() }
         glassWindow = null
         glassDialog = null
@@ -1361,6 +1361,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     override fun onGlassFrame() = updateLiveGlassWindow()
 
     private fun updateLiveGlassWindow() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val view = island ?: return
         val blur = glassWindow ?: return
         val window = glassDialog?.window ?: return

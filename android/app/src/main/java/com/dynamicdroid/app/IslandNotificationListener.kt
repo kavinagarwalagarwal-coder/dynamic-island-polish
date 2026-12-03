@@ -324,7 +324,8 @@ class IslandNotificationListener : NotificationListenerService() {
     private fun isAlerting(sbn: StatusBarNotification): Boolean {
         val ranking = Ranking()
         if (!currentRanking.getRanking(sbn.key, ranking)) return true
-        return ranking.importance >= NotificationManager.IMPORTANCE_DEFAULT && !ranking.isSuspended
+        return ranking.importance >= NotificationManager.IMPORTANCE_DEFAULT &&
+            (Build.VERSION.SDK_INT < 28 || !ranking.isSuspended)
     }
 
     // ---------------------------------------------------------------- media
