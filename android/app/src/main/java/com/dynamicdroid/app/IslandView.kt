@@ -498,7 +498,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun compactHeight() = dp(features.compactHeightDp)
-    private fun bubbleDiameter() = compactHeight()
+    private fun bubbleDiameter() = if (apple) dp(36.67f) else compactHeight()
 
     private fun setDropTarget(target: Float) {
         if (target > 0f && dropS.target <= 0f) dropImpactArmed = !reduceMotion
