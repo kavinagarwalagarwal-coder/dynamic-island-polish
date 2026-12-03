@@ -162,10 +162,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun applyLook() {
         val face = if (apple) appleSemibold else NothingStyle.mono
         listOf(titlePaint, smallPaint, bigPaint, secondaryTimerPaint, digitPaint, statusPaint, scorePaint).forEach { it.typeface = face }
+        compactScorePaint.typeface = Typeface.DEFAULT_BOLD
         scorePaint.textSize = dp(if (apple) 26f else 22f)
         bodyPaint.typeface = if (apple) Typeface.DEFAULT else null
         // Apple's compact labels are 15pt; the monospace face was set smaller because it runs wide.
         smallPaint.textSize = dp(if (apple) 13f else 11.5f)
+        compactScorePaint.textSize = dp(if (apple) 14f else 12.5f)
         titlePaint.textSize = dp(if (apple) 16.5f else 16f)
         bodyPaint.textSize = dp(if (apple) 15f else 14f)
     }
@@ -730,6 +732,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(16f) }
     private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(14f) }
     private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(11.5f) }
+    // Dedicated paint for the compact cricket score so we never mutate shared paints.
+    private val compactScorePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textSize = dp(13f); fontFeatureSettings = "tnum" }
     private val bigPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(26f) }
     // Scoreboard runs: tabular figures, so a ticking score never shifts its neighbours.
     private val scorePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(24f); fontFeatureSettings = "tnum" }
@@ -2779,15 +2783,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         val a = scoreAlpha(b, t, alpha)
         // Clean, prominent score like an iOS sports live activity: bold, readable, no clutter.
-        val scorePaint = smallPaint
-        val prevSize = scorePaint.textSize
-        val prevTypeface = scorePaint.typeface
-        scorePaint.textSize = dp(if (apple) 14f else 12.5f)
-        scorePaint.typeface = Typeface.DEFAULT_BOLD
-        if (scorePaint.measureText(t.score) <= room) rolling(canvas, slot, t.score, x, baseline, scorePaint, cFg, a, alignRight)
-        else text(canvas, t.score, x, baseline, room, scorePaint, cFg, a, alignRight)
-        scorePaint.textSize = prevSize
-        scorePaint.typeface = prevTypeface
+        if (compactScorePaint.measureText(t.score) <= room) rolling(canvas, slot, t.score, x, baseline, compactScorePaint, cFg, a, alignRight)
+        else text(canvas, t.score, x, baseline, room, compactScorePaint, cFg, a, alignRight)
     }
 
     /**
