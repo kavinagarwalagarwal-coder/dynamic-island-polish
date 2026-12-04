@@ -2307,7 +2307,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
         }
         if (swap < 1f) canvas.restore()
-        val right = rect.right - dp(12f)
+        val right = rect.right - dp(10f)
         // Text on the right never runs in behind the camera (narrow "small island" pills too).
         val roomRight = cameraKeepOut()?.let { right - it.second }?.takeIf { it < rect.width() } ?: rect.width() / 2f - dp(24f)
         when (a.mode) {
@@ -2393,7 +2393,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
         } else drawArtwork(canvas, a, l, t, art, concentric(pad, art), alpha)
         musicArtHit.set(l - dp(6f), t - dp(6f), l + art + dp(6f), t + art + dp(6f))
-        val tx = l + art + dp(14f)
+        val tx = l + art + dp(12f)
         val waveW = dp(24f)
         if (usesDots(a)) cardDots.drawMeter(canvas, fillPaint, rr - waveW, t + dp(20f), waveW, dp(20f), 5, 7,
             userAccent ?: waveColor, waveS.value, alpha)
@@ -3880,14 +3880,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawTimerExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         val l = rect.left + dp(16f)
         val rr = rect.right - dp(16f)
-        fadeText(canvas, a, 0, a.title, l, rect.top + dp(27f), rr - l, titlePaint, Color.WHITE, alpha)
+        // iOS: 44x44 ring on the left, title + 22sp monospaced countdown on the right.
+        val ringCx = l + dp(22f)
+        val ringCy = rect.top + dp(16f) + dp(22f)
+        drawRing(canvas, ringCx, ringCy, dp(22f), dp(5f), timerFraction(a), alpha)
+        val tx = l + dp(44f) + dp(12f)
+        fadeText(canvas, a, 0, a.title, tx, rect.top + dp(27f), rr - tx, titlePaint, Color.WHITE, alpha)
         val status = when {
             a.pausedTimerMs != null -> context.getString(R.string.timer_paused)
             a.chronometerCountDown && a.clockMs() == 0L -> context.getString(R.string.timer_done)
             a.chronometerCountDown -> context.getString(R.string.timer_label)
             else -> context.getString(R.string.timer_stopwatch)
         }
-        text(canvas, status, l + dp(34f), rect.top + dp(64f), dp(76f), smallPaint,
+        text(canvas, status, tx, rect.top + dp(64f), dp(76f), smallPaint,
             if (showsTimerScene(a)) Color.argb(235, 255, 236, 214) else GREY, alpha)
         drawTimerActions(canvas, a, l, rect.top + dp(86f), rr, late)
     }
