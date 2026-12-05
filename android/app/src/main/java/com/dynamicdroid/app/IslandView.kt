@@ -653,6 +653,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         kick()
     }
 
+    /** False until the band has been shown once, so a new window does not fly it in. */
+    private var bandSettled = false
     private var sawStatusBar = false
     private var lastFullscreen: Boolean? = null
     private fun reportFullscreen(full: Boolean) {
@@ -903,6 +905,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         statusA.stiffness = if (bandIn) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
         statusIconsA.target = statusA.target
         statusIconsA.stiffness = if (bandIn) IslandMotion.CONTENT_IN_K * 0.8f else IslandMotion.CONTENT_OUT_K * 0.86f
+        // A freshly hosted window opens with the band already in place; only a card opening or
+        // closing after that flies it out and back.
+        if (bandIn && !bandSettled) { statusA.snap(1f); statusIconsA.snap(1f) }
         secondaryA.target = if (secondary != null && p == Presentation.COMPACT) 1f else 0f
         setDropTarget(secondaryA.target)
         val cluster = compactCluster()
@@ -910,7 +915,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         refreshContentDescription()
         // Mid-intro: the widen stage picks up the latest state itself.
         if (!absorb && SystemClock.uptimeMillis() < introHoldUntil) return
-        if (introS.value < 0.001f && introS.target == 0f) return
+        if (introS.value < 0.001f && introS.target == 0f) {
+            // Nothing to grow out of. A settled island still has to settle whatever this call
+            // just retargeted (the band's clock and icons, for one), so start the loop again.
+            if (springs.any { !it.isAtRest }) { settled = false; kick() }
+            return
+        }
         if (introHoldUntil == 0L && !sheenActive() && !isAbsorbing) restoreShapeSprings()
         presenceS.stiffness = 240f
         val spec = specFor(p, next)
@@ -1683,6 +1693,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     override fun onDetachedFromWindow() {
+        bandSettled = false
         sensors?.unregisterListener(tiltListener)
         tiltRegistered = false
         abortTouch()
@@ -1816,11 +1827,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             if (veilBottom > 1f && presence > 0.35f) {
                 drawStatusVeil(canvas, width / fit.scale, veilBottom, (255 * fade).toInt())
             }
-            // The readout is laid out against the resting pill, so it lines up exactly where a
-            // real status bar would; expanding flies it out, and it springs back on the way home.
-            val t = statusA.value.coerceIn(0f, 1f)
-            val c = statusIconsA.value.coerceIn(0f, 1f)
-            if (presence > 0.35f && (t > 0.01f || c > 0.01f)) drawStatusStrip(canvas, fade, t, c)
         }
         // Center is a spring, same as width/height, so idle (full-width) → compact (camera)
         // does not jump. Clamp so a wide pill cannot sit off-screen.
@@ -1894,6 +1900,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             // Nothing live. On a host with no band (in-app preview, or an overlay that sits
             // below the status bar) the resting pill carries the readout itself.
             if (features.idlePill && !onBand) drawStatus(canvas, bodyAlpha, idleA.value.coerceIn(0f, 1f))
+            drawBandReadout(canvas)
             canvas.restore(); if (dimmed) canvas.restore(); if (layered) canvas.restore(); return
         }
         drawOutline(canvas, a, r, bodyAlpha)
@@ -1976,6 +1983,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         drawCameraFade(canvas, bodyAlpha)
         if (absorb > 0.01f) drawAbsorb(canvas, absorb)
         canvas.restore()
+        // The readout is laid out against the resting pill and drawn last, so the opaque pill
+        // can never cover it; expanding flies it out and it springs back on the way home.
+        drawBandReadout(canvas)
         canvas.restore()
         if (dimmed) canvas.restore()
         if (layered) canvas.restore()
@@ -2189,6 +2199,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      * right edge, both centred on it. [t] and [c] are their fly-out springs (1 = in place,
      * 0 = flown out), so the time leads and the cluster trails by a few frames.
      */
+    private fun drawBandReadout(canvas: Canvas) {
+        if (!coverStatusBar || seeThrough() || landscape() || !features.idlePill) return
+        if (concealS.value.coerceIn(0f, 1f) <= 0.9f) return
+        val presence = presenceS.value.coerceIn(0f, 1f) * min(1f, introS.value * 2.5f)
+        val t = statusA.value.coerceIn(0f, 1f)
+        val c = statusIconsA.value.coerceIn(0f, 1f)
+        if ((t > 0.01f || c > 0.01f) && presence > 0.01f) {
+            bandSettled = true
+            drawStatusStrip(canvas, presence, t, c)
+        }
+    }
+
     private fun drawStatusStrip(canvas: Canvas, presence: Float, t: Float, c: Float) {
         val idle = specFor(Presentation.IDLE, null)
         val idleCx = IslandFit.center(width.toFloat() / fit.scale, idle.w, idle.cx, dp(4f))
