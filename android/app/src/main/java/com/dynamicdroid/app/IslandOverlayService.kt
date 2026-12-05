@@ -81,6 +81,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private val clearPlacementTest = Runnable { placementTest = null; render() }
     private var presentation = Presentation.COMPACT
     private var foregroundPkg: String? = null
+    /** Is the window in front the home screen? Only there does the wallpaper sit behind the band. */
+    private var frontHome = false
     private val keyboardPackages by lazy {
         runCatching { getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             .enabledInputMethodList.map { it.packageName }.toSet() }.getOrDefault(emptySet())
@@ -296,6 +298,13 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
     }
 
+    /** A new wallpaper: re-read the band that matches it. */
+    private val wallpaperReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            island?.refreshStatusVeil()
+        }
+    }
+
     private val wakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -379,6 +388,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             this, powerReceiver, IntentFilter(Intent.ACTION_POWER_CONNECTED), ContextCompat.RECEIVER_EXPORTED
         )
         ContextCompat.registerReceiver(
+            this, wallpaperReceiver, IntentFilter(Intent.ACTION_WALLPAPER_CHANGED), ContextCompat.RECEIVER_EXPORTED
+        )
+        ContextCompat.registerReceiver(
             this, wakeReceiver,
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -398,6 +410,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         IslandAccessibilityService.onForegroundPackage = { pkg ->
             if (pkg !in keyboardPackages) seenForeground = pkg
+            // Home or not comes from the window itself, not from the launchable-apps rule: the
+            // band has to go back to black over apps like Settings too.
+            val home = pkg in homePackages
+            if (home != frontHome) handler.post { frontHome = home; render() }
             if (foregroundQualifies(pkg)) watcher?.hint(pkg)
         }
         status = StatusMonitor(this) { info -> island?.applyStatus(info) }.also { it.start() }
@@ -468,6 +484,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         if (intent?.action == ACTION_WALLPAPER) {
             island?.applyWallpaper(WallpaperSkinStore.read(this), WallpaperSkinStore.image(this))
+            island?.refreshStatusVeil()
         }
         if (ongoing != null) startWatcher()
         return START_STICKY
@@ -480,6 +497,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private fun attachWindow(): Boolean {
         val a11y = IslandAccessibilityService.instance
         if (a11y == null && !Settings.canDrawOverlays(this)) return false
+        // Nothing has reported the front app yet (a restart on the home screen, say): ask.
+        if (foregroundPkg == null) foregroundPkg = a11y?.frontAppPackage()
+        frontHome = foregroundPkg in homePackages
         val host: Context = a11y ?: this
         val wm = host.getSystemService(WINDOW_SERVICE) as WindowManager
         windowManager = wm
@@ -488,6 +508,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             it.accessibilityHost = a11y != null
             // Only the accessibility overlay draws above the status bar; veil it there.
             it.coverStatusBar = a11y != null
+            it.refreshStatusVeil()
             it.applyFit(IslandPreferences.read(this))
             it.applyTheme(IslandPreferences.readTheme(this))
             it.applyWallpaper(WallpaperSkinStore.read(this), WallpaperSkinStore.image(this))
@@ -530,6 +551,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         attachTouchWindow(wm, host, type)
         view.hideForIntro()
         view.post { view.playIntro() }
+        // The status-band veil matches the wallpaper only over the home screen, so we must know
+        // which app is in front even while nothing is live.
+        startWatcher()
         return true
     }
 
@@ -643,6 +667,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         // Flying in from the app: the window briefly covers the screen (touch-through) for the card.
         val fly = absorb && features.appMorph
+        // Only over the home screen is the strip behind the band actually the wallpaper.
+        view.overHome = frontHome
         growWindow(view.windowSizeFor(a, p), fly)
         view.show(a?.let { appTint(this, it) }, p, fly)
         updateTouchWindow()

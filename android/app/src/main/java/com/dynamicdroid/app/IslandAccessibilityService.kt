@@ -143,6 +143,9 @@ class IslandAccessibilityService : AccessibilityService() {
             ?.root?.packageName?.toString()
     }.getOrNull()
 
+    /** The app in front right now, for anything that must catch up without waiting for an event. */
+    fun frontAppPackage(): String? = activeAppPackage()
+
     private fun reportFront(front: String) {
         if (front == SYSTEM_UI) return
         onForegroundPackage?.invoke(front)

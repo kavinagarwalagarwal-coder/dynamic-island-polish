@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import kotlin.math.roundToInt
 import android.graphics.BlurMaskFilter
 import android.graphics.Rect
@@ -95,6 +96,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // Accessibility overlays sit above the system status bar, so the real status bar can be
     // veiled to make the island's own mini status bar the only one on screen.
     var coverStatusBar = false
+    /** The home screen is in front, so the strip behind the island really is the wallpaper. */
+    var overHome = false
     private var statusBarHeight = 0f
     private var windowOriginY = 0f
     private var unsafeCutout = false
@@ -618,6 +621,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         typeface = NothingStyle.mono; textSize = v(15f); fontFeatureSettings = "tnum"
     }
     private val statusVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val statusVeilImagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val statusVeilMatrix = Matrix()
+    private var veilWallpaper: Bitmap? = null
+    private var veilLoading = false
+    // A light wallpaper needs dark glyphs on the band, the way iOS flips its status bar.
+    private var veilLight = false
+    private val statusFg: Int get() = if (veilLight) Color.BLACK else cFg
+    private val statusMuted: Int get() = if (veilLight) Color.argb(150, 0, 0, 0) else cMuted
+    private val statusOff: Int get() = if (veilLight) Color.argb(64, 0, 0, 0) else NothingStyle.line
     private fun v(x: Float) = x * resources.displayMetrics.density
 
     fun applyStatus(next: StatusInfo) {
@@ -714,6 +726,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val introS = Spring(1f, 160f, 0.7f, 0.002f)
     // Status-bar content of the idle pill
     private val idleA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
+    // The strip's own clock, network and battery. They stay on the band while the island rests
+    // or sits compact, and slide away as a card opens, leaving it clear.
+    private val statusA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
     // 1 = shown, 0 = tucked away (fullscreen media)
     private val concealS = Spring(1f, 230f, 0.9f, 0.003f)
     // Sheen that sweeps across the pill once the intro lands
@@ -722,7 +737,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var introHoldUntil = 0L
     private val introWiden = Runnable { widenIntro() }
     private val shapeSprings = listOf(widthS, heightS, radiusS, topS, centerS)
-    private val springs = listOf(widthS, heightS, radiusS, topS, centerS, expandedA, compactA, pressS, stretchS, absorbS, introS, idleA, concealS, secondaryA, timerFeedback, bubblePress, presenceS, bubbleCenterS, dropS, dropImpact, levelS, torchS, sliderStretchS, bubbleLevelS, musicBarS, barPulse, waveS, modeS, artA, artMix, fieldA, wobbleS, rippleS, tiltS)
+    private val springs = listOf(widthS, heightS, radiusS, topS, centerS, expandedA, compactA, pressS, stretchS, absorbS, introS, idleA, statusA, concealS, secondaryA, timerFeedback, bubblePress, presenceS, bubbleCenterS, dropS, dropImpact, levelS, torchS, sliderStretchS, bubbleLevelS, musicBarS, barPulse, waveS, modeS, artA, artMix, fieldA, wobbleS, rippleS, tiltS)
 
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private fun blend(a: Int, b: Int, t: Float): Int {
@@ -877,6 +892,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         presenceS.target = if (next != null || features.idlePill) 1f else 0f
         updateArtBackdrop(next)
         presentation = p
+        // Our status icons belong to the band, which the open card takes over.
+        statusA.target = if (p != Presentation.EXPANDED && features.idlePill) 1f else 0f
+        statusA.stiffness = if (statusA.target > 0f) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
         secondaryA.target = if (secondary != null && p == Presentation.COMPACT) 1f else 0f
         setDropTarget(secondaryA.target)
         val cluster = compactCluster()
@@ -1783,11 +1801,23 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val veilBottom = max(0f, statusBarHeight - windowOriginY) / fit.scale
             val presence = presenceS.value.coerceIn(0f, 1f)
             if (veilBottom > 1f && presence > 0.35f) {
-                statusVeilPaint.alpha = (255 * presence).toInt()
-                canvas.drawRect(0f, 0f, width / fit.scale, veilBottom, statusVeilPaint)
+                drawStatusVeil(canvas, width / fit.scale, veilBottom, (255 * presence).toInt())
             }
         }
         val a = activity ?: departingActivity
+        // Our own readout on that band: time on the left, network and battery on the right.
+        // While a resting pill or a compact card sits below it they stay put, then drift out
+        // to the edges and fade when the card opens into the island.
+        val strip = statusA.value.coerceIn(0f, 1f)
+        if (a != null && strip > 0.01f && coverStatusBar && features.idlePill && !seeThrough() && !landscape()) {
+            val idle = specFor(Presentation.IDLE, null)
+            val idleCx = IslandFit.center(width.toFloat() / fit.scale, idle.w, idle.cx, dp(4f))
+            val spread = (1f - strip) * dp(6f)
+            val stripAlpha = (255 * presenceS.value.coerceIn(0f, 1f) * strip * strip).toInt()
+            drawStatus(canvas, stripAlpha, 1f,
+                idleCx - idle.w / 2f - spread, idleCx + idle.w / 2f + spread,
+                baseTop + idle.h / 2f - spread * 0.6f)
+        }
         // Center is a spring, same as width/height, so idle (full-width) → compact (camera)
         // does not jump. Clamp so a wide pill cannot sit off-screen.
         val cx = IslandFit.center(
@@ -2150,16 +2180,168 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     /** Idle island as a status bar: time on the left, network and battery on the right. */
-    private fun drawStatus(canvas: Canvas, alpha: Int, t: Float) {
+    private fun drawStatus(canvas: Canvas, alpha: Int, t: Float,
+                           left: Float = rect.left, right: Float = rect.right, cy: Float = rect.centerY()) {
         val s = status
-        val cy = rect.centerY()
         // Glyphs drift in from the centre (where the camera is) as the pill widens.
         val inset = dp(13f) + (1f - t) * dp(10f)
         if (s.time.isNotEmpty()) {
-            statusPaint.color = withAlpha(cFg, alpha)
-            canvas.drawText(s.time, rect.left + inset, cy + statusPaint.textSize * 0.36f, statusPaint)
+            statusPaint.color = withAlpha(statusFg, alpha)
+            canvas.drawText(s.time, left + inset, cy + statusPaint.textSize * 0.36f, statusPaint)
         }
-        drawStatusCluster(canvas, rect.right - inset, cy, alpha)
+        drawStatusCluster(canvas, right - inset, cy, alpha)
+    }
+
+    /**
+     * The band over the phone's own status bar. On the home screen it is the wallpaper's top
+     * slice, so the strip reads as part of the wallpaper; over an app (where no wallpaper
+     * shows behind it) it falls back to the island's black.
+     */
+    private fun drawStatusVeil(canvas: Canvas, w: Float, h: Float, alpha: Int) {
+        val photo = veilWallpaper
+        if (!overHome || photo == null || photo.width <= 0) {
+            statusVeilPaint.alpha = alpha
+            canvas.drawRect(0f, 0f, w, h, statusVeilPaint)
+            return
+        }
+        // The cached copy is already centre-cropped to the screen, so its top edge is the strip's.
+        val k = w / photo.width
+        statusVeilMatrix.setScale(k, k)
+        statusVeilImagePaint.alpha = alpha
+        val save = canvas.save()
+        canvas.clipRect(0f, 0f, w, h)
+        canvas.drawBitmap(photo, statusVeilMatrix, statusVeilImagePaint)
+        canvas.restoreToCount(save)
+    }
+
+    /**
+     * Reads the phone's wallpaper once, shrunk to about two thirds of the screen, for the veil's
+     * band. Safe to call repeatedly: a running load is never started twice.
+     */
+    fun refreshStatusVeil() {
+        if (!coverStatusBar || veilLoading) return
+        veilLoading = true
+        val screen = resources.displayMetrics
+        Thread({
+            val band = runCatching { loadStatusVeil(screen.widthPixels, screen.heightPixels) }.getOrNull()
+            val light = band != null && runCatching { veilIsLight(band) }.getOrDefault(false)
+            post {
+                veilLoading = false
+                if (band == null) { veilLight = false; return@post }
+                if (!isAttachedToWindow) { band.recycle(); return@post }
+                veilWallpaper?.recycle()
+                veilWallpaper = band
+                veilLight = light
+                invalidate()
+            }
+        }, "status-veil").apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /** The screen's wallpaper, centre-cropped the way the launcher shows it, kept small: only the
+     * top strip is ever drawn from it. */
+    private fun loadStatusVeil(screenW: Int, screenH: Int): Bitmap? {
+        val w = (screenW * 0.7f).roundToInt().coerceIn(360, 1080)
+        val h = max(1, (w.toLong() * screenH / screenW).toInt())
+        // Dynamic Droid's own wallpaper keeps the photo it draws, so that band is exact.
+        WallpaperPhoto.load(context)?.let { return cropStatusVeil(it, w, h) }
+        val wm = android.app.WallpaperManager.getInstance(context)
+        val still = runCatching { wallpaperStill(wm, w) }.getOrNull()
+        if (still != null) {
+            val crop = cropStatusVeil(still, w, h)
+            still.recycle()
+            return crop
+        }
+        // Android keeps another app's wallpaper picture to itself (the file and the drawable are
+        // both withheld), so fall back to its colours: a dark band in the wallpaper's own hue.
+        val colors = runCatching { wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM) }.getOrNull()
+        val base = colors?.primaryColor?.toArgb() ?: return null
+        return statusVeilTint(base, w, h)
+    }
+
+    /** [src] laid out to cover [w]×[h] and centre-cropped, as the launcher shows a wallpaper. */
+    private fun cropStatusVeil(src: Bitmap, w: Int, h: Int): Bitmap? {
+        if (src.width <= 0 || src.height <= 0) return null
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val k = max(w / src.width.toFloat(), h / src.height.toFloat())
+        val iw = src.width * k
+        val ih = src.height * k
+        val l = (w - iw) / 2f
+        val t = (h - ih) / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        Canvas(out).drawBitmap(src, null, RectF(l, t, l + iw, t + ih), paint)
+        return out
+    }
+
+    /** Average brightness of the band, so its readout can turn dark on a light wallpaper. */
+    private fun veilIsLight(bitmap: Bitmap): Boolean {
+        val cols = 20
+        val rows = 6
+        val stepX = max(1, bitmap.width / cols)
+        val stepY = max(1, bitmap.height / 8)
+        var sum = 0.0
+        var n = 0
+        for (r in 0 until rows) for (c in 0 until cols) {
+            val x = min(bitmap.width - 1, c * stepX)
+            val y = min(bitmap.height - 1, r * stepY)
+            sum += ColorUtils.calculateLuminance(bitmap.getPixel(x, y))
+            n++
+        }
+        return n > 0 && sum / n > 0.55
+    }
+
+    /** A band in the wallpaper's own colour: the island's strip reads as part of it. */
+    private fun statusVeilTint(base: Int, w: Int, h: Int): Bitmap {
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val top = ColorUtils.blendARGB(base, Color.BLACK, 0.45f)
+        val bottom = ColorUtils.blendARGB(base, Color.BLACK, 0.62f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), top, bottom, Shader.TileMode.CLAMP)
+        }
+        Canvas(out).drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        return out
+    }
+
+    /**
+     * A still of the wallpaper. Android's own static wallpaper is an image wallpaper that keeps
+     * the picture on disk, so read that at a small sample; a true live wallpaper only offers its
+     * preview frame, which still beats a black band.
+     */
+    private fun wallpaperStill(wm: android.app.WallpaperManager, targetW: Int): Bitmap? {
+        runCatching {
+            // Two handles: reading the header leaves the first one at its end.
+            val bounds = wm.getWallpaperFile(android.app.WallpaperManager.FLAG_SYSTEM)?.use { file ->
+                BitmapFactory.Options().apply { inJustDecodeBounds = true }.also {
+                    BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, it)
+                }
+            }
+            if (bounds != null && bounds.outWidth > 0 && bounds.outHeight > 0) {
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= targetW) sample *= 2
+                wm.getWallpaperFile(android.app.WallpaperManager.FLAG_SYSTEM)?.use { file ->
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, opts)?.let { return it }
+                }
+            }
+        }
+        // Android draws its own static wallpapers as an image wallpaper, and the only picture of
+        // one an app may read is the wallpaper's preview thumbnail.
+        val thumb = runCatching { wm.wallpaperInfo?.loadThumbnail(context.packageManager) }.getOrNull()
+        drawableStill(thumb, targetW)?.let { return it }
+        return drawableStill(runCatching { wm.drawable }.getOrNull(), targetW)
+    }
+
+    /** A wallpaper picture painted small into a bitmap, so only the strip it feeds stays in memory. */
+    private fun drawableStill(drawable: android.graphics.drawable.Drawable?, targetW: Int): Bitmap? {
+        if (drawable == null) return null
+        val dw = drawable.intrinsicWidth
+        val dh = drawable.intrinsicHeight
+        if (dw <= 1 || dh <= 1) return null
+        val k = (targetW.toFloat() / dw).coerceIn(0.05f, 1f)
+        val bmp = Bitmap.createBitmap(max(1, (dw * k).roundToInt()), max(1, (dh * k).roundToInt()),
+            Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, bmp.width, bmp.height)
+        drawable.draw(Canvas(bmp))
+        return bmp
     }
 
     /**
@@ -2177,7 +2359,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             arcRect.set(l, cy - bh / 2f, l + bw, cy + bh / 2f)
             fillPaint.style = Paint.Style.STROKE
             fillPaint.strokeWidth = dp(1.2f)
-            fillPaint.color = withAlpha(cMuted, alpha)
+            fillPaint.color = withAlpha(statusMuted, alpha)
             canvas.drawRoundRect(arcRect, dp(3f), dp(3f), fillPaint)
             fillPaint.style = Paint.Style.FILL
             canvas.drawRoundRect(l + bw + dp(0.6f), cy - dp(2.2f), l + bw + dp(2f), cy + dp(2.2f), dp(1f), dp(1f), fillPaint)
@@ -2185,7 +2367,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val color = when {
                 s.charging -> accentSoft
                 s.battery <= 15 -> cRed
-                else -> cFg
+                else -> statusFg
             }
             fillPaint.color = withAlpha(color, alpha)
             val pad = dp(2.1f)
@@ -2200,11 +2382,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             for (i in 1..3) {
                 val rr = dp(3.2f) * i
                 val lit = s.bars >= i + 1 || (i == 1 && s.bars >= 0)
-                ringPaint.color = withAlpha(if (lit) cFg else NothingStyle.line, alpha)
+                ringPaint.color = withAlpha(if (lit) statusFg else statusOff, alpha)
                 arcRect.set(ox - rr, oy - rr, ox + rr, oy + rr)
                 canvas.drawArc(arcRect, 225f, 90f, false, ringPaint)
             }
-            fillPaint.color = withAlpha(cFg, alpha)
+            fillPaint.color = withAlpha(statusFg, alpha)
             canvas.drawCircle(ox, oy - dp(0.4f), dp(1.3f), fillPaint)
             right -= dp(24f)
         } else {
@@ -2212,13 +2394,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             for (i in 0 until 4) {
                 val l = right - (4 - i) * (bw + gap)
                 val bh = dp(3.5f) + i * dp(2.2f)
-                fillPaint.color = withAlpha(if (s.bars > i) cFg else NothingStyle.line, alpha)
+                fillPaint.color = withAlpha(if (s.bars > i) statusFg else statusOff, alpha)
                 canvas.drawRoundRect(l, cy + dp(5f) - bh, l + bw, cy + dp(5f), dp(1f), dp(1f), fillPaint)
             }
             right -= 4 * (bw + gap) + dp(7f)
         }
         if (withTime && s.time.isNotEmpty()) {
-            statusPaint.color = withAlpha(cFg, alpha)
+            statusPaint.color = withAlpha(statusFg, alpha)
             val w = statusPaint.measureText(s.time)
             canvas.drawText(s.time, right - w, cy + statusPaint.textSize * 0.36f, statusPaint)
             right -= w + dp(10f)
