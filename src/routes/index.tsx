@@ -8,8 +8,17 @@ import {
   Waves,
 } from "lucide-react";
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { IslandPlayground } from "@/components/island-playground";
 import { SiteHeader } from "@/components/site-header";
+
+/** Smoked obsidian glass, shared with the playground island. */
+const OBSIDIAN = {
+  backgroundColor: "rgba(4, 5, 4, 0.75)",
+  border: "1px solid rgba(255, 255, 255, 0.2)",
+  boxShadow:
+    "0 12px 30px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.05)",
+} as const;
 
 const featureCards = [
   {
@@ -138,24 +147,35 @@ function Index() {
               </span>
             </div>
             <div className="hero-static-island">
-              <div className="hero-camera" />
-              <div className="hero-island-event">
-                <span className="hero-mini-art">
-                  <i />
-                </span>
-                <span className="hero-mini-copy">
-                  <b>Night Drive</b>
-                  <small>Chromatics</small>
-                </span>
-                <span className="hero-wave">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              </div>
+              <LiquidGlass
+                radius={24}
+                bevelDepth={10}
+                frost={0.35}
+                tint={0.08}
+                aberration={3}
+                className="hero-island-glass"
+                contentClassName="hero-island-content"
+                style={OBSIDIAN}
+              >
+                <div className="hero-camera" />
+                <div className="hero-island-event">
+                  <span className="hero-mini-art">
+                    <i />
+                  </span>
+                  <span className="hero-mini-copy">
+                    <b>Night Drive</b>
+                    <small>Chromatics</small>
+                  </span>
+                  <span className="hero-wave">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                </div>
+              </LiquidGlass>
             </div>
             <div className="hero-clock">
               <span>Good evening</span>
@@ -193,6 +213,15 @@ function Index() {
             <div className="hero-home-indicator" />
           </div>
           <div className="hero-float-note note-left">
+            <LiquidGlass
+              radius={14}
+              bevelDepth={8}
+              frost={0.3}
+              tint={0.1}
+              aberration={2}
+              className="note-glass"
+              style={{ position: "absolute", inset: 0, zIndex: -1 }}
+            />
             <span className="note-spark">✳</span>
             <span>
               SPRING-DRIVEN
@@ -201,6 +230,15 @@ function Index() {
             </span>
           </div>
           <div className="hero-float-note note-right">
+            <LiquidGlass
+              radius={14}
+              bevelDepth={8}
+              frost={0.3}
+              tint={0.1}
+              aberration={2}
+              className="note-glass"
+              style={{ position: "absolute", inset: 0, zIndex: -1 }}
+            />
             <span className="note-pulse">
               <CircleDot aria-hidden="true" />
             </span>

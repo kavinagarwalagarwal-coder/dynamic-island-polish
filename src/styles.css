@@ -178,9 +178,25 @@ a:focus-visible {
   outline-offset: 4px;
 }
 .site-page {
+  position: relative;
+  isolation: isolate;
   min-height: 100vh;
   overflow: hidden;
   background: var(--dd-bg);
+}
+/* Ambient aurora behind everything: gives the glass something to refract. */
+.site-page::before {
+  content: "";
+  position: fixed;
+  inset: -12% -8%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(48% 42% at 16% 6%, rgba(199, 244, 105, 0.16), transparent 68%),
+    radial-gradient(44% 38% at 84% 10%, rgba(134, 116, 226, 0.2), transparent 70%),
+    radial-gradient(58% 46% at 46% 98%, rgba(74, 122, 128, 0.2), transparent 72%),
+    linear-gradient(180deg, rgba(10, 13, 11, 0) 40%, rgba(6, 8, 7, 0.7));
+  filter: blur(12px);
 }
 .site-header {
   position: relative;
@@ -530,25 +546,25 @@ a:focus-visible {
   border: 1px solid #fff;
   border-radius: 2px;
 }
+/* The shell only places the glass; the refraction lives on .hero-island-glass and keeps
+   a fixed size, so its displacement map is built once instead of every frame. */
 .hero-static-island {
   position: absolute;
   z-index: 3;
   top: 7px;
   left: 50%;
+  width: 193px;
+  transform: translateX(-50%);
+}
+.hero-island-glass {
+  width: 100%;
+}
+.hero-island-content {
+  position: relative;
   display: flex;
   align-items: center;
-  width: 148px;
   min-height: 44px;
-  margin: 0;
-  transform: translateX(-50%);
   padding: 4px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 24px;
-  background: #050605;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.015),
-    0 10px 26px rgba(0, 0, 0, 0.32);
-  animation: island-grow 5s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
 }
 .hero-camera {
   position: absolute;
@@ -787,11 +803,7 @@ a:focus-visible {
   align-items: center;
   gap: 10px;
   padding: 11px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 13px;
-  background: rgba(20, 24, 21, 0.78);
-  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(16px);
   color: #858e83;
   font-family: var(--dd-mono);
   font-size: 7px;
@@ -930,10 +942,13 @@ a:focus-visible {
 }
 .playground-shell {
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 22px;
-  background: #101310;
-  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.2);
+  background: rgba(16, 19, 16, 0.72);
+  box-shadow:
+    0 30px 70px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(20px) saturate(1.25);
 }
 .playground-controls {
   position: relative;
@@ -946,7 +961,18 @@ a:focus-visible {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.015);
 }
+.choice-glass {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+}
+.choice-glass-surface {
+  width: 100%;
+  height: 100%;
+}
 .demo-choice {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -958,10 +984,12 @@ a:focus-visible {
   color: #818981;
   cursor: pointer;
   font-size: 10px;
-  transition:
-    color 0.2s ease,
-    background 0.2s ease,
-    border-color 0.2s ease;
+  transition: color 0.2s ease;
+}
+.demo-choice > svg,
+.demo-choice > span:not(.choice-glass) {
+  position: relative;
+  z-index: 1;
 }
 .demo-choice svg {
   width: 13px;
@@ -971,9 +999,10 @@ a:focus-visible {
   color: var(--dd-ink);
 }
 .demo-choice.is-active {
-  border-color: rgba(199, 244, 105, 0.36);
-  background: rgba(199, 244, 105, 0.08);
   color: var(--dd-lime);
+}
+.demo-choice.is-active > svg {
+  filter: drop-shadow(0 0 6px rgba(199, 244, 105, 0.45));
 }
 .playground-stage {
   position: relative;
@@ -984,6 +1013,27 @@ a:focus-visible {
   background:
     radial-gradient(ellipse at 50% 54%, rgba(121, 147, 81, 0.15), transparent 43%),
     linear-gradient(145deg, #101512, #101310 56%, #141415);
+}
+.stage-ambient {
+  position: absolute;
+  width: 330px;
+  height: 330px;
+  border-radius: 50%;
+  filter: blur(64px);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.stage-ambient-one {
+  top: 6%;
+  left: 9%;
+  background: rgba(199, 244, 105, 0.22);
+  animation: ambient-drift 9s ease-in-out infinite alternate;
+}
+.stage-ambient-two {
+  right: 7%;
+  bottom: 4%;
+  background: rgba(136, 120, 232, 0.26);
+  animation: ambient-drift 11s ease-in-out infinite alternate-reverse;
 }
 .playground-stage::before {
   content: "";
@@ -1128,7 +1178,6 @@ a:focus-visible {
   width: max-content;
   max-width: calc(100% - 20px);
   transform: translateX(-50%);
-  animation: island-enter 0.72s cubic-bezier(0.2, 0.85, 0.24, 1.2) both;
 }
 .playground-stage[data-mode="split"] .demo-island-wrap {
   left: calc(50% - 22px);
@@ -1139,26 +1188,27 @@ a:focus-visible {
 .motion-paused .call-wave i {
   animation-play-state: paused !important;
 }
+/* The shell is only a layout box now: width changes are springs, and every surface and
+   edge highlight belongs to the Liquid Glass layer inside it. */
 .demo-island {
+  display: block;
+  min-width: 156px;
+  max-width: 245px;
+  color: #f6f7f3;
+}
+.island-glass-content {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 156px;
-  max-width: 245px;
   min-height: 46px;
   padding: 6px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  border-radius: 28px;
-  background: #050605;
-  box-shadow:
-    0 12px 30px rgba(0, 0, 0, 0.38),
-    inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  color: #f6f7f3;
-  transition:
-    width 0.42s cubic-bezier(0.2, 0.8, 0.2, 1),
-    min-height 0.4s ease,
-    border-radius 0.4s ease;
-  animation: island-settle 4.8s ease-in-out 0.8s infinite;
+}
+.island-swap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 .demo-island.mode-timer,
 .demo-island.mode-volume {
@@ -1172,9 +1222,10 @@ a:focus-visible {
   width: 180px;
   min-width: 180px;
   max-width: 180px;
+}
+.demo-island.mode-split .island-glass-content {
   min-height: 36px;
   padding: 3px 7px;
-  animation: liquid-island-flow 0.86s cubic-bezier(0.2, 0.8, 0.25, 1.05) both;
 }
 .demo-island.mode-handoff {
   min-width: 214px;
@@ -1233,18 +1284,20 @@ a:focus-visible {
 }
 .island-copy strong {
   overflow: hidden;
-  color: #f4f5ef;
+  color: #ffffff;
   font-size: 9px;
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .island-copy small {
   overflow: hidden;
-  color: #969b91;
+  color: rgba(255, 255, 255, 0.65);
   font-size: 7px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .waveform {
   display: flex;
@@ -1422,7 +1475,6 @@ a:focus-visible {
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.025),
     0 8px 20px rgba(0, 0, 0, 0.34);
-  animation: split-drop-arrive 0.78s cubic-bezier(0.2, 0.8, 0.25, 1.05) both;
 }
 .floating-bubble::before {
   content: "";
@@ -1482,21 +1534,16 @@ a:focus-visible {
   z-index: 3;
   top: 60%;
   left: 50%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
   width: 190px;
-  padding: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 15px;
-  background: rgba(15, 18, 15, 0.92);
-  box-shadow:
-    0 14px 30px rgba(0, 0, 0, 0.36),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: white;
   transform: translate(-50%, -50%);
   animation: handoff-card 3.2s cubic-bezier(0.3, 0.7, 0.25, 1) infinite;
-  backdrop-filter: blur(12px);
+}
+.card-glass-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
 }
 .handoff-card-art {
   display: grid;
@@ -3084,6 +3131,23 @@ a:focus-visible {
     justify-content: center;
   }
 }
+/* Liquid Glass conventions -------------------------------------------------
+ * Numbers never jitter and every icon is drawn at one stroke weight. */
+.timer-digits,
+.volume-value,
+.hero-clock strong,
+.hero-mini-copy,
+.mock-status,
+.floating-bubble span,
+.stage-caption,
+.playback-label,
+.handoff-card small {
+  font-variant-numeric: tabular-nums;
+}
+svg.lucide {
+  stroke-width: 1.75;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
