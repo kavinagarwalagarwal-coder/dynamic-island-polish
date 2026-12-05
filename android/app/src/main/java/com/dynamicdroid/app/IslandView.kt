@@ -625,11 +625,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val statusVeilMatrix = Matrix()
     private var veilWallpaper: Bitmap? = null
     private var veilLoading = false
-    // A light wallpaper needs dark glyphs on the band, the way iOS flips its status bar.
+    // A light wallpaper needs dark glyphs on the band, the way iOS flips its status bar. Over an
+    // app there is no wallpaper behind the band, so it is black and the glyphs stay light.
     private var veilLight = false
-    private val statusFg: Int get() = if (veilLight) Color.BLACK else cFg
-    private val statusMuted: Int get() = if (veilLight) Color.argb(150, 0, 0, 0) else cMuted
-    private val statusOff: Int get() = if (veilLight) Color.argb(64, 0, 0, 0) else NothingStyle.line
+    private val bandIsLight: Boolean get() = veilLight && overHome && veilWallpaper != null
+    private val statusFg: Int get() = if (bandIsLight) Color.BLACK else cFg
+    private val statusMuted: Int get() = if (bandIsLight) Color.argb(150, 0, 0, 0) else cMuted
+    private val statusOff: Int get() = if (bandIsLight) Color.argb(64, 0, 0, 0) else NothingStyle.line
     private fun v(x: Float) = x * resources.displayMetrics.density
 
     fun applyStatus(next: StatusInfo) {
@@ -727,8 +729,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // Status-bar content of the idle pill
     private val idleA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
     // The strip's own clock, network and battery. They stay on the band while the island rests
-    // or sits compact, and slide away as a card opens, leaving it clear.
+    // or sits compact, and slide away as a card opens, leaving it clear. The time leads and the
+    // cluster follows a hair behind, so the two fly out together instead of as one block.
     private val statusA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
+    private val statusIconsA = Spring(0f, IslandMotion.CONTENT_IN_K, 0.92f, 0.004f)
     // 1 = shown, 0 = tucked away (fullscreen media)
     private val concealS = Spring(1f, 230f, 0.9f, 0.003f)
     // Sheen that sweeps across the pill once the intro lands
@@ -737,7 +741,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var introHoldUntil = 0L
     private val introWiden = Runnable { widenIntro() }
     private val shapeSprings = listOf(widthS, heightS, radiusS, topS, centerS)
-    private val springs = listOf(widthS, heightS, radiusS, topS, centerS, expandedA, compactA, pressS, stretchS, absorbS, introS, idleA, statusA, concealS, secondaryA, timerFeedback, bubblePress, presenceS, bubbleCenterS, dropS, dropImpact, levelS, torchS, sliderStretchS, bubbleLevelS, musicBarS, barPulse, waveS, modeS, artA, artMix, fieldA, wobbleS, rippleS, tiltS)
+    private val springs = listOf(widthS, heightS, radiusS, topS, centerS, expandedA, compactA, pressS, stretchS, absorbS, introS, idleA, statusA, statusIconsA, concealS, secondaryA, timerFeedback, bubblePress, presenceS, bubbleCenterS, dropS, dropImpact, levelS, torchS, sliderStretchS, bubbleLevelS, musicBarS, barPulse, waveS, modeS, artA, artMix, fieldA, wobbleS, rippleS, tiltS)
 
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private fun blend(a: Int, b: Int, t: Float): Int {
@@ -892,9 +896,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         presenceS.target = if (next != null || features.idlePill) 1f else 0f
         updateArtBackdrop(next)
         presentation = p
-        // Our status icons belong to the band, which the open card takes over.
-        statusA.target = if (p != Presentation.EXPANDED && features.idlePill) 1f else 0f
-        statusA.stiffness = if (statusA.target > 0f) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
+        // Our status icons belong to the band, which the open card takes over. Both fly on
+        // springs, so a tap mid-flight catches them instead of restarting a tween.
+        val bandIn = p != Presentation.EXPANDED && features.idlePill
+        statusA.target = if (bandIn) 1f else 0f
+        statusA.stiffness = if (bandIn) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
+        statusIconsA.target = statusA.target
+        statusIconsA.stiffness = if (bandIn) IslandMotion.CONTENT_IN_K * 0.8f else IslandMotion.CONTENT_OUT_K * 0.86f
         secondaryA.target = if (secondary != null && p == Presentation.COMPACT) 1f else 0f
         setDropTarget(secondaryA.target)
         val cluster = compactCluster()
@@ -1795,28 +1803,24 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (dimmed) canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
         canvas.save()
         canvas.scale(fit.scale, fit.scale)
-        // Accessibilty overlay only: veil the system status bar so its time and icons cannot
-        // peek around the island. The island morphs over this veil and owns the whole strip.
-        if (coverStatusBar && conceal > 0.9f && !seeThrough() && !landscape()) {
-            val veilBottom = max(0f, statusBarHeight - windowOriginY) / fit.scale
-            val presence = presenceS.value.coerceIn(0f, 1f)
-            if (veilBottom > 1f && presence > 0.35f) {
-                drawStatusVeil(canvas, width / fit.scale, veilBottom, (255 * presence).toInt())
-            }
-        }
+        // Accessibility overlay only: the band owns the whole status bar. It paints over the
+        // phone's own strip (wallpaper on the home screen, smoked black elsewhere) and carries
+        // our clock, network and battery, so the system's icons are never seen.
         val a = activity ?: departingActivity
-        // Our own readout on that band: time on the left, network and battery on the right.
-        // While a resting pill or a compact card sits below it they stay put, then drift out
-        // to the edges and fade when the card opens into the island.
-        val strip = statusA.value.coerceIn(0f, 1f)
-        if (a != null && strip > 0.01f && coverStatusBar && features.idlePill && !seeThrough() && !landscape()) {
-            val idle = specFor(Presentation.IDLE, null)
-            val idleCx = IslandFit.center(width.toFloat() / fit.scale, idle.w, idle.cx, dp(4f))
-            val spread = (1f - strip) * dp(6f)
-            val stripAlpha = (255 * presenceS.value.coerceIn(0f, 1f) * strip * strip).toInt()
-            drawStatus(canvas, stripAlpha, 1f,
-                idleCx - idle.w / 2f - spread, idleCx + idle.w / 2f + spread,
-                baseTop + idle.h / 2f - spread * 0.6f)
+        val onBand = coverStatusBar && !seeThrough() && !landscape() && features.idlePill
+        if (onBand && conceal > 0.9f) {
+            val presence = presenceS.value.coerceIn(0f, 1f)
+            // Fades with the body, so a wake intro brings the band in with the pill.
+            val fade = presence * min(1f, introS.value * 2.5f)
+            val veilBottom = max(0f, statusBarHeight - windowOriginY) / fit.scale
+            if (veilBottom > 1f && presence > 0.35f) {
+                drawStatusVeil(canvas, width / fit.scale, veilBottom, (255 * fade).toInt())
+            }
+            // The readout is laid out against the resting pill, so it lines up exactly where a
+            // real status bar would; expanding flies it out, and it springs back on the way home.
+            val t = statusA.value.coerceIn(0f, 1f)
+            val c = statusIconsA.value.coerceIn(0f, 1f)
+            if (presence > 0.35f && (t > 0.01f || c > 0.01f)) drawStatusStrip(canvas, fade, t, c)
         }
         // Center is a spring, same as width/height, so idle (full-width) → compact (camera)
         // does not jump. Clamp so a wide pill cannot sit off-screen.
@@ -1887,8 +1891,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             sag = if (reduceMotion) 0f else (stretchS.value * 0.35f + dropGeometry.neck * dp(1.8f)).coerceIn(0f, dp(14f)))
         canvas.drawPath(body, shapePaint)
         if (a == null) {
-            // Nothing live: the island is the status bar, so draw the clock and cluster on it.
-            if (features.idlePill) drawStatus(canvas, bodyAlpha, idleA.value.coerceIn(0f, 1f))
+            // Nothing live. On a host with no band (in-app preview, or an overlay that sits
+            // below the status bar) the resting pill carries the readout itself.
+            if (features.idlePill && !onBand) drawStatus(canvas, bodyAlpha, idleA.value.coerceIn(0f, 1f))
             canvas.restore(); if (dimmed) canvas.restore(); if (layered) canvas.restore(); return
         }
         drawOutline(canvas, a, r, bodyAlpha)
@@ -2177,6 +2182,40 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         dropNeck.close()
         fillPaint.color = withAlpha(Color.BLACK, alpha)
         canvas.drawPath(dropNeck, fillPaint)
+    }
+
+    /**
+     * The band's own readout: the clock at the pill's left edge, network and battery at its
+     * right edge, both centred on it. [t] and [c] are their fly-out springs (1 = in place,
+     * 0 = flown out), so the time leads and the cluster trails by a few frames.
+     */
+    private fun drawStatusStrip(canvas: Canvas, presence: Float, t: Float, c: Float) {
+        val idle = specFor(Presentation.IDLE, null)
+        val idleCx = IslandFit.center(width.toFloat() / fit.scale, idle.w, idle.cx, dp(4f))
+        val left = idleCx - idle.w / 2f
+        val right = idleCx + idle.w / 2f
+        val cy = baseTop + idle.h / 2f
+        val timeAlpha = (255 * presence * t * t).toInt()
+        if (timeAlpha > 2 && status.time.isNotEmpty()) {
+            val fly = 1f - t
+            canvas.save()
+            canvas.translate(-dp(34f) * fly, -dp(10f) * fly)
+            val k = 1f - 0.1f * fly
+            canvas.scale(k, k, left + dp(13f), cy)
+            statusPaint.color = withAlpha(statusFg, timeAlpha)
+            canvas.drawText(status.time, left + dp(13f), cy + statusPaint.textSize * 0.36f, statusPaint)
+            canvas.restore()
+        }
+        val iconsAlpha = (255 * presence * c * c).toInt()
+        if (iconsAlpha > 2) {
+            val fly = 1f - c
+            canvas.save()
+            canvas.translate(dp(34f) * fly, -dp(10f) * fly)
+            val k = 1f - 0.1f * fly
+            canvas.scale(k, k, right - dp(13f), cy)
+            drawStatusCluster(canvas, right - dp(13f), cy, iconsAlpha)
+            canvas.restore()
+        }
     }
 
     /** Idle island as a status bar: time on the left, network and battery on the right. */
