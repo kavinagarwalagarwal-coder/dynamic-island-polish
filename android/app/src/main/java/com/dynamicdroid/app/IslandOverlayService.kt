@@ -486,6 +486,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val view = IslandView(host).also {
             it.callbacks = this
             it.accessibilityHost = a11y != null
+            // Only the accessibility overlay draws above the status bar; veil it there.
+            it.coverStatusBar = a11y != null
             it.applyFit(IslandPreferences.read(this))
             it.applyTheme(IslandPreferences.readTheme(this))
             it.applyWallpaper(WallpaperSkinStore.read(this), WallpaperSkinStore.image(this))

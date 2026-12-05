@@ -92,6 +92,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     var callbacks: Callbacks? = null
     var anchorToCutout = true
     var accessibilityHost = true
+    // Accessibility overlays sit above the system status bar, so the real status bar can be
+    // veiled to make the island's own mini status bar the only one on screen.
+    var coverStatusBar = false
     private var statusBarHeight = 0f
     private var windowOriginY = 0f
     private var unsafeCutout = false
@@ -614,6 +617,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val statusPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = NothingStyle.mono; textSize = v(15f); fontFeatureSettings = "tnum"
     }
+    private val statusVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private fun v(x: Float) = x * resources.displayMetrics.density
 
     fun applyStatus(next: StatusInfo) {
@@ -1773,6 +1777,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (dimmed) canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
         canvas.save()
         canvas.scale(fit.scale, fit.scale)
+        // Accessibilty overlay only: veil the system status bar so its time and icons cannot
+        // peek around the island. The island morphs over this veil and owns the whole strip.
+        if (coverStatusBar && conceal > 0.9f && !seeThrough() && !landscape()) {
+            val veilBottom = max(0f, statusBarHeight - windowOriginY) / fit.scale
+            val presence = presenceS.value.coerceIn(0f, 1f)
+            if (veilBottom > 1f && presence > 0.35f) {
+                statusVeilPaint.alpha = (255 * presence).toInt()
+                canvas.drawRect(0f, 0f, width / fit.scale, veilBottom, statusVeilPaint)
+            }
+        }
         val a = activity ?: departingActivity
         // Center is a spring, same as width/height, so idle (full-width) → compact (camera)
         // does not jump. Clamp so a wide pill cannot sit off-screen.
@@ -1842,7 +1856,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         buildBody(body, rect, r, -flowX * dp(2.4f) - wob * dp(10f), -flowY * dp(3f) + wob * dp(8f),
             sag = if (reduceMotion) 0f else (stretchS.value * 0.35f + dropGeometry.neck * dp(1.8f)).coerceIn(0f, dp(14f)))
         canvas.drawPath(body, shapePaint)
-        if (a == null) { canvas.restore(); if (dimmed) canvas.restore(); if (layered) canvas.restore(); return }
+        if (a == null) {
+            // Nothing live: the island is the status bar, so draw the clock and cluster on it.
+            if (features.idlePill) drawStatus(canvas, bodyAlpha, idleA.value.coerceIn(0f, 1f))
+            canvas.restore(); if (dimmed) canvas.restore(); if (layered) canvas.restore(); return
+        }
         drawOutline(canvas, a, r, bodyAlpha)
 
         clip.set(body)
