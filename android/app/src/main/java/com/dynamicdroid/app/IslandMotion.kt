@@ -42,6 +42,16 @@ object IslandMotion {
     /** Apple's expanded width on the 393 pt class; 371 pt, not the old 371 x 1.05. */
     const val EXPANDED_WIDTH_DP = 371f
 
+    /**
+     * iPhone 18 Pro class: three activities render at limited width (28 pt) automatically.
+     * Gated on the display class so normal phones keep their 36.67 pt circles.
+     */
+    const val LARGE_CLASS_DP = 430f
+    /** Below this landscape height Apple drops compact/minimal to the 28 pt circle. */
+    const val HEIGHT_CONSTRAINED_DP = 380f
+    /** Extra top offset in landscape: iOS sits below the status row, not on it. */
+    const val LANDSCAPE_HEADROOM_DP = 12f
+
     const val EXPANDED_RADIUS_DP = 44f
     const val EXPANDED_MARGIN_DP = 20f
     const val EXPANDED_MIN_HEIGHT_DP = 84f
@@ -130,13 +140,24 @@ object IslandMotion {
         density: Float,
         detached: Int,
         pillScale: Float = 1f,
+        heightConstrained: Boolean = false,
     ): IslandLayout {
         val gapWidth = maxIslandWidth(screenWidth, density)
         val circle = MINIMAL_SIZE_DP * density
         val gap = MINIMAL_GAP_DP * density
-        val pad = 4f * density
+        val pad = 6f * density
+        // Landscape with little vertical room: Apple's height-constrained limited width.
+        if (heightConstrained) {
+            val small = LIMITED_SIZE_DP * density
+            return IslandLayout(small, true, small, gap)
+        }
         if (detached <= 0) {
             return IslandLayout(compactWidth(screenWidth, density, pillScale), false, circle, gap)
+        }
+        // 18 Pro class: two or more detached activities collapse to 28 pt circles.
+        if (detached >= 2 && screenWidth / density >= LARGE_CLASS_DP) {
+            val small = LIMITED_SIZE_DP * density
+            return IslandLayout(small, true, small, gap)
         }
         for (points in floatArrayOf(MINIMAL_PILL_WIDTH_DP, 150f, 140f, 128f)) {
             val w = points * density

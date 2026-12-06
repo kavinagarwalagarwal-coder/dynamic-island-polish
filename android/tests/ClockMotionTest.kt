@@ -39,13 +39,25 @@ fun main() {
     // Three activities on a 411 pt phone: the pill steps down to 150 pt so pill + two circles fit.
     check(abs(IslandMotion.islandLayout(411f, 1f, 0).pillWidth - 230f) < 0.01f)
     check(abs(IslandMotion.islandLayout(411f, 1f, 1).pillWidth - 160f) < 0.01f)
-    check(abs(IslandMotion.islandLayout(411f, 1f, 2).pillWidth - 150f) < 0.01f)
+    check(abs(IslandMotion.islandLayout(411f, 1f, 2).pillWidth - 140f) < 0.01f)
     check(!IslandMotion.islandLayout(411f, 1f, 2).limited)
     check(abs(IslandMotion.islandLayout(411f, 1f, 2).circleSize - 36.67f) < 0.01f)
     // A narrow band cannot hold the row: limited width is a 28 pt circle.
     check(IslandMotion.islandLayout(304f, 1f, 2).limited)
     check(abs(IslandMotion.islandLayout(304f, 1f, 2).pillWidth - 28f) < 0.01f)
     check(abs(IslandMotion.islandLayout(304f, 1f, 2).circleSize - 28f) < 0.01f)
+    // 18 Pro class gates multi-activity limited width; normal phones keep 36.67 pt circles.
+    check(IslandMotion.islandLayout(1200f, 1f, 2).limited)
+    check(!IslandMotion.islandLayout(411f, 1f, 2).limited)
+    check(IslandMotion.islandLayout(411f, 1f, 1).circleSize > 30f)
+    // Landscape with little height: limited width even with one activity.
+    check(IslandMotion.islandLayout(914f, 1f, 0, 1f, heightConstrained = true).limited)
+    check(abs(IslandMotion.islandLayout(914f, 1f, 0, 1f, heightConstrained = true).pillWidth - 28f) < 0.01f)
+    // System pings are one-glyph transients; bars are too; calls stay live.
+    check(IslandScenarios.isPing(IslandMode.FACE_ID) && IslandScenarios.isTransient(IslandMode.FACE_ID))
+    check(IslandScenarios.isAlert(IslandMode.RECORDING))
+    check(IslandScenarios.isBar(IslandMode.VOLUME) && IslandScenarios.isTransient(IslandMode.VOLUME))
+    check(!IslandScenarios.isTransient(IslandMode.CALL) && !IslandScenarios.isPing(IslandMode.CALL))
     // Landscape: 371 pt expanded, clamped to the (wider) gap on portrait.
     check(abs(IslandMotion.expandedWidth(914f, 1f) - 371f) < 0.01f)
     check(abs(IslandMotion.expandedWidth(411f, 1f) - 247f) < 0.01f)

@@ -6,8 +6,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 
-enum class IslandMode { MUSIC, CALL, TIMER, NAVIGATION, CHARGING, MESSAGE }
-
 data class IslandAction(val label: String, val intent: PendingIntent)
 
 /** One thing the island can show. Built by the notification listener, drawn by IslandView. */
@@ -38,8 +36,19 @@ data class LiveActivity(
     val clockBaseElapsed: Long? = chronometerBase?.let {
         SystemClock.elapsedRealtime() + (it - System.currentTimeMillis())
     },
+    /** 0..1 fill for the volume/brightness bar. */
+    val level: Float = 0f,
 ) {
-    val isTransient: Boolean get() = mode == IslandMode.MESSAGE || mode == IslandMode.CHARGING
+    /** System pings pop in as the 36.67 pt circle and leave after their dwell. */
+    val isPing: Boolean get() = IslandScenarios.isPing(mode)
+
+    /** Hardware keys show a thin bar inside the pill, glyph in the leading slot. */
+    val isBar: Boolean get() = IslandScenarios.isBar(mode)
+
+    /** Alerts interrupt whatever is live, so it detaches for the dwell. */
+    val isAlert: Boolean get() = IslandScenarios.isAlert(mode)
+
+    val isTransient: Boolean get() = IslandScenarios.isTransient(mode)
 
     fun livePositionMs(now: Long = SystemClock.elapsedRealtime()): Long {
         val p = if (isPlaying) positionMs + ((now - positionUpdatedAt) * playbackSpeed).toLong() else positionMs

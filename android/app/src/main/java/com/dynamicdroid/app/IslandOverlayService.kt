@@ -52,7 +52,26 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var timerPeek = false
     /** Foreground app hid the status bar (video, photos, games): tuck the island away. */
     private var fullscreen = false
-    private val clearTransient = Runnable { transient = null; render() }
+    /** Alerts queue instead of stacking: the second waits for the first's dwell. */
+    private val transientQueue = ArrayDeque<LiveActivity>()
+    private val clearTransient = Runnable { popTransient() }
+
+    private fun dwellFor(a: LiveActivity): Long =
+        if (a.mode == IslandMode.CHARGING || a.isPing) ALERT_DWELL_MS else MESSAGE_TIMEOUT_MS
+
+    private fun showTransient(next: LiveActivity) {
+        transient = next
+        handler.removeCallbacks(clearTransient)
+        handler.postDelayed(clearTransient, dwellFor(next))
+        render()
+    }
+
+    private fun popTransient() {
+        transient = null
+        val next = transientQueue.removeFirstOrNull()
+        if (next != null) { showTransient(next); return }
+        render()
+    }
     private val autoCollapse = Runnable {
         timerPeek = false
         if (transient == null && presentation == Presentation.EXPANDED) {
@@ -230,23 +249,40 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
 
     private fun render(absorb: Boolean = false) {
         val view = island ?: return
+        // A finished countdown is a calm state: the island goes away instead of sitting at 0:00.
+        ongoing.entries.firstOrNull {
+            it.value.mode == IslandMode.TIMER && it.value.pausedTimerMs == null && it.value.clockMs() == 0L
+        }?.let {
+            ongoing.remove(it.key)
+            if (ongoing.isEmpty()) watcher?.stop()
+        }
         val t = transient
         val live = ongoing.values.filter { it.packageName != foregroundPkg }
         val o = live.lastOrNull()
         val a = t ?: o
         val p = when {
-            t != null -> Presentation.EXPANDED
+            t != null -> when {
+                t.isPing -> Presentation.CIRCLE
+                t.isBar -> Presentation.BAR
+                else -> Presentation.EXPANDED
+            }
             o != null -> presentation
             else -> Presentation.IDLE
         }
         // The newest activity keeps the pill; the next two detach left then right. Anything
-        // older stays queued and slides in when one of the three ends.
-        val detached = if (t == null && p == Presentation.COMPACT) {
-            live.dropLast(1).takeLast(IslandMotion.MAX_DETACHED).reversed()
-        } else emptyList()
+        // older stays queued and slides in when one of the three ends. A ping pushes every live
+        // activity out to the circles for its dwell.
+        val detached = when {
+            p == Presentation.CIRCLE -> live.takeLast(IslandMotion.MAX_DETACHED).reversed()
+            t == null && p == Presentation.COMPACT ->
+                live.dropLast(1).takeLast(IslandMotion.MAX_DETACHED).reversed()
+            else -> emptyList()
+        }
         view.setDetached(detached)
-        // Calls stay visible even over fullscreen video; everything else steps aside.
-        val concealed = fullscreen && a?.mode != IslandMode.CALL
+        // Calls stay visible even over fullscreen video; everything else steps aside. The
+        // island also hides behind the keyguard instead of leaving a black pill on the lock screen.
+        val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        val concealed = (fullscreen && a?.mode != IslandMode.CALL) || locked
         view.setConcealed(concealed)
         // A settled idle or hidden window is touch-through; restore touches the moment something shows.
         params?.let { lp ->
@@ -273,9 +309,19 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
 
     override fun onActivity(activity: LiveActivity) {
         if (activity.isTransient) {
-            transient = activity
-            handler.removeCallbacks(clearTransient)
-            handler.postDelayed(clearTransient, if (activity.mode == IslandMode.CHARGING) 3_000L else MESSAGE_TIMEOUT_MS)
+            when {
+                transient?.key == activity.key -> {
+                    transient = activity
+                    handler.removeCallbacks(clearTransient)
+                    handler.postDelayed(clearTransient, dwellFor(activity))
+                }
+                transient == null -> showTransient(activity)
+                else -> {
+                    // Queue, do not stack: replace an older copy of the same alert.
+                    transientQueue.removeAll { it.key == activity.key }
+                    transientQueue.addLast(activity)
+                }
+            }
         } else {
             val isNew = ongoing[activity.key] == null
             ongoing.remove(activity.key)
@@ -503,6 +549,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         private const val CHANNEL_ID = "dynamic_island"
         private const val NOTIFICATION_ID = 7104
         private const val EXPANDED_TIMEOUT_MS = 6_000L
+        /** Apple dwells ~3 s on a system alert, then restores the previous arrangement. */
+        private const val ALERT_DWELL_MS = 3_000L
         /** Apple dwells ~3 s on an alert before collapsing back to compact. */
         private const val MESSAGE_TIMEOUT_MS = 3_000L
         private const val TIMER_PEEK_MS = 3_000L

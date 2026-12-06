@@ -35,7 +35,7 @@ import kotlin.math.min
 import kotlin.math.sign
 import kotlin.math.sin
 
-enum class Presentation { IDLE, COMPACT, EXPANDED }
+enum class Presentation { IDLE, COMPACT, EXPANDED, CIRCLE, BAR }
 
 /**
  * The island. Shape and content are driven by springs stepped on every display frame, so
@@ -146,7 +146,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun updateAnchor() {
-        val physicalTop = if (anchorToCutout && fit.alignCamera) cameraTop ?: dp(8f) else dp(8f)
+        val dm = resources.displayMetrics
+        var physicalTop = if (anchorToCutout && fit.alignCamera) cameraTop ?: dp(8f) else dp(8f)
+        // Landscape: iOS sits further down the status row instead of hugging the top edge.
+        if (dm.widthPixels > dm.heightPixels) physicalTop += dp(IslandMotion.LANDSCAPE_HEADROOM_DP)
         baseTop = max(0f, physicalTop + dp(fit.offsetY)) / fit.scale
         if (!isAbsorbing) topS.target = baseTop
     }
@@ -180,6 +183,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val outgoingS = Spring(0f, 260f, 1f, 0.004f)
     private var outgoing: LiveActivity? = null
     private var contentNode: RenderNode? = null
+    // Reduce Motion: the outgoing activity's content crossfades under the incoming one.
+    private var prevActivity: LiveActivity? = null
+    private var prevPresentation = Presentation.IDLE
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
         pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS,
@@ -294,9 +300,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val spec = specFor(p, next)
         val growing = spec.w * spec.h >= widthS.value * heightS.value
         applyShapeSprings(growing)
-        minimalS.target = if (p == Presentation.COMPACT && detached.isNotEmpty()) 1f else 0f
+        minimalS.target = if ((p == Presentation.COMPACT || p == Presentation.CIRCLE) &&
+            detached.isNotEmpty()) 1f else 0f
         if (previousPresentation != p || previousKey != next?.key || previousMode != next?.mode) {
             restartContentGate()
+            if (reduceMotion && previousActivity != null) {
+                prevActivity = previousActivity
+                prevPresentation = previousPresentation
+            }
         }
         // Tapping a detached circle swaps it into the pill: the old pill flies into that slot.
         val swapped = previousPresentation == Presentation.COMPACT && p == Presentation.COMPACT &&
@@ -342,8 +353,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun setContentTargets(p: Presentation) {
         expandedA.target = if (p == Presentation.EXPANDED) 1f else 0f
         expandedA.stiffness = if (p == Presentation.EXPANDED) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
-        compactA.target = if (p == Presentation.COMPACT) 1f else 0f
-        compactA.stiffness = if (p == Presentation.COMPACT) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
+        val compactish = p == Presentation.COMPACT || p == Presentation.CIRCLE || p == Presentation.BAR
+        compactA.target = if (compactish) 1f else 0f
+        compactA.stiffness = if (compactish) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
     }
 
     /** Screen went off: collapse into an invisible dot so the next wake can grow out of it. */
@@ -466,9 +478,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         IslandMotion.compactSlotWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
 
     /** Pill/circle footprint for the current number of detached activities. */
-    private fun layout() = IslandMotion.islandLayout(
-        resources.displayMetrics.widthPixels.toFloat(), density, detached.size, fit.pillWidth
-    )
+    private fun layout(): IslandMotion.IslandLayout {
+        val dm = resources.displayMetrics
+        // Landscape with little vertical room: limited width, per Apple's height rule.
+        val constrained = dm.widthPixels > dm.heightPixels &&
+            dm.heightPixels / density < IslandMotion.HEIGHT_CONSTRAINED_DP
+        return IslandMotion.islandLayout(
+            dm.widthPixels.toFloat(), density, detached.size, fit.pillWidth, constrained
+        )
+    }
 
     private fun expandedWidth() =
         IslandMotion.expandedWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
@@ -488,6 +506,20 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val h = dp(IslandMotion.IDLE_HEIGHT_DP)
             return Spec(idleWidth(), h, h / 2f, screenCenter())
         }
+        if (p == Presentation.CIRCLE) {
+            val l = layout()
+            val s = (if (l.limited) l.circleSize else dp(IslandMotion.MINIMAL_SIZE_DP)) / fit.scale
+            return Spec(s, s, s / 2f, cameraCenter())
+        }
+        if (p == Presentation.BAR) {
+            val l = layout()
+            val w = if (l.limited) l.circleSize / fit.scale
+            else IslandMotion.compactWidth(
+                resources.displayMetrics.widthPixels.toFloat(), density, fit.pillWidth
+            ) / fit.scale
+            val h = dp(IslandMotion.COMPACT_HEIGHT_DP)
+            return Spec(w, h, h / 2f, cameraCenter())
+        }
         if (p == Presentation.COMPACT) {
             val l = layout()
             // Detached activities contract the pill; a cramped row falls back to a 28 pt circle.
@@ -500,7 +532,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val r = dp(IslandMotion.EXPANDED_RADIUS_DP)
         return when (a.mode) {
             IslandMode.MUSIC -> Spec(w, dp(IslandMotion.EXPANDED_MAX_HEIGHT_DP), r, screenCenter())
-            IslandMode.CALL -> Spec(w, dp(88f), r, screenCenter())
+            IslandMode.CALL -> Spec(w, dp(if (visibleActions(a).size >= 2) 128f else 88f), r, screenCenter())
             IslandMode.MESSAGE -> Spec(w, dp(if (visibleActions(a).isEmpty()) 84f else 128f), r, screenCenter())
             IslandMode.CHARGING -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
             IslandMode.TIMER -> Spec(w, dp(if (visibleActions(a).isEmpty()) 84f else 128f), r, screenCenter())
@@ -672,12 +704,26 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             canvas.scale(sc, sc, rect.centerX(), rect.centerY())
         }
 
+        // Reduce Motion: real crossfade — outgoing content fades out under the incoming content.
+        if (reduceMotion && prevActivity != null && gate < 0.999f) {
+            canvas.saveLayerAlpha(
+                0f, 0f, width / fit.scale, height / fit.scale, ((1f - gate) * 255).toInt()
+            )
+            drawPrevContent(canvas, prevActivity!!, prevPresentation)
+            canvas.restore()
+        }
+        if (gate >= 0.999f) prevActivity = null
+
         // Drawn verbatim into either the window canvas or a RenderNode (for the entry blur).
         fun drawContent(canvas: Canvas) {
         @Suppress("NAME_SHADOWING")
         val liveTimer = isLiveTimer(a)
         actionHits.clear()
-        if (ea > 0.01f) {
+        if (presentation == Presentation.CIRCLE) {
+            drawScenarioGlyph(canvas, a, rect.centerX(), rect.centerY(), dp(18f), (255 * intro * gate).toInt())
+        } else if (presentation == Presentation.BAR) {
+            drawHardwareBar(canvas, a, (255 * intro * gate).toInt())
+        } else if (ea > 0.01f) {
             // Nothing-inspired island stays monochrome; no coloured content glow.
             val alpha = (((ea - 0.45f) / 0.55f).coerceIn(0f, 1f) * 255 * intro * gate).toInt()
             // Content rises and scales in slightly as the shape opens, like iOS.
@@ -699,7 +745,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         } else {
             barY = -1000f
         }
-        if (ca > 0.01f && !liveTimer) {
+        if (ca > 0.01f && !liveTimer &&
+            presentation != Presentation.CIRCLE && presentation != Presentation.BAR) {
             val alpha = (((ca - 0.42f) / 0.58f).coerceIn(0f, 1f) * 255 * gate).toInt()
             if (alpha > 2) {
                 // Compact glyphs slide in from the centre as the pill widens.
@@ -803,6 +850,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (t != null) text(canvas, t, trail, cy + dp(4.5f), maxW, smallPaint, NothingStyle.muted, alpha, center = true)
                 else drawWave(canvas, trail - dp(10f), cy, dp(20f), dp(12f), NothingStyle.muted, true, alpha)
             }
+            IslandMode.NAVIGATION -> {
+                // Turn-by-turn: arrow leading, the next distance/ETA trailing (the slot is only
+                // 52 pt, so the secondary "· total" detail stays out of it).
+                val label = a.subtitle.substringBefore(" ·").ifEmpty { a.title }
+                text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, NothingStyle.foreground, alpha, center = true)
+            }
             else -> {
                 val label = a.chronometerText() ?: a.title
                 text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, NothingStyle.foreground, alpha, center = true)
@@ -828,13 +881,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Detached minimal presentation: up to two circles, one on each side of the pill. */
     private fun drawMinimal(canvas: Canvas, intro: Float) {
-        if (presentation != Presentation.COMPACT) return
+        if (presentation != Presentation.COMPACT && presentation != Presentation.CIRCLE) return
         val mi = minimalS.value.coerceIn(0f, 1f)
         if (mi < 0.02f) return
         val alpha = (((mi - 0.12f) / 0.88f).coerceIn(0f, 1f) * 255 * intro).toInt()
         if (alpha < 3) return
         for (c in minimalCenters()) {
             val s = c.activity
+            // While a swap morph is in flight only the flying shape exists, never a doubled one.
+            if (s.key == outgoing?.key && outgoingS.value > 0.01f) continue
             fillPaint.color = baseColor
             fillPaint.alpha = alpha
             canvas.drawCircle(c.cx, c.cy, c.radius, fillPaint)
@@ -867,11 +922,176 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 drawPhone(canvas, cx, cy, s * 0.58f, alpha, false)
             }
             IslandMode.CHARGING -> drawBolt(canvas, cx, cy, s * 0.64f, withAlpha(accentSoft, alpha))
+            IslandMode.NAVIGATION -> drawTurnArrow(canvas, cx, cy, s * 0.72f, withAlpha(NothingStyle.foreground, alpha))
+            IslandMode.FACE_ID, IslandMode.AIRPODS, IslandMode.AIRDROP, IslandMode.RECORDING,
+            IslandMode.HOTSPOT, IslandMode.CONNECT, IslandMode.SILENT, IslandMode.UNLOCK,
+            IslandMode.VOLUME, IslandMode.BRIGHTNESS -> drawScenarioGlyph(canvas, a, cx, cy, s, alpha)
             else -> {
                 val img = a.artwork ?: a.appIcon
                 if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, s / 2, alpha)
                 else drawLetterTile(canvas, a, cx - s / 2, cy - s / 2, s, s / 2, alpha)
             }
+        }
+    }
+
+    private val glyphStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val glyphPath = Path()
+
+    /** Turn-by-turn arrow for navigation's leading slot. */
+    private fun drawTurnArrow(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+        glyphStroke.color = color
+        glyphStroke.strokeWidth = s * 0.16f
+        glyphPath.reset()
+        glyphPath.moveTo(cx - s * 0.22f, cy + s * 0.46f)
+        glyphPath.lineTo(cx - s * 0.22f, cy - s * 0.05f)
+        glyphPath.cubicTo(cx - s * 0.22f, cy - s * 0.36f, cx + s * 0.14f, cy - s * 0.36f, cx + s * 0.3f, cy - s * 0.3f)
+        canvas.drawPath(glyphPath, glyphStroke)
+        glyphPath.reset()
+        glyphPath.moveTo(cx + s * 0.02f, cy - s * 0.5f)
+        glyphPath.lineTo(cx + s * 0.34f, cy - s * 0.3f)
+        glyphPath.lineTo(cx + s * 0.02f, cy - s * 0.1f)
+        canvas.drawPath(glyphPath, glyphStroke)
+    }
+
+    /** One-glyph system pings: Face ID, AirPods, AirDrop, recording, hotspot, connect, silent, unlock. */
+    private fun drawScenarioGlyph(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, s: Float, alpha: Int) {
+        val r = s / 2f
+        val white = withAlpha(NothingStyle.foreground, alpha)
+        val red = withAlpha(0xFFFF453A.toInt(), alpha)
+        fillPaint.color = white
+        fillPaint.alpha = 255
+        glyphStroke.color = white
+        glyphStroke.strokeWidth = max(dp(2f), s * 0.09f)
+        when (a.mode) {
+            IslandMode.RECORDING -> {
+                fillPaint.color = red
+                canvas.drawCircle(cx, cy, r * 0.5f, fillPaint)
+                glyphStroke.color = withAlpha(0xFFFF453A.toInt(), (alpha * 0.5f).toInt())
+                glyphStroke.strokeWidth = max(dp(1.5f), s * 0.06f)
+                canvas.drawCircle(cx, cy, r * 0.88f, glyphStroke)
+            }
+            IslandMode.HOTSPOT -> {
+                canvas.drawCircle(cx, cy + r * 0.52f, r * 0.16f, fillPaint)
+                glyphStroke.strokeWidth = max(dp(1.6f), s * 0.07f)
+                for (i in 1..3) {
+                    val rr = r * 0.4f * i
+                    canvas.drawArc(
+                        cx - rr, cy + r * 0.5f - rr, cx + rr, cy + r * 0.5f + rr,
+                        205f, 130f, false, glyphStroke
+                    )
+                }
+            }
+            IslandMode.AIRPODS -> {
+                val bw = s * 0.17f
+                val bh = s * 0.46f
+                canvas.drawRoundRect(cx - s * 0.28f, cy - bh / 2, cx - s * 0.28f + bw, cy + bh / 2, bw / 2, bw / 2, fillPaint)
+                canvas.drawRoundRect(cx + s * 0.11f, cy - bh / 2, cx + s * 0.11f + bw, cy + bh / 2, bw / 2, bw / 2, fillPaint)
+                canvas.drawCircle(cx - s * 0.195f, cy - bh / 2 + bw * 0.45f, bw * 0.6f, fillPaint)
+                canvas.drawCircle(cx + s * 0.195f, cy - bh / 2 + bw * 0.45f, bw * 0.6f, fillPaint)
+            }
+            IslandMode.AIRDROP -> {
+                canvas.drawCircle(cx, cy + r * 0.62f, r * 0.15f, fillPaint)
+                glyphStroke.strokeWidth = max(dp(1.6f), s * 0.07f)
+                for (i in 1..3) {
+                    val rr = r * 0.32f * i
+                    canvas.drawArc(cx - rr, cy + r * 0.62f - rr, cx + rr, cy + r * 0.62f + rr, 210f, 120f, false, glyphStroke)
+                }
+            }
+            IslandMode.FACE_ID -> {
+                canvas.drawRoundRect(cx - r * 0.8f, cy - r * 0.84f, cx + r * 0.8f, cy + r * 0.84f, r * 0.3f, r * 0.3f, glyphStroke)
+                canvas.drawCircle(cx - r * 0.28f, cy - r * 0.2f, r * 0.09f, fillPaint)
+                canvas.drawCircle(cx + r * 0.28f, cy - r * 0.2f, r * 0.09f, fillPaint)
+                canvas.drawArc(cx - r * 0.34f, cy - r * 0.12f, cx + r * 0.34f, cy + r * 0.42f, 25f, 130f, false, glyphStroke)
+            }
+            IslandMode.CONNECT -> {
+                glyphStroke.strokeWidth = max(dp(1.8f), s * 0.08f)
+                glyphPath.reset()
+                glyphPath.moveTo(cx - r * 0.1f, cy - r * 0.78f)
+                glyphPath.lineTo(cx + r * 0.48f, cy - r * 0.3f)
+                glyphPath.lineTo(cx - r * 0.44f, cy + r * 0.3f)
+                glyphPath.lineTo(cx + r * 0.48f, cy + r * 0.76f)
+                glyphPath.lineTo(cx - r * 0.1f, cy + r * 0.26f)
+                glyphPath.moveTo(cx - r * 0.1f, cy - r * 0.78f)
+                glyphPath.lineTo(cx - r * 0.1f, cy + r * 0.26f)
+                canvas.drawPath(glyphPath, glyphStroke)
+            }
+            IslandMode.SILENT -> {
+                glyphStroke.strokeWidth = max(dp(1.8f), s * 0.08f)
+                glyphPath.reset()
+                glyphPath.moveTo(cx - r * 0.46f, cy + r * 0.1f)
+                glyphPath.lineTo(cx - r * 0.2f, cy - r * 0.05f)
+                glyphPath.lineTo(cx - r * 0.2f, cy - r * 0.5f)
+                glyphPath.lineTo(cx + r * 0.22f, cy - r * 0.5f)
+                glyphPath.lineTo(cx + r * 0.22f, cy + r * 0.1f)
+                glyphPath.lineTo(cx + r * 0.46f, cy + r * 0.1f)
+                glyphPath.close()
+                canvas.drawPath(glyphPath, glyphStroke)
+                canvas.drawArc(cx - r * 0.24f, cy + r * 0.02f, cx + r * 0.24f, cy + r * 0.42f, 0f, 180f, false, glyphStroke)
+                canvas.drawLine(cx - r * 0.55f, cy - r * 0.55f, cx + r * 0.55f, cy + r * 0.55f, glyphStroke)
+            }
+            IslandMode.UNLOCK -> {
+                glyphStroke.strokeWidth = max(dp(1.8f), s * 0.08f)
+                canvas.drawRoundRect(cx - r * 0.55f, cy - r * 0.02f, cx + r * 0.55f, cy + r * 0.62f, r * 0.16f, r * 0.16f, glyphStroke)
+                canvas.drawArc(cx - r * 0.34f, cy - r * 0.62f, cx + r * 0.34f, cy + r * 0.1f, 180f, 160f, false, glyphStroke)
+            }
+            IslandMode.VOLUME -> {
+                glyphPath.reset()
+                glyphPath.moveTo(cx - r * 0.5f, cy - r * 0.18f)
+                glyphPath.lineTo(cx - r * 0.24f, cy - r * 0.18f)
+                glyphPath.lineTo(cx + r * 0.02f, cy - r * 0.5f)
+                glyphPath.lineTo(cx + r * 0.02f, cy + r * 0.5f)
+                glyphPath.lineTo(cx - r * 0.24f, cy + r * 0.18f)
+                glyphPath.lineTo(cx - r * 0.5f, cy + r * 0.18f)
+                glyphPath.close()
+                canvas.drawPath(glyphPath, fillPaint)
+                glyphStroke.strokeWidth = max(dp(1.6f), s * 0.06f)
+                canvas.drawArc(cx - r * 0.28f, cy - r * 0.3f, cx + r * 0.28f, cy + r * 0.3f, -50f, 100f, false, glyphStroke)
+                canvas.drawArc(cx - r * 0.16f, cy - r * 0.52f, cx + r * 0.5f, cy + r * 0.52f, -40f, 80f, false, glyphStroke)
+            }
+            IslandMode.BRIGHTNESS -> {
+                fillPaint.color = white
+                canvas.drawCircle(cx, cy, r * 0.3f, fillPaint)
+                glyphStroke.strokeWidth = max(dp(1.6f), s * 0.06f)
+                for (i in 0 until 8) {
+                    val ang = Math.toRadians((i * 45).toDouble())
+                    val ca = kotlin.math.cos(ang).toFloat()
+                    val sa = kotlin.math.sin(ang).toFloat()
+                    canvas.drawLine(cx + ca * r * 0.5f, cy + sa * r * 0.5f, cx + ca * r * 0.78f, cy + sa * r * 0.78f, glyphStroke)
+                }
+            }
+            else -> canvas.drawCircle(cx, cy, r * 0.5f, fillPaint)
+        }
+        fillPaint.color = NothingStyle.foreground
+    }
+
+    /** Volume / brightness: leading glyph, thin level bar across the trailing area. */
+    private fun drawHardwareBar(canvas: Canvas, a: LiveActivity, alpha: Int) {
+        val cy = rect.centerY()
+        val slot = compactSlot()
+        drawScenarioGlyph(canvas, a, rect.left + slot / 2f, cy, dp(18f), alpha)
+        val left = rect.left + slot
+        val right = rect.right - dp(16f)
+        val h = dp(4f)
+        val rr = h / 2f
+        fillPaint.color = withAlpha(NothingStyle.foreground, (alpha * 0.22f).toInt())
+        canvas.drawRoundRect(left, cy - rr, right, cy + rr, rr, rr, fillPaint)
+        val fill = (right - left) * a.level.coerceIn(0f, 1f)
+        fillPaint.color = withAlpha(NothingStyle.foreground, alpha)
+        canvas.drawRoundRect(left, cy - rr, left + max(fill, h), cy + rr, rr, rr, fillPaint)
+        fillPaint.color = NothingStyle.foreground
+    }
+
+    /** Reduce Motion crossfade: the outgoing presentation's content, drawn under the new one. */
+    private fun drawPrevContent(canvas: Canvas, a: LiveActivity, p: Presentation) {
+        when (p) {
+            Presentation.CIRCLE -> drawCompactGlyph(canvas, a, rect.centerX(), rect.centerY(), dp(18f), 255)
+            Presentation.COMPACT -> drawCompact(canvas, a, 255)
+            Presentation.BAR -> drawHardwareBar(canvas, a, 255)
+            else -> Unit
         }
     }
 
@@ -958,11 +1178,32 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val pad = dp(20f)
         val l = rect.left + pad
         val rr = rect.right - pad
+        val decline = findAction(a, "decline", "reject", "hang up", "end", "dismiss")
+        val accept = findAction(a, "answer", "accept")
+        val sub = a.chronometerText()?.let { "${a.appLabel} · $it" } ?: a.subtitle.ifBlank { a.appLabel }
+        if (decline != null && accept != null) {
+            // Two buttons do not fit beside the name at the capped width: stack them under it.
+            val av = dp(44f)
+            val top = rect.top + dp(16f)
+            drawAvatar(canvas, a, l, top, av, alpha)
+            val tx = l + av + dp(12f)
+            text(canvas, sub, tx, top + dp(16f), rr - tx, smallPaint, NothingStyle.muted, alpha)
+            text(canvas, a.title, tx, top + dp(36f), rr - tx, titlePaint, Color.WHITE, alpha)
+            val btn = dp(44f)
+            val gap = dp(20f)
+            val total = btn * 2 + gap
+            val by = rect.bottom - dp(18f) - btn / 2f
+            val ax = rect.centerX() - total / 2f
+            drawCallButton(canvas, ax, by - btn / 2, btn, AppStyle.GREEN, false, alpha)
+            actionHits.add(RectF(ax, by - btn / 2, ax + btn, by + btn / 2) to accept)
+            val dx = ax + btn + gap
+            drawCallButton(canvas, dx, by - btn / 2, btn, NothingStyle.red, true, alpha)
+            actionHits.add(RectF(dx, by - btn / 2, dx + btn, by + btn / 2) to decline)
+            return
+        }
         val av = dp(48f)
         val cy = rect.centerY()
         drawAvatar(canvas, a, l, cy - av / 2, av, alpha)
-        val decline = findAction(a, "decline", "reject", "hang up", "end", "dismiss")
-        val accept = findAction(a, "answer", "accept")
         val btn = dp(44f)
         var buttonsLeft = rr
         if (decline != null) {
@@ -973,12 +1214,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         if (accept != null) {
             val x = buttonsLeft - btn
-            drawCallButton(canvas, x, cy - btn / 2, btn, accentSoft, false, alpha)
+            drawCallButton(canvas, x, cy - btn / 2, btn, AppStyle.GREEN, false, alpha)
             actionHits.add(RectF(x, cy - btn / 2, x + btn, cy + btn / 2) to accept)
             buttonsLeft = x - dp(12f)
         }
         val tx = l + av + dp(12f)
-        val sub = a.chronometerText()?.let { "${a.appLabel} · $it" } ?: a.subtitle.ifBlank { a.appLabel }
         text(canvas, sub, tx, cy - dp(6f), buttonsLeft - tx, smallPaint, NothingStyle.foreground, alpha)
         text(canvas, a.title, tx, cy + dp(14f), buttonsLeft - tx, titlePaint, Color.WHITE, alpha)
     }
@@ -1484,6 +1724,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         when (presentation) {
             Presentation.COMPACT -> callbacks?.onExpandRequest()
             Presentation.EXPANDED -> if (!a.isTransient) callbacks?.onCollapseRequest() else callbacks?.onDismiss(a)
+            Presentation.CIRCLE, Presentation.BAR -> callbacks?.onOpen(a)
             Presentation.IDLE -> Unit
         }
         settled = false
@@ -1494,7 +1735,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val a = activity ?: return
         when (presentation) {
             Presentation.IDLE -> return
-            Presentation.COMPACT -> callbacks?.onOpen(a)
+            Presentation.COMPACT, Presentation.CIRCLE, Presentation.BAR -> callbacks?.onOpen(a)
             Presentation.EXPANDED -> {
                 actionHits.firstOrNull { it.first.contains(x, y) }?.let {
                     callbacks?.onAction(a, it.second)
