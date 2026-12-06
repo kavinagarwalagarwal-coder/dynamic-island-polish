@@ -96,19 +96,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         invalidate()
     }
 
-    // Idle status bar data (time, network, battery). Redrawn only when it actually changes.
-    private var status = StatusInfo()
-    private val statusPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = NothingStyle.mono; textSize = v(15f); fontFeatureSettings = "tnum"
-    }
-    private fun v(x: Float) = x * resources.displayMetrics.density
-
-    fun applyStatus(next: StatusInfo) {
-        if (next == status) return
-        status = next
-        if (presentation == Presentation.IDLE || idleA.value > 0.01f) invalidate()
-    }
-
     /** Hide (fullscreen media) or bring back the island with a shrink-and-fade. */
     var isConcealed = false
         private set
@@ -155,8 +142,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val absorbS = Spring(0f, 120f, 1f, 0.004f)
     // Wake/unlock intro: 0 = hidden dot, 1 = fully present
     private val introS = Spring(1f, 160f, 0.7f, 0.002f)
-    // Status-bar content of the idle pill
-    private val idleA = Spring(0f, IslandMotion.CONTENT_IN_K, 1f, 0.004f)
     // 1 = shown, 0 = tucked away (fullscreen media)
     private val concealS = Spring(1f, 230f, 0.9f, 0.003f)
     // Sheen that sweeps across the pill once the intro lands
@@ -165,7 +150,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var introHoldUntil = 0L
     private val introWiden = Runnable { widenIntro() }
     private val shapeSprings = listOf(widthS, heightS, radiusS, topS, centerS)
-    private val springs = listOf(widthS, heightS, radiusS, topS, centerS, expandedA, compactA, pressS, stretchS, absorbS, introS, idleA, concealS)
+    private val springs = listOf(widthS, heightS, radiusS, topS, centerS, expandedA, compactA, pressS, stretchS, absorbS, introS, concealS)
 
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -298,8 +283,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         expandedA.stiffness = if (p == Presentation.EXPANDED) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
         compactA.target = if (p == Presentation.COMPACT) 1f else 0f
         compactA.stiffness = if (p == Presentation.COMPACT) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
-        idleA.target = if (p == Presentation.IDLE) 1f else 0f
-        idleA.stiffness = if (p == Presentation.IDLE) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
     }
 
     /** Screen went off: collapse into an invisible dot so the next wake can grow out of it. */
@@ -316,7 +299,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         widthS.snap(dp(10f)); heightS.snap(dp(10f)); radiusS.snap(dp(5f))
         centerS.snap(cameraCenter())
         topS.snap(baseTop + dp(12f))
-        compactA.snap(0f); expandedA.snap(0f); idleA.snap(0f)
+        compactA.snap(0f); expandedA.snap(0f)
         sheenStart = 0L
         invalidate()
     }
@@ -384,10 +367,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private data class Spec(val w: Float, val h: Float, val r: Float, val cx: Float)
 
-    /** Idle bar is edge-to-edge; expanded cards keep a slightly larger inset. */
-    private fun idleWidth() = IslandMotion.idleWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
+    /** Idle pill hugs the sensor; compact and expanded stay between the corner glyphs. */
+    private fun idleWidth() =
+        IslandMotion.idleWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
 
-    private fun expandedWidth() = (resources.displayMetrics.widthPixels - dp(16f)) / fit.scale
+    private fun compactWidth() =
+        IslandMotion.compactWidth(resources.displayMetrics.widthPixels.toFloat(), density, fit.pillWidth) / fit.scale
+
+    private fun expandedWidth() =
+        IslandMotion.expandedWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
 
     private fun screenCenter() = resources.displayMetrics.widthPixels / 2f / fit.scale
 
@@ -400,14 +388,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun visibleActions(a: LiveActivity) = a.actions.take(3)
 
     private fun specFor(p: Presentation, a: LiveActivity?): Spec {
-        val maxWidth = idleWidth()
         if (p == Presentation.IDLE || a == null) {
             val h = dp(IslandMotion.IDLE_HEIGHT_DP)
-            return Spec(maxWidth, h, h / 2f, screenCenter())
+            return Spec(idleWidth(), h, h / 2f, screenCenter())
         }
         if (p == Presentation.COMPACT) {
             val h = dp(IslandMotion.COMPACT_HEIGHT_DP)
-            return Spec(min(dp(IslandMotion.COMPACT_WIDTH_DP) * fit.pillWidth, maxWidth), h, h / 2f, cameraCenter())
+            return Spec(compactWidth(), h, h / 2f, cameraCenter())
         }
         val w = expandedWidth()
         return when (a.mode) {
@@ -539,7 +526,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.save()
         canvas.scale(fit.scale, fit.scale)
         val a = activity
-        // Center is a spring, same as width/height, so idle (full-width) → compact (camera)
+        // Center is a spring, same as width/height, so idle → compact (camera)
         // does not jump. Clamp so a wide pill cannot sit off-screen.
         val cx = IslandFit.center(
             width.toFloat() / fit.scale,
@@ -562,11 +549,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         shapePaint.alpha = (255 * (1f - absorb * 0.3f) * min(1f, intro * 2.5f)).toInt()
         canvas.drawRoundRect(rect, r, r, shapePaint)
         drawSheen(canvas, r)
-        val sa = idleA.value.coerceIn(0f, 1f)
-        if (sa > 0.01f) {
-            val alpha = (((sa - 0.25f) / 0.75f).coerceIn(0f, 1f) * 255 * intro).toInt()
-            if (alpha > 2) drawStatus(canvas, alpha, sa)
-        }
         if (a == null) { canvas.restore(); if (layered) canvas.restore(); return }
 
         clip.reset()
@@ -616,83 +598,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.restore()
         canvas.restore()
         if (layered) canvas.restore()
-    }
-
-    /** Idle island as a status bar: time on the left, network and battery on the right. */
-    private fun drawStatus(canvas: Canvas, alpha: Int, t: Float) {
-        val s = status
-        val cy = rect.centerY()
-        // Glyphs drift in from the centre (where the camera is) as the pill widens.
-        val inset = dp(13f) + (1f - t) * dp(10f)
-        if (s.time.isNotEmpty()) {
-            statusPaint.color = withAlpha(NothingStyle.foreground, alpha)
-            canvas.drawText(s.time, rect.left + inset, cy + statusPaint.textSize * 0.36f, statusPaint)
-        }
-        drawStatusCluster(canvas, rect.right - inset, cy, alpha)
-    }
-
-    /**
-     * Battery + network (and optionally the time), right-aligned at [rightEdge].
-     * Shared by the idle pill and the compact music pill, which shortens its music
-     * content to make room for this readout. Returns the left edge of what was drawn.
-     */
-    private fun drawStatusCluster(canvas: Canvas, rightEdge: Float, cy: Float, alpha: Int, withTime: Boolean = false): Float {
-        val s = status
-        // Battery: outline, cap, level fill.
-        var right = rightEdge
-        if (s.battery >= 0) {
-            val bw = dp(21f); val bh = dp(10.5f)
-            val l = right - bw - dp(2f)
-            arcRect.set(l, cy - bh / 2f, l + bw, cy + bh / 2f)
-            fillPaint.style = Paint.Style.STROKE
-            fillPaint.strokeWidth = dp(1.2f)
-            fillPaint.color = withAlpha(NothingStyle.muted, alpha)
-            canvas.drawRoundRect(arcRect, dp(3f), dp(3f), fillPaint)
-            fillPaint.style = Paint.Style.FILL
-            canvas.drawRoundRect(l + bw + dp(0.6f), cy - dp(2.2f), l + bw + dp(2f), cy + dp(2.2f), dp(1f), dp(1f), fillPaint)
-            val level = s.battery.coerceIn(0, 100) / 100f
-            val color = when {
-                s.charging -> accentSoft
-                s.battery <= 15 -> NothingStyle.red
-                else -> NothingStyle.foreground
-            }
-            fillPaint.color = withAlpha(color, alpha)
-            val pad = dp(2.1f)
-            canvas.drawRoundRect(l + pad, cy - bh / 2f + pad, l + pad + (bw - pad * 2) * max(0.08f, level), cy + bh / 2f - pad, dp(1.5f), dp(1.5f), fillPaint)
-            if (s.charging) drawBolt(canvas, l + bw / 2f, cy, dp(8f), withAlpha(baseColor, alpha))
-            right = l - dp(7f)
-        }
-        // Network: wifi fan or four signal bars; a dim "x" style empty bars when offline.
-        if (s.wifi) {
-            ringPaint.strokeWidth = dp(1.6f)
-            val ox = right - dp(7f); val oy = cy + dp(4.5f)
-            for (i in 1..3) {
-                val rr = dp(3.2f) * i
-                val lit = s.bars >= i + 1 || (i == 1 && s.bars >= 0)
-                ringPaint.color = withAlpha(if (lit) NothingStyle.foreground else NothingStyle.line, alpha)
-                arcRect.set(ox - rr, oy - rr, ox + rr, oy + rr)
-                canvas.drawArc(arcRect, 225f, 90f, false, ringPaint)
-            }
-            fillPaint.color = withAlpha(NothingStyle.foreground, alpha)
-            canvas.drawCircle(ox, oy - dp(0.4f), dp(1.3f), fillPaint)
-            right -= dp(24f)
-        } else {
-            val bw = dp(2.6f); val gap = dp(1.5f)
-            for (i in 0 until 4) {
-                val l = right - (4 - i) * (bw + gap)
-                val bh = dp(3.5f) + i * dp(2.2f)
-                fillPaint.color = withAlpha(if (s.bars > i) NothingStyle.foreground else NothingStyle.line, alpha)
-                canvas.drawRoundRect(l, cy + dp(5f) - bh, l + bw, cy + dp(5f), dp(1f), dp(1f), fillPaint)
-            }
-            right -= 4 * (bw + gap) + dp(7f)
-        }
-        if (withTime && s.time.isNotEmpty()) {
-            statusPaint.color = withAlpha(NothingStyle.foreground, alpha)
-            val w = statusPaint.measureText(s.time)
-            canvas.drawText(s.time, right - w, cy + statusPaint.textSize * 0.36f, statusPaint)
-            right -= w + dp(10f)
-        }
-        return right
     }
 
     /** Soft wash of the app's colour (WhatsApp green, Spotify green, YouTube red...). */
@@ -761,10 +666,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val right = rect.right - dp(12f)
         when (a.mode) {
             IslandMode.MUSIC -> {
-                // Compact music keeps the status readout: artwork + wave on the left,
-                // time/network/battery on the right.
+                // Artwork and a live wave; nothing is pinned to the status bar's zones.
                 drawWave(canvas, l + s + dp(10f), cy, dp(20f), dp(14f), waveColor, a.isPlaying, alpha)
-                drawStatusCluster(canvas, right, cy, alpha, withTime = true)
             }
             IslandMode.CALL -> {
                 val t = a.chronometerText()

@@ -49,8 +49,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var timerPeek = false
     /** Foreground app hid the status bar (video, photos, games): tuck the island away. */
     private var fullscreen = false
-    private var status: StatusMonitor? = null
-
     private val clearTransient = Runnable { transient = null; render() }
     private val autoCollapse = Runnable {
         timerPeek = false
@@ -139,7 +137,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             ContextCompat.RECEIVER_EXPORTED
         )
         watcher = ForegroundWatcher(this, ::onForegroundChanged)
-        status = StatusMonitor(this) { info -> island?.applyStatus(info) }.also { it.start() }
         IslandAccessibilityService.onChanged = { handler.post { reattach() } }
         attachWindow()
         IslandBus.listener = this
@@ -176,7 +173,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             it.callbacks = this
             it.applyFit(IslandPreferences.read(this))
             it.applyTheme(IslandPreferences.readTheme(this))
-            status?.let { m -> it.applyStatus(m.current) }
         }
         island = view
         val (w, h) = view.windowSizeFor(null, Presentation.IDLE)
@@ -457,7 +453,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (IslandBus.listener === this) IslandBus.listener = null
         IslandAccessibilityService.onChanged = null
         watcher?.stop()
-        status?.stop()
         handler.removeCallbacksAndMessages(null)
         detachWindow()
         runCatching { unregisterReceiver(powerReceiver) }
