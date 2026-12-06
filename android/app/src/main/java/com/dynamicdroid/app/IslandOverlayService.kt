@@ -40,7 +40,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var params: WindowManager.LayoutParams? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    private var ongoing: LiveActivity? = null
+    /** Ongoing activities in arrival order; the newest wraps the pill, older ones detach. */
+    private val ongoing = LinkedHashMap<String, LiveActivity>()
     private var transient: LiveActivity? = null
     private var presentation = Presentation.COMPACT
     private var foregroundPkg: String? = null
@@ -155,7 +156,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (intent?.action == ACTION_THEME) {
             island?.applyTheme(IslandPreferences.readTheme(this))
         }
-        if (ongoing != null) watcher?.start()
+        if (ongoing.isNotEmpty()) watcher?.start()
         return START_STICKY
     }
 
@@ -220,12 +221,17 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private fun render(absorb: Boolean = false) {
         val view = island ?: return
         val t = transient
-        val o = ongoing?.takeIf { it.packageName != foregroundPkg }
-        val (a, p) = when {
-            t != null -> t to Presentation.EXPANDED
-            o != null -> o to presentation
-            else -> null to Presentation.IDLE
+        val live = ongoing.values.filter { it.packageName != foregroundPkg }
+        val o = live.lastOrNull()
+        val a = t ?: o
+        val p = when {
+            t != null -> Presentation.EXPANDED
+            o != null -> presentation
+            else -> Presentation.IDLE
         }
+        // Second live activity becomes the detached minimal circle beside the compact pill.
+        val second = if (t == null && p == Presentation.COMPACT) live.dropLast(1).lastOrNull() else null
+        view.setSecondary(second)
         // Calls stay visible even over fullscreen video; everything else steps aside.
         val concealed = fullscreen && a?.mode != IslandMode.CALL
         view.setConcealed(concealed)
@@ -258,8 +264,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             handler.removeCallbacks(clearTransient)
             handler.postDelayed(clearTransient, if (activity.mode == IslandMode.CHARGING) 3_000L else MESSAGE_TIMEOUT_MS)
         } else {
-            val isNew = ongoing?.key != activity.key
-            ongoing = activity
+            val isNew = ongoing[activity.key] == null
+            ongoing.remove(activity.key)
+            ongoing[activity.key] = activity
             if (isNew) {
                 timerPeek = activity.mode == IslandMode.TIMER
                 presentation = when (activity.mode) {
@@ -277,10 +284,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             transient = null
             handler.removeCallbacks(clearTransient)
         }
-        if (ongoing?.key == key) {
-            ongoing = IslandBus.latestOngoing()
+        if (ongoing.remove(key) != null) {
             presentation = Presentation.COMPACT
-            if (ongoing == null) watcher?.stop()
+            if (ongoing.isEmpty()) watcher?.stop()
         }
         render()
     }
@@ -288,7 +294,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private fun onForegroundChanged(pkg: String) {
         val previous = foregroundPkg
         foregroundPkg = pkg
-        val o = ongoing ?: return
+        val o = ongoing.values.lastOrNull() ?: return
         if (previous == o.packageName && pkg != o.packageName && transient == null) {
             // Swiped away from the app: fly it into the island.
             presentation = Presentation.COMPACT
@@ -336,7 +342,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onExpandRequest() {
-        if (transient != null || ongoing == null) return
+        if (transient != null || ongoing.isEmpty()) return
         timerPeek = false
         presentation = Presentation.EXPANDED
         render()
@@ -368,7 +374,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         if (presentation == Presentation.EXPANDED && transient == null) {
             handler.removeCallbacks(autoCollapse)
-            if (ongoing?.mode != IslandMode.CALL) handler.postDelayed(autoCollapse, EXPANDED_TIMEOUT_MS)
+            if (ongoing.values.lastOrNull()?.mode != IslandMode.CALL) handler.postDelayed(autoCollapse, EXPANDED_TIMEOUT_MS)
         }
     }
 

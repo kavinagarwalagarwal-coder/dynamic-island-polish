@@ -24,6 +24,18 @@ fun main() {
     check(abs(IslandMotion.expandedWidth(360f, 1f) - 196f) < 0.01f)
     check(IslandMotion.compactWidth(360f, 1f, 1f) <= IslandMotion.maxIslandWidth(360f, 1f))
     check(IslandMotion.idleWidth(360f, 1f, cutoutWidth = 400f) == 196f)
+    // Compact is two slots around the sensor: 52.33 pt, 62.33 pt on the wider class.
+    check(abs(IslandMotion.compactSlotWidth(393f, 1f) - 52.33f) < 0.01f)
+    check(abs(IslandMotion.compactSlotWidth(430f, 1f) - 62.33f) < 0.01f)
+    // Expanded cards share one 44 pt radius with 20 pt concentric content margins.
+    check(abs(IslandMotion.INNER_RADIUS_DP - 24f) < 0.01f)
+    check(abs(IslandMotion.EXPANDED_RADIUS_DP - IslandMotion.EXPANDED_MARGIN_DP - 24f) < 0.01f)
+    check(IslandMotion.EXPANDED_MIN_HEIGHT_DP == 84f && IslandMotion.EXPANDED_MAX_HEIGHT_DP == 160f)
+    // Response times map onto spring stiffness: 0.45 s expand, 0.35 s collapse.
+    check(abs(IslandMotion.stiffnessFor(0.45f) - 194.8f) < 1f)
+    check(abs(IslandMotion.stiffnessFor(0.35f) - 322.2f) < 1f)
+    check(IslandMotion.minimalPillWidth(360f, 1f) <= IslandMotion.maxIslandWidth(360f, 1f))
+    check(IslandMotion.minimalPillWidth(360f, 1f) == 160f)
     check(abs(IslandMotion.dampingRatio(400f, 32f) - 0.8f) < 0.001f)
     check(ClockTimeline.parseRemaining("Time left 9:00") == 540_000L)
     check(ClockTimeline.parseRemaining("1:02:03 remaining") == 3_723_000L)

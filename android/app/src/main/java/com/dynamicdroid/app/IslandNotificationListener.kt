@@ -110,9 +110,13 @@ class IslandNotificationListener : NotificationListenerService() {
         val paused = mode == IslandMode.TIMER && !chronometer &&
             (actions.any { it.label.equals("Resume", ignoreCase = true) || it.label.equals("Start", ignoreCase = true) } ||
                 text.contains("paused", ignoreCase = true))
+        val now = System.currentTimeMillis()
+        // Clock's timer notifications carry the deadline in `when`, not a chronometer.
+        val deadline = n.`when`.takeIf { mode == IslandMode.TIMER && !paused && it > now }
         val base = when {
             chronometer || mode == IslandMode.CALL -> n.`when`.takeIf { it > 0L }
-            parsedRemaining != null && !paused -> System.currentTimeMillis() + parsedRemaining
+            parsedRemaining != null && !paused -> now + parsedRemaining
+            deadline != null -> deadline
             else -> null
         }
 
@@ -129,7 +133,7 @@ class IslandNotificationListener : NotificationListenerService() {
             contentIntent = n.contentIntent,
             actions = actions,
             chronometerBase = base,
-            chronometerCountDown = nativeCountDown || parsedRemaining != null,
+            chronometerCountDown = nativeCountDown || parsedRemaining != null || deadline != null,
             pausedTimerMs = if (paused) parsedRemaining else null,
         ))
     }
