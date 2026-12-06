@@ -13,8 +13,11 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Choreographer
@@ -45,6 +48,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     interface Callbacks {
         fun onOpen(activity: LiveActivity) {}
+        /** Tapped a detached circle: promote it into the pill. */
+        fun onSwap(activity: LiveActivity) {}
         fun onAction(activity: LiveActivity, action: IslandAction) {}
         fun onMedia(activity: LiveActivity, command: String, positionMs: Long? = null) {}
         fun onExpandRequest() {}
@@ -64,13 +69,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     var presentation = Presentation.IDLE
         private set
 
-    /** A second ongoing activity, shown detached as the minimal circle beside the pill. */
-    var secondary: LiveActivity? = null
+    /** Detached minimal activities: left slot first, at most two. */
+    var detached: List<LiveActivity> = emptyList()
         private set
 
-    fun setSecondary(next: LiveActivity?) {
-        if (next?.key == secondary?.key) { secondary = next; return }
-        secondary = next
+    fun setDetached(next: List<LiveActivity>) {
+        if (next.map { it.key } == detached.map { it.key }) { detached = next; return }
+        detached = next
         settled = false
         show(activity, presentation)
         kick()
@@ -79,6 +84,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
+
+    /** System "Remove animations" (animator scale 0) means crossfade only, no springs. */
+    private val animationScale = Settings.Global.getFloat(
+        context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+    )
+    private val reduceMotion: Boolean get() = animationScale == 0f
 
     private var baseTop = dp(8f)
     private var fit = IslandFit()
@@ -163,9 +174,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var introHoldUntil = 0L
     private val introWiden = Runnable { widenIntro() }
     private val shapeSprings = listOf(widthS, heightS, radiusS, topS, centerS)
-    // Detached minimal circle: scales in from the pill's edge and springs back when it leaves.
+    // Detached minimal circles: scale in from the pill's edge and spring back when they leave.
     private val minimalS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
-    private val springs = listOf(widthS, heightS, radiusS, topS, centerS, expandedA, compactA, pressS, stretchS, absorbS, introS, concealS, minimalS)
+    // A swapped-out activity flies from the pill into its new circle.
+    private val outgoingS = Spring(0f, 260f, 1f, 0.004f)
+    private var outgoing: LiveActivity? = null
+    private var contentNode: RenderNode? = null
+    private val springs = listOf(
+        widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
+        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS,
+    )
     // Content trails the shell: out before the shape shrinks, in 150 ms after a 60 ms beat.
     private var contentShownAt = 0L
 
@@ -259,6 +277,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     fun show(next: LiveActivity?, nextPresentation: Presentation, absorb: Boolean = false) {
         val p = if (next == null) Presentation.IDLE else nextPresentation
+        val previousActivity = activity
         val previousKey = activity?.key
         val previousMode = activity?.mode
         val previousPresentation = presentation
@@ -275,9 +294,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val spec = specFor(p, next)
         val growing = spec.w * spec.h >= widthS.value * heightS.value
         applyShapeSprings(growing)
-        minimalS.target = if (p == Presentation.COMPACT && secondary != null) 1f else 0f
+        minimalS.target = if (p == Presentation.COMPACT && detached.isNotEmpty()) 1f else 0f
         if (previousPresentation != p || previousKey != next?.key || previousMode != next?.mode) {
             restartContentGate()
+        }
+        // Tapping a detached circle swaps it into the pill: the old pill flies into that slot.
+        val swapped = previousPresentation == Presentation.COMPACT && p == Presentation.COMPACT &&
+            previousActivity != null && next != null && next.key != previousActivity.key &&
+            detached.any { it.key == previousActivity.key }
+        if (swapped) {
+            outgoing = previousActivity
+            if (reduceMotion) outgoingS.snap(0f) else { outgoingS.snap(1f); outgoingS.target = 0f }
         }
 
         if (absorb && next != null) {
@@ -299,6 +326,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         topS.target = baseTop
         absorbS.target = 0f
         setContentTargets(p)
+        if (reduceMotion) {
+            // Crossfade only: the shell lands immediately, content still fades via the gate.
+            shapeSprings.forEach { it.snap(it.target) }
+            minimalS.snap(minimalS.target)
+            compactA.snap(compactA.target)
+            expandedA.snap(expandedA.target)
+            outgoingS.snap(0f)
+        }
         settled = false
         kick()
     }
@@ -426,15 +461,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun idleWidth() =
         IslandMotion.idleWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
 
-    private fun compactWidth() =
-        IslandMotion.compactWidth(resources.displayMetrics.widthPixels.toFloat(), density, fit.pillWidth) / fit.scale
-
     /** Apple's 52.33 pt leading/trailing slot, one per end of the compact pill. */
     private fun compactSlot() =
         IslandMotion.compactSlotWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
 
-    private fun minimalPillWidth() =
-        IslandMotion.minimalPillWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
+    /** Pill/circle footprint for the current number of detached activities. */
+    private fun layout() = IslandMotion.islandLayout(
+        resources.displayMetrics.widthPixels.toFloat(), density, detached.size, fit.pillWidth
+    )
 
     private fun expandedWidth() =
         IslandMotion.expandedWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
@@ -455,9 +489,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             return Spec(idleWidth(), h, h / 2f, screenCenter())
         }
         if (p == Presentation.COMPACT) {
-            val h = dp(IslandMotion.COMPACT_HEIGHT_DP)
-            // A second activity claims the detached circle, so the pill itself contracts.
-            val w = if (secondary != null) minimalPillWidth() else compactWidth()
+            val l = layout()
+            // Detached activities contract the pill; a cramped row falls back to a 28 pt circle.
+            val w = l.pillWidth / fit.scale
+            val h = if (l.limited) l.circleSize / fit.scale else dp(IslandMotion.COMPACT_HEIGHT_DP)
             return Spec(w, h, h / 2f, cameraCenter())
         }
         // One 44 pt radius for every expanded card, heights inside Apple's 84-160 band.
@@ -497,6 +532,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             s.step(dt)
             if (!s.isAtRest) rest = false
         }
+        if (outgoing != null && outgoingS.isAtRest) outgoing = null
         invalidate()
         if (rest && !settled && !tracking) {
             settled = true
@@ -617,6 +653,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.drawRoundRect(rect, r, r, shapePaint)
         drawSheen(canvas, r)
         drawMinimal(canvas, intro)
+        drawOutgoing(canvas)
         if (a == null) { canvas.restore(); if (layered) canvas.restore(); return }
 
         clip.reset()
@@ -627,6 +664,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val ea = expandedA.value.coerceIn(0f, 1f)
         val ca = compactA.value.coerceIn(0f, 1f)
         val gate = contentGateAlpha()
+        // Content lands into the shell: scale up from 0.92 with a short blur that clears.
+        val entering = !reduceMotion && gate < 0.999f
+        if (entering) {
+            canvas.save()
+            val sc = 0.92f + 0.08f * gate
+            canvas.scale(sc, sc, rect.centerX(), rect.centerY())
+        }
+
+        // Drawn verbatim into either the window canvas or a RenderNode (for the entry blur).
+        fun drawContent(canvas: Canvas) {
+        @Suppress("NAME_SHADOWING")
         val liveTimer = isLiveTimer(a)
         actionHits.clear()
         if (ea > 0.01f) {
@@ -664,6 +712,22 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // The timer's ring and digits are shared between compact and expanded and morph between them.
         if (liveTimer) drawTimerMorph(canvas, a, ea, ca, intro)
         if (absorb > 0.01f) drawAbsorb(canvas, a, absorb)
+        }
+
+        if (entering && Build.VERSION.SDK_INT >= 31) {
+            // Blur lives on a RenderNode: blurs the incoming content, not the shell.
+            val node = contentNode ?: RenderNode("island-content").also { contentNode = it }
+            val blur = ((1f - gate) * dp(4f)).coerceAtLeast(0.1f)
+            node.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
+            val rec = node.beginRecording(width, height)
+            drawContent(rec)
+            node.endRecording()
+            canvas.drawRenderNode(node)
+        } else {
+            contentNode?.setRenderEffect(null)
+            drawContent(canvas)
+        }
+        if (entering) canvas.restore()
         canvas.restore()
         canvas.restore()
         if (layered) canvas.restore()
@@ -721,24 +785,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      */
     private fun drawCompact(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val cy = rect.centerY()
+        if (layout().limited) {
+            // Limited width: Apple renders compact as a 28 pt circle carrying one glyph.
+            drawCompactGlyph(canvas, a, rect.centerX(), cy, dp(16f), alpha)
+            return
+        }
         val slot = compactSlot()
         val lead = rect.left + slot / 2f
         val trail = rect.right - slot / 2f
-        val s = dp(22f)
-        when (a.mode) {
-            IslandMode.MUSIC -> drawArtwork(canvas, a, lead - s / 2, cy - s / 2, s, dp(6f), alpha)
-            IslandMode.CALL -> {
-                fillPaint.color = withAlpha(NothingStyle.muted, alpha)
-                canvas.drawCircle(lead, cy, s / 2, fillPaint)
-                drawPhone(canvas, lead, cy, dp(13f), alpha, false)
-            }
-            IslandMode.CHARGING -> drawBolt(canvas, lead, cy, dp(14f), withAlpha(accentSoft, alpha))
-            else -> {
-                val img = a.artwork ?: a.appIcon
-                if (img != null) drawImage(canvas, img, lead - s / 2, cy - s / 2, s, s / 2, alpha)
-                else drawLetterTile(canvas, a, lead - s / 2, cy - s / 2, s, s / 2, alpha)
-            }
-        }
+        drawCompactGlyph(canvas, a, lead, cy, dp(22f), alpha)
         val maxW = slot - dp(8f)
         smallPaint.textAlign = Paint.Align.CENTER
         when (a.mode) {
@@ -756,40 +811,92 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         smallPaint.textAlign = Paint.Align.LEFT
     }
 
-    private fun minimalCircle(): Triple<Float, Float, Float> {
+    private data class MinimalCircle(val activity: LiveActivity, val cx: Float, val cy: Float, val radius: Float)
+
+    /** Detached circles: slot 0 left of the pill, slot 1 right, at the current circle size. */
+    private fun minimalCenters(): List<MinimalCircle> {
+        if (detached.isEmpty()) return emptyList()
+        val l = layout()
         val mi = minimalS.value.coerceIn(0f, 1f)
-        val size = dp(IslandMotion.MINIMAL_SIZE_DP) * (0.6f + 0.4f * mi)
-        val gap = dp(IslandMotion.MINIMAL_GAP_DP) * mi
-        return Triple(rect.left - gap - size / 2f, rect.centerY(), size / 2f)
+        val radius = l.circleSize * (0.6f + 0.4f * mi) / fit.scale / 2f
+        val gap = l.gap * mi / fit.scale
+        return detached.mapIndexed { i, a ->
+            val cx = if (i == 0) rect.left - gap - radius else rect.right + gap + radius
+            MinimalCircle(a, cx, rect.centerY(), radius)
+        }
     }
 
-    /** Detached minimal presentation: a circle carrying the second activity, left of the pill. */
+    /** Detached minimal presentation: up to two circles, one on each side of the pill. */
     private fun drawMinimal(canvas: Canvas, intro: Float) {
-        val s = secondary ?: return
         if (presentation != Presentation.COMPACT) return
         val mi = minimalS.value.coerceIn(0f, 1f)
-        val (cx, cy, radius) = minimalCircle()
+        if (mi < 0.02f) return
         val alpha = (((mi - 0.12f) / 0.88f).coerceIn(0f, 1f) * 255 * intro).toInt()
         if (alpha < 3) return
-        fillPaint.color = baseColor
-        fillPaint.alpha = alpha
-        canvas.drawCircle(cx, cy, radius, fillPaint)
-        fillPaint.alpha = 255
-        when {
-            s.mode == IslandMode.TIMER && s.clockMs() != null ->
-                drawRing(canvas, cx, cy, radius * 0.58f, dp(2.2f), timerFraction(s), alpha)
-            s.mode == IslandMode.MUSIC -> {
-                val g = radius * 1.15f
-                drawArtwork(canvas, s, cx - g / 2, cy - g / 2, g, g / 2, alpha)
-            }
-            s.mode == IslandMode.CALL -> drawPhone(canvas, cx, cy, radius * 1.1f, alpha, false)
-            else -> {
-                val icon = s.appIcon
-                val g = radius * 1.15f
-                if (icon != null) drawImage(canvas, icon, cx - g / 2, cy - g / 2, g, g / 2, alpha)
-                else drawLetterTile(canvas, s, cx - g / 2, cy - g / 2, g, g / 2, alpha)
+        for (c in minimalCenters()) {
+            val s = c.activity
+            fillPaint.color = baseColor
+            fillPaint.alpha = alpha
+            canvas.drawCircle(c.cx, c.cy, c.radius, fillPaint)
+            fillPaint.alpha = 255
+            when {
+                s.mode == IslandMode.TIMER && s.clockMs() != null ->
+                    drawRing(canvas, c.cx, c.cy, c.radius * 0.58f, dp(2.2f), timerFraction(s), alpha)
+                s.mode == IslandMode.MUSIC -> {
+                    val g = c.radius * 1.15f
+                    drawArtwork(canvas, s, c.cx - g / 2, c.cy - g / 2, g, g / 2, alpha)
+                }
+                s.mode == IslandMode.CALL -> drawPhone(canvas, c.cx, c.cy, c.radius * 1.1f, alpha, false)
+                else -> {
+                    val icon = s.appIcon
+                    val g = c.radius * 1.15f
+                    if (icon != null) drawImage(canvas, icon, c.cx - g / 2, c.cy - g / 2, g, g / 2, alpha)
+                    else drawLetterTile(canvas, s, c.cx - g / 2, c.cy - g / 2, g, g / 2, alpha)
+                }
             }
         }
+    }
+
+    /** One glyph for compact content, shared by the pill, the limited circle and a swap. */
+    private fun drawCompactGlyph(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, s: Float, alpha: Int) {
+        when (a.mode) {
+            IslandMode.MUSIC -> drawArtwork(canvas, a, cx - s / 2, cy - s / 2, s, dp(6f), alpha)
+            IslandMode.CALL -> {
+                fillPaint.color = withAlpha(NothingStyle.muted, alpha)
+                canvas.drawCircle(cx, cy, s / 2, fillPaint)
+                drawPhone(canvas, cx, cy, s * 0.58f, alpha, false)
+            }
+            IslandMode.CHARGING -> drawBolt(canvas, cx, cy, s * 0.64f, withAlpha(accentSoft, alpha))
+            else -> {
+                val img = a.artwork ?: a.appIcon
+                if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, s / 2, alpha)
+                else drawLetterTile(canvas, a, cx - s / 2, cy - s / 2, s, s / 2, alpha)
+            }
+        }
+    }
+
+    /** The activity that just lost the pill springs from its old rect into the tapped circle. */
+    private fun drawOutgoing(canvas: Canvas) {
+        val a = outgoing ?: return
+        val t = outgoingS.value.coerceIn(0f, 1f)
+        if (t <= 0.01f) { outgoing = null; return }
+        val e = 1f - t
+        val target = minimalCenters().firstOrNull { it.activity.key == a.key }
+        val tr = (layout().circleSize / fit.scale) / 2f
+        val w = lerp(rect.width(), tr * 2f, e)
+        val h = lerp(rect.height(), tr * 2f, e)
+        val cx = lerp(rect.centerX(), target?.cx ?: (rect.left - tr), e)
+        val cy = rect.centerY()
+        val rr = h / 2f
+        val alpha = (255 * t).toInt()
+        fillPaint.color = baseColor
+        fillPaint.alpha = alpha
+        canvas.drawRoundRect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f, rr, rr, fillPaint)
+        fillPaint.alpha = 255
+        val g = min(w, h) * 0.5f
+        val img = a.artwork ?: a.appIcon
+        if (img != null) drawImage(canvas, img, cx - g / 2f, cy - g / 2f, g, g / 2f, alpha)
+        else drawLetterTile(canvas, a, cx - g / 2f, cy - g / 2f, g, g / 2f, alpha)
     }
 
     private fun drawMusicExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
@@ -1205,6 +1312,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         return try { handleTouch(local) } finally { local.recycle() }
     }
 
+    /** A detached circle: tap swaps it into the pill, long-press opens its app. */
+    private var circleDown: LiveActivity? = null
+    private var circleLongFired = false
+    private val circleLongPress = Runnable {
+        val a = circleDown ?: return@Runnable
+        circleLongFired = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        callbacks?.onOpen(a)
+    }
+
     private fun handleTouch(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_OUTSIDE -> {
@@ -1212,14 +1329,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 return false
             }
             MotionEvent.ACTION_DOWN -> {
-                val s = secondary
-                if (s != null && presentation == Presentation.COMPACT) {
-                    val (mx, my, mr) = minimalCircle()
-                    val dx = e.x - mx
-                    val dy = e.y - my
-                    if (dx * dx + dy * dy <= (mr + dp(6f)) * (mr + dp(6f))) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        callbacks?.onOpen(s)
+                if (presentation == Presentation.COMPACT) {
+                    val c = minimalCenters().firstOrNull {
+                        val dx = e.x - it.cx
+                        val dy = e.y - it.cy
+                        dx * dx + dy * dy <= (it.radius + dp(6f)) * (it.radius + dp(6f))
+                    }
+                    if (c != null) {
+                        circleDown = c.activity
+                        circleLongFired = false
+                        removeCallbacks(circleLongPress)
+                        postDelayed(circleLongPress, LONG_PRESS_MS)
                         return true
                     }
                 }
@@ -1261,6 +1381,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                val circle = circleDown
+                if (circle != null) {
+                    circleDown = null
+                    removeCallbacks(circleLongPress)
+                    if (!circleLongFired) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        callbacks?.onSwap(circle)
+                    }
+                    circleLongFired = false
+                    return true
+                }
                 if (!tracking) return false
                 finishTouch()
                 val dy = e.y - downY
@@ -1284,6 +1415,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                if (circleDown != null) {
+                    circleDown = null
+                    circleLongFired = false
+                    removeCallbacks(circleLongPress)
+                    return true
+                }
                 finishTouch()
                 seeking = false
                 return true

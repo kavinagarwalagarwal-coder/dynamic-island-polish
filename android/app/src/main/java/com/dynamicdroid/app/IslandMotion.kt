@@ -34,6 +34,13 @@ object IslandMotion {
     const val MINIMAL_GAP_DP = 6f
     /** Compact pill while a second activity sits beside it in minimal. */
     const val MINIMAL_PILL_WIDTH_DP = 160f
+    /** Limited width: Apple renders compact and minimal into a 28 pt circle. */
+    const val LIMITED_SIZE_DP = 28f
+    /** One pill plus at most two detached activities. */
+    const val MAX_DETACHED = 2
+    const val MAX_ACTIVITIES = 3
+    /** Apple's expanded width on the 393 pt class; 371 pt, not the old 371 x 1.05. */
+    const val EXPANDED_WIDTH_DP = 371f
 
     const val EXPANDED_RADIUS_DP = 44f
     const val EXPANDED_MARGIN_DP = 20f
@@ -98,7 +105,46 @@ object IslandMotion {
     fun minimalPillWidth(screenWidth: Float, density: Float): Float =
         min(MINIMAL_PILL_WIDTH_DP * density, maxIslandWidth(screenWidth, density))
 
-    /** Apple's 371 points would sit under the corner glyphs, so expanded stops at the gap. */
+    /**
+     * Apple's 371 points on phones, but never wider than the centre gap (which is wider in
+     * landscape, so the card can reach its spec proportion without touching the glyphs).
+     */
     fun expandedWidth(screenWidth: Float, density: Float): Float =
-        maxIslandWidth(screenWidth, density)
+        min(EXPANDED_WIDTH_DP * density, maxIslandWidth(screenWidth, density))
+
+    /** Pill + detached-circle footprint for one, two and three concurrent activities. */
+    data class IslandLayout(
+        val pillWidth: Float,
+        val limited: Boolean,
+        val circleSize: Float,
+        val gap: Float,
+    )
+
+    /**
+     * Compact with detached activities: shrink the pill in steps until the whole footprint
+     * (pill + circles + 6 pt gaps + 4 pt breathing room each side) fits the glyph gap. If even
+     * the smallest pill cannot fit, fall back to limited width: a 28 pt circle.
+     */
+    fun islandLayout(
+        screenWidth: Float,
+        density: Float,
+        detached: Int,
+        pillScale: Float = 1f,
+    ): IslandLayout {
+        val gapWidth = maxIslandWidth(screenWidth, density)
+        val circle = MINIMAL_SIZE_DP * density
+        val gap = MINIMAL_GAP_DP * density
+        val pad = 4f * density
+        if (detached <= 0) {
+            return IslandLayout(compactWidth(screenWidth, density, pillScale), false, circle, gap)
+        }
+        for (points in floatArrayOf(MINIMAL_PILL_WIDTH_DP, 150f, 140f, 128f)) {
+            val w = points * density
+            if (w + detached * (circle + gap) + 2f * pad <= gapWidth) {
+                return IslandLayout(w, false, circle, gap)
+            }
+        }
+        val limited = LIMITED_SIZE_DP * density
+        return IslandLayout(limited, true, limited, gap)
+    }
 }

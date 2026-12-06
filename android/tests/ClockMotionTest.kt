@@ -36,6 +36,19 @@ fun main() {
     check(abs(IslandMotion.stiffnessFor(0.35f) - 322.2f) < 1f)
     check(IslandMotion.minimalPillWidth(360f, 1f) <= IslandMotion.maxIslandWidth(360f, 1f))
     check(IslandMotion.minimalPillWidth(360f, 1f) == 160f)
+    // Three activities on a 411 pt phone: the pill steps down to 150 pt so pill + two circles fit.
+    check(abs(IslandMotion.islandLayout(411f, 1f, 0).pillWidth - 230f) < 0.01f)
+    check(abs(IslandMotion.islandLayout(411f, 1f, 1).pillWidth - 160f) < 0.01f)
+    check(abs(IslandMotion.islandLayout(411f, 1f, 2).pillWidth - 150f) < 0.01f)
+    check(!IslandMotion.islandLayout(411f, 1f, 2).limited)
+    check(abs(IslandMotion.islandLayout(411f, 1f, 2).circleSize - 36.67f) < 0.01f)
+    // A narrow band cannot hold the row: limited width is a 28 pt circle.
+    check(IslandMotion.islandLayout(304f, 1f, 2).limited)
+    check(abs(IslandMotion.islandLayout(304f, 1f, 2).pillWidth - 28f) < 0.01f)
+    check(abs(IslandMotion.islandLayout(304f, 1f, 2).circleSize - 28f) < 0.01f)
+    // Landscape: 371 pt expanded, clamped to the (wider) gap on portrait.
+    check(abs(IslandMotion.expandedWidth(914f, 1f) - 371f) < 0.01f)
+    check(abs(IslandMotion.expandedWidth(411f, 1f) - 247f) < 0.01f)
     check(abs(IslandMotion.dampingRatio(400f, 32f) - 0.8f) < 0.001f)
     check(ClockTimeline.parseRemaining("Time left 9:00") == 540_000L)
     check(ClockTimeline.parseRemaining("1:02:03 remaining") == 3_723_000L)

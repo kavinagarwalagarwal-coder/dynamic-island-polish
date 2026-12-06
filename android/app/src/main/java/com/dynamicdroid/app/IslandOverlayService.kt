@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.content.res.Configuration
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
@@ -28,7 +29,8 @@ import kotlin.math.max
 /**
  * Hosts the island window and decides what it shows.
  *
- * - One ongoing activity (music, call, timer, navigation) lives in the compact island.
+ * - Up to three ongoing activities are live at once: the newest wraps the pill and the other
+ *   two detach into minimal circles left and right. Older ones queue until a slot frees up.
  * - Transient ones (messages, charging) briefly expand on top, then hand back.
  * - The ongoing activity hides while its app is open and flies into the island when you leave it.
  * - The window only ever grows before an animation and shrinks after it settles, so it never
@@ -164,7 +166,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
      * Prefers an accessibility overlay (above the status bar, so taps at the top reach the island)
      * and falls back to a normal overlay (below the status bar) when that isn't switched on.
      */
-    private fun attachWindow(): Boolean {
+    private fun attachWindow(intro: Boolean = true): Boolean {
         val a11y = IslandAccessibilityService.instance
         if (a11y == null && !Settings.canDrawOverlays(this)) return false
         val host: Context = a11y ?: this
@@ -200,8 +202,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             island = null; params = null
             return false
         }
-        view.hideForIntro()
-        view.post { view.playIntro() }
+        if (intro) {
+            view.hideForIntro()
+            view.post { view.playIntro() }
+        }
         return true
     }
 
@@ -211,9 +215,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         params = null
     }
 
-    private fun reattach() {
+    private fun reattach(playIntro: Boolean = true) {
         detachWindow()
-        if (attachWindow()) render()
+        if (attachWindow(playIntro)) render()
+    }
+
+    /** Rotation changes the window width; the island rebuilds its layout for the new band. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        handler.post { if (island != null) reattach(playIntro = false) }
     }
 
     // ---------------------------------------------------------------- state
@@ -229,9 +239,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             o != null -> presentation
             else -> Presentation.IDLE
         }
-        // Second live activity becomes the detached minimal circle beside the compact pill.
-        val second = if (t == null && p == Presentation.COMPACT) live.dropLast(1).lastOrNull() else null
-        view.setSecondary(second)
+        // The newest activity keeps the pill; the next two detach left then right. Anything
+        // older stays queued and slides in when one of the three ends.
+        val detached = if (t == null && p == Presentation.COMPACT) {
+            live.dropLast(1).takeLast(IslandMotion.MAX_DETACHED).reversed()
+        } else emptyList()
+        view.setDetached(detached)
         // Calls stay visible even over fullscreen video; everything else steps aside.
         val concealed = fullscreen && a?.mode != IslandMode.CALL
         view.setConcealed(concealed)
@@ -276,6 +289,14 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             }
             watcher?.start()
         }
+        render()
+    }
+
+    /** Tap on a detached circle: it trades places with the pill activity. */
+    override fun onSwap(activity: LiveActivity) {
+        val moved = ongoing.remove(activity.key) ?: return
+        ongoing[activity.key] = moved
+        presentation = Presentation.COMPACT
         render()
     }
 
@@ -482,8 +503,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         private const val CHANNEL_ID = "dynamic_island"
         private const val NOTIFICATION_ID = 7104
         private const val EXPANDED_TIMEOUT_MS = 6_000L
-        private const val MESSAGE_TIMEOUT_MS = 5_000L
-        private const val TIMER_PEEK_MS = 2_600L
+        /** Apple dwells ~3 s on an alert before collapsing back to compact. */
+        private const val MESSAGE_TIMEOUT_MS = 3_000L
+        private const val TIMER_PEEK_MS = 3_000L
         /** Lets the system's unlock animation finish so the intro is actually visible. */
         private const val UNLOCK_SETTLE_MS = 320L
     }
