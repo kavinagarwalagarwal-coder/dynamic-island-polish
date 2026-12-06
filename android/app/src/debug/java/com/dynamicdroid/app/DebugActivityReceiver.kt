@@ -52,6 +52,9 @@ class DebugActivityReceiver : BroadcastReceiver() {
             "unlock" -> IslandMode.UNLOCK
             "volume" -> IslandMode.VOLUME
             "brightness" -> IslandMode.BRIGHTNESS
+            "camera" -> IslandMode.CAMERA
+            "mic", "microphone" -> IslandMode.MICROPHONE
+            "lowbattery", "low" -> IslandMode.LOW_BATTERY
             else -> IslandMode.MUSIC
         }
         val now = SystemClock.elapsedRealtime()

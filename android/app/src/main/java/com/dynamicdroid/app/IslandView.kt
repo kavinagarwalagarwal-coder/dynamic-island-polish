@@ -50,6 +50,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fun onOpen(activity: LiveActivity) {}
         /** Tapped a detached circle: promote it into the pill. */
         fun onSwap(activity: LiveActivity) {}
+        /** Horizontal swipe: cycle which live activity holds the pill. */
+        fun onCycle() {}
         fun onAction(activity: LiveActivity, action: IslandAction) {}
         fun onMedia(activity: LiveActivity, command: String, positionMs: Long? = null) {}
         fun onExpandRequest() {}
@@ -1052,6 +1054,28 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 canvas.drawArc(cx - r * 0.28f, cy - r * 0.3f, cx + r * 0.28f, cy + r * 0.3f, -50f, 100f, false, glyphStroke)
                 canvas.drawArc(cx - r * 0.16f, cy - r * 0.52f, cx + r * 0.5f, cy + r * 0.52f, -40f, 80f, false, glyphStroke)
             }
+            IslandMode.CAMERA -> {
+                fillPaint.color = withAlpha(0xFF32D74B.toInt(), alpha)
+                canvas.drawCircle(cx, cy, r * 0.56f, fillPaint)
+                fillPaint.color = withAlpha(0xFF0B2C13.toInt(), alpha)
+                canvas.drawCircle(cx, cy, r * 0.22f, fillPaint)
+            }
+            IslandMode.MICROPHONE -> {
+                fillPaint.color = withAlpha(0xFFFF9F0A.toInt(), alpha)
+                canvas.drawCircle(cx, cy, r * 0.56f, fillPaint)
+                fillPaint.color = withAlpha(0xFF3A2200.toInt(), alpha)
+                canvas.drawRoundRect(cx - r * 0.11f, cy - r * 0.32f, cx + r * 0.11f, cy + r * 0.04f, r * 0.11f, r * 0.11f, fillPaint)
+                canvas.drawRect(cx - r * 0.26f, cy + r * 0.12f, cx + r * 0.26f, cy + r * 0.18f, fillPaint)
+            }
+            IslandMode.LOW_BATTERY -> {
+                glyphStroke.color = red
+                glyphStroke.strokeWidth = max(dp(1.6f), s * 0.07f)
+                canvas.drawRoundRect(cx - r * 0.72f, cy - r * 0.38f, cx + r * 0.5f, cy + r * 0.38f, r * 0.14f, r * 0.14f, glyphStroke)
+                fillPaint.color = red
+                canvas.drawRect(cx + r * 0.5f, cy - r * 0.14f, cx + r * 0.68f, cy + r * 0.14f, fillPaint)
+                canvas.drawRect(cx - r * 0.55f, cy - r * 0.2f, cx - r * 0.3f, cy + r * 0.2f, fillPaint)
+                glyphStroke.color = red
+            }
             IslandMode.BRIGHTNESS -> {
                 fillPaint.color = white
                 canvas.drawCircle(cx, cy, r * 0.3f, fillPaint)
@@ -1634,10 +1658,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 }
                 if (!tracking) return false
                 finishTouch()
+                val dx = e.x - downX
                 val dy = e.y - downY
                 val a = activity
                 when {
                     longFired -> Unit
+                    dragging && abs(dx) > dp(36f) && abs(dx) > abs(dy) &&
+                        presentation == Presentation.COMPACT -> {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        callbacks?.onCycle()
+                    }
                     seeking && a != null -> {
                         val pos = (a.durationMs * seekFraction).toLong()
                         activity = a.copy(positionMs = pos, positionUpdatedAt = SystemClock.elapsedRealtime())
@@ -1687,9 +1717,42 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun swipeUp() {
         val a = activity ?: return
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if (presentation == Presentation.EXPANDED && !a.isTransient) callbacks?.onCollapseRequest()
         else callbacks?.onDismiss(a)
+    }
+
+    /** TalkBack: Activate, Expand / Collapse and Dismiss, matching the touch gestures. */
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        val a = activity ?: return
+        info.isClickable = true
+        info.className = "android.widget.Button"
+        when (presentation) {
+            Presentation.COMPACT -> info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND)
+            Presentation.EXPANDED -> info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE)
+            else -> Unit
+        }
+        if (!a.isTransient) info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS)
+    }
+
+    override fun performAccessibilityAction(action: Int, args: android.os.Bundle?): Boolean {
+        val a = activity
+        return when (action) {
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_EXPAND -> {
+                callbacks?.onExpandRequest(); true
+            }
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_COLLAPSE -> {
+                callbacks?.onCollapseRequest(); true
+            }
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_DISMISS -> {
+                if (a == null) return super.performAccessibilityAction(action, args)
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                callbacks?.onDismiss(a)
+                true
+            }
+            else -> super.performAccessibilityAction(action, args)
+        }
     }
 
     /** Hit on interactive controls (buttons, transport) must stay instant — no double-tap wait. */

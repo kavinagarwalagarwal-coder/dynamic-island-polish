@@ -99,15 +99,27 @@ object IslandBus {
     var mediaControl: ((command: String, positionMs: Long?) -> Boolean)? = null
 
     fun post(activity: LiveActivity) = main.post {
-        if (!activity.isTransient) {
-            ongoing.remove(activity.key)
-            ongoing[activity.key] = activity
+        if (activity.key !in muted) {
+            if (!activity.isTransient) {
+                ongoing.remove(activity.key)
+                ongoing[activity.key] = activity
+            }
+            listener?.onActivity(activity)
         }
-        listener?.onActivity(activity)
     }
 
     fun remove(key: String) = main.post {
         ongoing.remove(key)
+        muted.remove(key)
+        listener?.onRemoved(key)
+    }
+
+    /** Swiped away on the island: ignore further updates until the notification is removed. */
+    private val muted = HashSet<String>()
+
+    fun forget(key: String) = main.post {
+        ongoing.remove(key)
+        muted.add(key)
         listener?.onRemoved(key)
     }
 

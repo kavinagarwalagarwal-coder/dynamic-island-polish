@@ -130,6 +130,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     handler.removeCallbacks(waitForUnlock)
                     handler.post(waitForUnlock)
+                    if (intent.action == Intent.ACTION_USER_PRESENT) {
+                        // Face ID equivalent: the keyguard just accepted an unlock.
+                        handler.postDelayed(unlockPing, 1_200L)
+                    }
                 }
             }
         }
@@ -162,6 +166,23 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         IslandAccessibilityService.onChanged = { handler.post { reattach() } }
         attachWindow()
         IslandBus.listener = this
+        signals = SystemSignals(this, ::onActivity) { key -> onRemoved(key) }.also { it.start() }
+        handler.postDelayed(keyguardTick, 800)
+    }
+
+    private var signals: SystemSignals? = null
+    private var lastLocked = false
+
+    /** The keyguard has no "changed" broadcast: poll it so conceal/reveal follows the lock. */
+    private val keyguardTick = object : Runnable {
+        override fun run() {
+            val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+            if (locked != lastLocked) {
+                lastLocked = locked
+                render()
+            }
+            handler.postDelayed(this, 700)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -425,7 +446,43 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         render()
     }
 
-    override fun onDismiss(activity: LiveActivity) = onCollapseRequest()
+    override fun onDismiss(activity: LiveActivity) {
+        if (activity.isTransient) {
+            transient = null
+            handler.removeCallbacks(clearTransient)
+            render()
+            return
+        }
+        // Swiped away: drop the island state and mute the notification until it is removed.
+        if (activity.mode != IslandMode.CALL) {
+            ongoing.remove(activity.key)
+            IslandBus.forget(activity.key)
+            if (ongoing.isEmpty()) watcher?.stop()
+            handler.removeCallbacks(autoCollapse)
+        }
+        presentation = Presentation.COMPACT
+        render()
+    }
+
+    /** Horizontal swipe: the next detached activity becomes the pill. */
+    override fun onCycle() {
+        if (ongoing.size < 2) return
+        val entries = ongoing.entries.toList()
+        val primary = entries.last()
+        ongoing.clear()
+        ongoing[primary.key] = primary.value
+        entries.dropLast(1).forEach { ongoing[it.key] = it.value }
+        presentation = Presentation.COMPACT
+        render()
+    }
+
+    private val unlockPing = Runnable {
+        onActivity(LiveActivity(
+            key = "unlock", packageName = "android", mode = IslandMode.UNLOCK,
+            title = "Unlocked", subtitle = "Face ID", appLabel = "System",
+            appIcon = null, artwork = null, accent = NothingStyle.foreground,
+        ))
+    }
 
     override fun onFullscreenChanged(fullscreen: Boolean) {
         if (this.fullscreen == fullscreen) return
@@ -523,6 +580,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onDestroy() {
+        signals?.stop()
+        handler.removeCallbacks(keyguardTick)
+        handler.removeCallbacks(unlockPing)
         if (IslandBus.listener === this) IslandBus.listener = null
         IslandAccessibilityService.onChanged = null
         watcher?.stop()
