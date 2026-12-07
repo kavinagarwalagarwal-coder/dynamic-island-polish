@@ -34,6 +34,10 @@ class DebugActivityReceiver : BroadcastReceiver() {
             IslandBus.remove(intent.getStringExtra("id") ?: "recording")
             return
         }
+        if (intent.getBooleanExtra("probe", false)) {
+            IslandBus.probe?.invoke()
+            return
+        }
         if (intent.hasExtra("trace")) {
             IslandView.traceMotion = intent.getBooleanExtra("trace", false)
             return
@@ -120,10 +124,15 @@ class DebugActivityReceiver : BroadcastReceiver() {
             appIcon = null,
             artwork = if (mode == IslandMode.MUSIC) gradientArt() else null,
             accent = NothingStyle.foreground,
-            actions = when (mode) {
-                IslandMode.CALL -> callActions(context)
+            actions = when {
+                // `--es actions "+1 min|Pause|Stop"` exercises the taller button-row variants.
+                intent.getStringExtra("actions") != null -> intent.getStringExtra("actions")!!
+                    .split('|', ';', ',').filter { it.isNotBlank() }
+                    .map { IslandAction(it, noop(context, it)) }
+                intent.getBooleanExtra("noActions", false) -> emptyList()
+                mode == IslandMode.CALL -> callActions(context)
                 // Screen recording supplies a Stop action, exactly as the notification would.
-                IslandMode.RECORDING, IslandMode.VOICE_MEMO -> stopActions(context, key)
+                mode == IslandMode.RECORDING || mode == IslandMode.VOICE_MEMO -> stopActions(context, key)
                 else -> emptyList()
             },
             isPlaying = mode == IslandMode.MUSIC,
@@ -131,7 +140,7 @@ class DebugActivityReceiver : BroadcastReceiver() {
             positionUpdatedAt = now,
             durationMs = 243_000L,
             chronometerBase = when (mode) {
-                IslandMode.TIMER -> System.currentTimeMillis() + 8 * 60_000L
+                IslandMode.TIMER -> System.currentTimeMillis() + intent.getIntExtra("minutes", 8) * 60_000L
                 // Captures and calls count up from whenever they started.
                 IslandMode.RECORDING, IslandMode.VOICE_MEMO, IslandMode.CALL ->
                     System.currentTimeMillis() - intent.getIntExtra("elapsed", 0) * 1_000L
@@ -157,15 +166,15 @@ class DebugActivityReceiver : BroadcastReceiver() {
         return listOf(IslandAction("Stop", pi))
     }
 
-    private fun callActions(context: Context): List<IslandAction> {
-        fun intentFor(label: String): PendingIntent {
-            val i = Intent(context, DebugActivityReceiver::class.java).setAction(DEBUG_NOOP)
-            return PendingIntent.getBroadcast(
-                context, label.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        }
-        return listOf(IslandAction("Accept", intentFor("accept")), IslandAction("Decline", intentFor("decline")))
+    private fun noop(context: Context, label: String): PendingIntent {
+        val i = Intent(context, DebugActivityReceiver::class.java).setAction(DEBUG_NOOP)
+        return PendingIntent.getBroadcast(
+            context, label.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
     }
+
+    private fun callActions(context: Context): List<IslandAction> =
+        listOf(IslandAction("Accept", noop(context, "accept")), IslandAction("Decline", noop(context, "decline")))
 
     private fun gradientArt(): Bitmap {
         val b = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)

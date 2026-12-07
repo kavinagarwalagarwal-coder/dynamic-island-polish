@@ -222,6 +222,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             it.applyTheme(IslandPreferences.readTheme(this))
         }
         island = view
+        // Reads the *current* island: reattach replaces the view, and a captured one would be stale.
+        IslandBus.probe = { island?.logAccessibilityNode() }
         val (w, h) = view.windowSizeFor(null, Presentation.IDLE)
         val type = if (a11y != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -613,6 +615,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         handler.removeCallbacks(keyguardTick)
         handler.removeCallbacks(unlockPing)
         if (IslandBus.listener === this) IslandBus.listener = null
+        IslandBus.probe = null
         IslandAccessibilityService.onChanged = null
         watcher?.stop()
         handler.removeCallbacksAndMessages(null)

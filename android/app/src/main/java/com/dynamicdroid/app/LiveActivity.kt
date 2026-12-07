@@ -114,6 +114,12 @@ object IslandBus {
     /** Set by the notification listener; returns true when a media session handled it. */
     var mediaControl: ((command: String, positionMs: Long?) -> Boolean)? = null
 
+    /**
+     * Debug probe: logs the overlay's own AccessibilityNodeInfo, the exact data TalkBack reads.
+     * uiautomator's dump does not include overlay windows on this image, so this is the check.
+     */
+    var probe: (() -> Unit)? = null
+
     fun post(activity: LiveActivity) = main.post {
         if (activity.key !in muted) {
             if (!activity.isTransient) {

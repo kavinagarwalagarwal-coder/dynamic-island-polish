@@ -288,9 +288,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var lastFrame = 0L
     private var settled = true
 
+    /** Reading order: RTL flips which slot is leading and which is trailing. */
+    private val mirrored: Boolean get() = layoutDirection == LAYOUT_DIRECTION_RTL
+
+    private var lastDescAt = 0L
+
     init {
         isClickable = true
         isFocusable = false
+        // Live clocks change the description; polite keeps TalkBack from interrupting the user.
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         refreshContentDescription()
         // Pre-Android 11 fallback: legacy flag still reports when the foreground app hides the status bar.
         @Suppress("DEPRECATION")
@@ -558,10 +565,28 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val r = dp(IslandMotion.EXPANDED_RADIUS_DP)
         return when (a.mode) {
             IslandMode.MUSIC -> Spec(w, dp(IslandMotion.EXPANDED_MAX_HEIGHT_DP), r, screenCenter())
-            IslandMode.CALL -> Spec(w, dp(if (visibleActions(a).size >= 2) 128f else 88f), r, screenCenter())
+            IslandMode.CALL -> Spec(
+                w,
+                dp(
+                    when {
+                        visibleActions(a).size >= 2 -> IslandMotion.EXPANDED_CALL_HEIGHT_DP
+                        visibleActions(a).isNotEmpty() -> 108f
+                        else -> 88f
+                    },
+                ),
+                r,
+                screenCenter(),
+            )
             IslandMode.MESSAGE -> Spec(w, dp(if (visibleActions(a).isEmpty()) 84f else 128f), r, screenCenter())
             IslandMode.CHARGING -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
-            IslandMode.TIMER -> Spec(w, dp(if (visibleActions(a).isEmpty()) 84f else 128f), r, screenCenter())
+            // 84 dp is the peek (digits + ring only); with actions the island grows to a
+            // three-button card, still inside Apple's 84-160 band.
+            IslandMode.TIMER -> Spec(
+                w,
+                dp(if (visibleActions(a).isEmpty()) 84f else IslandMotion.EXPANDED_TALL_HEIGHT_DP),
+                r,
+                screenCenter(),
+            )
             // Capture cards carry a clock plus an optional stop button, so they need the taller band.
             IslandMode.RECORDING, IslandMode.VOICE_MEMO ->
                 Spec(w, dp(if (visibleActions(a).isEmpty()) 96f else 132f), r, screenCenter())
@@ -899,8 +924,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             return
         }
         val slot = compactSlot()
-        val lead = rect.left + slot / 2f
-        val trail = rect.right - slot / 2f
+        // Slots follow reading order: in RTL the leading slot is the right one, so digits and
+        // meters swap sides instead of staying pinned to the left.
+        val lead = if (mirrored) rect.right - slot / 2f else rect.left + slot / 2f
+        val trail = if (mirrored) rect.left + slot / 2f else rect.right - slot / 2f
         // Capture activities put the clock in a slot rather than a glyph: Voice Memos leads with
         // elapsed and trails with the meter; screen recording leads with the red dot.
         if (a.mode == IslandMode.VOICE_MEMO) {
@@ -1353,11 +1380,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val l = rect.left + pad
         val t = rect.top + pad
         val rr = rect.right - pad
-        drawRecordDot(canvas, l + dp(7f), t + dp(14f), dp(6.5f), alpha)
+        drawRecordDot(canvas, if (mirrored) rr - dp(7f) else l + dp(7f), t + dp(14f), dp(6.5f), alpha)
         // "Recording" rather than "Screen recording": at the gap cap the clock needs its column.
-        text(canvas, "Recording", l + dp(22f), t + dp(19f), rr - dp(92f) - l, titlePaint, Color.WHITE, alpha)
-        text(canvas, a.chronometerText() ?: "0:00", rr, t + dp(22f), dp(88f), bigPaint, NothingStyle.foreground, alpha, alignRight = true)
-        text(canvas, "Screen · ${a.appLabel}", l + dp(22f), t + dp(38f), rr - dp(92f) - l, bodyPaint, GREY, alpha)
+        val textX = if (mirrored) rr else l + dp(22f)
+        val textW = rr - dp(92f) - l
+        text(canvas, "Recording", if (mirrored) rr - dp(22f) else textX, t + dp(19f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+        text(
+            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(22f), dp(88f),
+            bigPaint, NothingStyle.foreground, alpha, alignRight = !mirrored,
+        )
+        text(canvas, "Screen · ${a.appLabel}", if (mirrored) rr - dp(22f) else textX, t + dp(38f), textW, bodyPaint, GREY, alpha, alignRight = mirrored)
         drawStopButton(canvas, alpha)
     }
 
@@ -1367,13 +1399,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val t = rect.top + pad
         val rr = rect.right - pad
         // No avatar at the gap cap: the name needs that column more, and the red dot carries state.
-        drawRecordDot(canvas, l + dp(6f), t + dp(13f), dp(5.5f), alpha)
-        val tx = l + dp(20f)
-        val nameW = rr - tx - dp(84f)
-        text(canvas, a.title.ifBlank { "Voice Memo" }, tx, t + dp(18f), nameW, titlePaint, Color.WHITE, alpha)
-        text(canvas, a.appLabel, tx, t + dp(36f), nameW, bodyPaint, GREY, alpha)
-        text(canvas, a.chronometerText() ?: "0:00", rr, t + dp(30f), dp(84f), bigPaint, NothingStyle.foreground, alpha, alignRight = true)
-        drawLevelMeter(canvas, l + dp(24f), rect.bottom - dp(16f), dp(16f), late)
+        drawRecordDot(canvas, if (mirrored) rr - dp(6f) else l + dp(6f), t + dp(13f), dp(5.5f), alpha)
+        val tx = if (mirrored) rr - dp(20f) else l + dp(20f)
+        val nameW = rr - l - dp(104f)
+        text(canvas, a.title.ifBlank { "Voice Memo" }, tx, t + dp(18f), nameW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+        text(canvas, a.appLabel, tx, t + dp(36f), nameW, bodyPaint, GREY, alpha, alignRight = mirrored)
+        text(
+            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(30f), dp(84f),
+            bigPaint, NothingStyle.foreground, alpha, alignRight = !mirrored,
+        )
+        drawLevelMeter(canvas, if (mirrored) rr - dp(24f) else l + dp(24f), rect.bottom - dp(16f), dp(16f), late)
         drawStopButton(canvas, alpha)
     }
 
@@ -1403,10 +1438,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             // Two buttons do not fit beside the name at the capped width: stack them under it.
             val av = dp(44f)
             val top = rect.top + dp(16f)
-            drawAvatar(canvas, a, l, top, av, alpha)
-            val tx = l + av + dp(12f)
-            text(canvas, sub, tx, top + dp(16f), rr - tx, smallPaint, NothingStyle.muted, alpha)
-            text(canvas, a.title, tx, top + dp(36f), rr - tx, titlePaint, Color.WHITE, alpha)
+            drawAvatar(canvas, a, if (mirrored) rr - av else l, top, av, alpha)
+            val tx = if (mirrored) rr - av - dp(12f) else l + av + dp(12f)
+            val textW = rr - l - av - dp(12f)
+            text(canvas, sub, tx, top + dp(16f), textW, smallPaint, NothingStyle.muted, alpha, alignRight = mirrored)
+            text(canvas, a.title, tx, top + dp(36f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
             val btn = dp(44f)
             val gap = dp(20f)
             val total = btn * 2 + gap
@@ -1421,24 +1457,26 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         val av = dp(48f)
         val cy = rect.centerY()
-        drawAvatar(canvas, a, l, cy - av / 2, av, alpha)
+        drawAvatar(canvas, a, if (mirrored) rr - av else l, cy - av / 2, av, alpha)
         val btn = dp(44f)
-        var buttonsLeft = rr
+        // Buttons stack from the trailing edge; in RTL the name sits to their left.
+        var free = if (mirrored) l else rr
         if (decline != null) {
-            val x = buttonsLeft - btn
+            val x = if (mirrored) free else free - btn
             drawCallButton(canvas, x, cy - btn / 2, btn, NothingStyle.red, true, alpha)
             actionHits.add(RectF(x, cy - btn / 2, x + btn, cy + btn / 2) to decline)
-            buttonsLeft = x - dp(12f)
+            free = if (mirrored) x + btn + dp(12f) else x - dp(12f)
         }
         if (accept != null) {
-            val x = buttonsLeft - btn
+            val x = if (mirrored) free else free - btn
             drawCallButton(canvas, x, cy - btn / 2, btn, AppStyle.GREEN, false, alpha)
             actionHits.add(RectF(x, cy - btn / 2, x + btn, cy + btn / 2) to accept)
-            buttonsLeft = x - dp(12f)
+            free = if (mirrored) x + btn + dp(12f) else x - dp(12f)
         }
-        val tx = l + av + dp(12f)
-        text(canvas, sub, tx, cy - dp(6f), buttonsLeft - tx, smallPaint, NothingStyle.foreground, alpha)
-        text(canvas, a.title, tx, cy + dp(14f), buttonsLeft - tx, titlePaint, Color.WHITE, alpha)
+        val tx = if (mirrored) rr - av - dp(12f) else l + av + dp(12f)
+        val maxW = if (mirrored) tx - free else free - tx
+        text(canvas, sub, tx, cy - dp(6f), maxW, smallPaint, NothingStyle.foreground, alpha, alignRight = mirrored)
+        text(canvas, a.title, tx, cy + dp(14f), maxW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
     }
 
     private fun drawGenericExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
@@ -1503,11 +1541,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val l = rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP)
         val rr = rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP)
         // At 84 dp the ring and digits own the card, so the title and state share one caption
-        // line underneath instead of stacking in the digits' band.
+        // line underneath instead of stacking in the digits' band. With actions the card grows
+        // and the caption sits above the button row instead of under it.
         val label = if (a.pausedTimerMs != null) "Paused" else if (a.chronometerCountDown) "Timer" else a.appLabel
         val caption = if (a.title.isBlank() || a.title == label) label else "${a.title} · $label"
-        text(canvas, caption, l, rect.bottom - dp(13f), rr - l, smallPaint, GREY, alpha)
-        drawActions(canvas, a, l, rect.bottom - dp(52f), rr, late)
+        val tall = visibleActions(a).isNotEmpty()
+        val captionY = if (tall) rect.top + dp(88f) else rect.bottom - dp(13f)
+        text(canvas, caption, if (mirrored) rr else l, captionY, rr - l, smallPaint, GREY, alpha, alignRight = mirrored)
+        if (tall) drawActions(canvas, a, l, rect.top + dp(100f), rr, late)
+        else drawActions(canvas, a, l, rect.bottom - dp(52f), rr, late)
     }
 
     private fun drawTimerMorph(canvas: Canvas, a: LiveActivity, ea: Float, ca: Float, intro: Float) {
@@ -1518,20 +1560,34 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val expandedHeight = specFor(Presentation.EXPANDED, a).h
         val compactHeight = dp(IslandMotion.COMPACT_HEIGHT_DP)
         val m = ((heightS.value - compactHeight) / (expandedHeight - compactHeight)).coerceIn(0f, 1f)
-        val eRing = dp(18f)
+        // The gap cap is a fraction of the screen, so on a 320 dp-wide screen (large display size)
+        // the card is narrower than 247 dp: ring, digits and offsets shrink together.
+        val narrow = (rect.width() / dp(247f)).coerceIn(0.70f, 1f)
+        val eRing = dp(18f) * narrow
         val ringR = lerp(dp(8.5f), eRing, m)
-        // Digits lead, the depleting arc trails. Both glide from their pill slot into the card:
-        // digits to the left of the card, the ring to its right edge.
-        val lead = rect.left + compactSlot() / 2f
-        val trail = rect.right - compactSlot() / 2f
-        val ringX = lerp(trail, rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - eRing, m)
-        val ringY = lerp(rect.centerY(), rect.top + dp(42f), m)
+        // Digits lead, the depleting arc trails — mirrored in RTL. With actions the card is 156 dp
+        // tall, so the digits and ring sit a little lower to leave the button row its space.
+        val tallShift = if (visibleActions(a).isNotEmpty()) dp(14f) else 0f
+        val lead = if (mirrored) rect.right - compactSlot() / 2f else rect.left + compactSlot() / 2f
+        val trail = if (mirrored) rect.left + compactSlot() / 2f else rect.right - compactSlot() / 2f
+        val ringX = lerp(
+            trail,
+            if (mirrored) rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + eRing
+            else rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - eRing,
+            m,
+        )
+        val ringY = lerp(rect.centerY(), rect.top + dp(42f) + tallShift, m)
         drawRing(canvas, ringX, ringY, ringR, lerp(dp(2.6f), dp(4f), m), timerFraction(a), alpha)
 
         updateRoll(a)
-        digitPaint.textSize = lerp(dp(13.5f), dp(26f), m)
-        val digitX = lerp(lead, rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + dp(70f), m)
-        val baseline = lerp(rect.centerY() + dp(4.8f), rect.top + dp(52f), m)
+        digitPaint.textSize = lerp(dp(13.5f), dp(26f) * narrow, m)
+        val digitX = lerp(
+            lead,
+            if (mirrored) rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - dp(70f) * narrow
+            else rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + dp(70f) * narrow,
+            m,
+        )
+        val baseline = lerp(rect.centerY() + dp(4.8f), rect.top + dp(52f) + tallShift, m)
         drawRolling(canvas, digitX, baseline, alpha, a.chronometerCountDown, center = true)
     }
 
@@ -1562,6 +1618,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             rollKey = a.key; rollText = t; rollPrev = t; rollAt = 0L
         } else if (t != rollText) {
             rollPrev = rollText; rollText = t; rollAt = SystemClock.uptimeMillis()
+            // Throttled inside: keeps a live duration readable without announcing every second.
+            refreshContentDescription()
         }
     }
 
@@ -1630,10 +1688,56 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val x = l + i * (w + gap)
             fillPaint.color = withAlpha(NothingStyle.foreground, alpha * 60 / 255)
             canvas.drawRoundRect(x, t, x + w, t + h, h / 2, h / 2, fillPaint)
-            smallPaint.textAlign = Paint.Align.CENTER
-            text(canvas, action.label, x + w / 2, t + h / 2 + dp(4.5f), w - dp(16f), smallPaint, lighten(NothingStyle.foreground), alpha, center = true)
-            smallPaint.textAlign = Paint.Align.LEFT
+            // Narrow cards (large display size) shrink the type, then drop to the first word, so a
+            // three-button row never turns into three unlabelled circles.
+            val base = smallPaint.textSize
+            val room = w - dp(10f)
+            var label = action.label
+            smallPaint.textSize = base
+            if (smallPaint.measureText(label) > room) smallPaint.textSize = base * 0.82f
+            if (smallPaint.measureText(label) > room) {
+                smallPaint.textSize = base * 0.82f
+                label = label.substringBefore(' ')
+            }
+            smallPaint.textSize = base
+            val glyph = if (smallPaint.measureText(label) > room) actionGlyph(canvas, action.label, x + w / 2, t + h / 2, alpha) else false
+            if (!glyph) {
+                smallPaint.textAlign = Paint.Align.CENTER
+                text(canvas, label, x + w / 2, t + h / 2 + dp(4.5f), room, smallPaint, lighten(NothingStyle.foreground), alpha, center = true)
+                smallPaint.textAlign = Paint.Align.LEFT
+            }
             actionHits.add(RectF(x, t, x + w, t + h) to action)
+        }
+    }
+
+    /**
+     * Very narrow cards cannot fit three text buttons, so the standard timer verbs fall back to
+     * their glyphs (pause, play, square) rather than to ellipsised words.
+     */
+    private fun actionGlyph(canvas: Canvas, label: String, cx: Float, cy: Float, alpha: Int): Boolean {
+        val g = dp(9f)
+        fillPaint.color = withAlpha(lighten(NothingStyle.foreground), alpha)
+        val l = label.lowercase()
+        return when {
+            l.contains("pause") -> {
+                canvas.drawRoundRect(cx - g * 0.55f, cy - g * 0.8f, cx - g * 0.15f, cy + g * 0.8f, dp(1f), dp(1f), fillPaint)
+                canvas.drawRoundRect(cx + g * 0.15f, cy - g * 0.8f, cx + g * 0.55f, cy + g * 0.8f, dp(1f), dp(1f), fillPaint)
+                true
+            }
+            l.contains("resume") || l.contains("play") -> {
+                glyphPath.reset()
+                glyphPath.moveTo(cx - g * 0.45f, cy - g * 0.8f)
+                glyphPath.lineTo(cx + g * 0.65f, cy)
+                glyphPath.lineTo(cx - g * 0.45f, cy + g * 0.8f)
+                glyphPath.close()
+                canvas.drawPath(glyphPath, fillPaint)
+                true
+            }
+            l.contains("stop") || l.contains("end") || l.contains("cancel") -> {
+                canvas.drawRoundRect(cx - g * 0.6f, cy - g * 0.6f, cx + g * 0.6f, cy + g * 0.6f, dp(1.5f), dp(1.5f), fillPaint)
+                true
+            }
+            else -> false
         }
     }
 
@@ -2213,13 +2317,63 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         return true
     }
 
+    /** Debug: log what an accessibility service actually reads from this view. */
+    fun logAccessibilityNode() {
+        val n = createAccessibilityNodeInfo() ?: return
+        val acts = n.actionList.joinToString(",") { it.id.toString() }
+        android.util.Log.d(
+            "DDA11y",
+            "desc=${n.contentDescription} text=${n.text} class=${n.className} " +
+                "live=${accessibilityLiveRegion} clickable=${n.isClickable} actions=[$acts]",
+        )
+    }
+
+    /**
+     * One readable sentence per card, not a reading of glyphs and meters. Clocks refresh on a
+     * 5 s throttle so a polite live region does not announce every tick.
+     */
     private fun refreshContentDescription() {
         val a = activity
-        contentDescription = when {
+        val now = SystemClock.uptimeMillis()
+        val desc = when {
             a == null -> "Dynamic Island"
             a.mode == IslandMode.MUSIC -> "Now playing ${a.title} by ${a.subtitle}"
-            else -> "${a.appLabel}: ${a.title}"
+            a.mode == IslandMode.TIMER -> {
+                val clock = a.chronometerText()
+                val state = when {
+                    a.pausedTimerMs != null -> "paused at $clock"
+                    a.chronometerCountDown -> "$clock remaining"
+                    else -> "$clock elapsed"
+                }
+                "${a.title.ifBlank { "Timer" }}, $state"
+            }
+            a.mode == IslandMode.CALL -> "Call from ${a.title}, ${a.chronometerText() ?: "connecting"}"
+            a.mode == IslandMode.RECORDING ->
+                "Screen recording${a.chronometerText()?.let { ", $it" } ?: ""}"
+            a.mode == IslandMode.VOICE_MEMO -> {
+                val app = a.appLabel.takeIf { it.isNotBlank() && it != "System" }
+                "Recording ${a.title.ifBlank { "audio" }}, ${a.chronometerText() ?: "0:00"}" +
+                    (app?.let { " in $it" } ?: "")
+            }
+            a.mode == IslandMode.CHARGING -> {
+                val eta = a.chargeMinutes?.let { m ->
+                    val h = m / 60
+                    when {
+                        h <= 0 -> ", $m minutes until full"
+                        h == 1 -> ", 1 hour ${m % 60} minutes until full"
+                        else -> ", $h hours ${m % 60} minutes until full"
+                    }
+                } ?: ""
+                "Charging, ${a.batteryPercent ?: 50} percent$eta"
+            }
+            else -> "${a.appLabel}: ${a.title}" + (a.chronometerText()?.let { ", $it" } ?: "")
         }
+        if (desc == contentDescription) return
+        // Shape changes and new cards refresh immediately; only live clocks are throttled.
+        val isClock = a?.clockMs() != null
+        if (isClock && now - lastDescAt < DESC_THROTTLE_MS) return
+        lastDescAt = now
+        contentDescription = desc
     }
 
     companion object {
@@ -2231,5 +2385,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         private const val SHEEN_MS = 800L
         private const val INTRO_HOLD_MS = 190L
         private const val ROLL_MS = 320L
+        private const val DESC_THROTTLE_MS = 5_000L
     }
 }

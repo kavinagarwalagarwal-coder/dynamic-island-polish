@@ -292,6 +292,71 @@ audio route, a Cast session, real contact photos, the notification-supplied call
 actions (the debug path fabricates them to exercise the layout), genuine meter
 amplitude, and the system-API route picker.
 
+## Taller expanded variants
+
+iOS grows the island for a card with actions instead of staying at its peek height.
+`specFor()` now returns a height per variant, so the same spring carries the shape
+between them (no separate animation path):
+
+| card | variant | height |
+| --- | --- | --- |
+| Timer | peek, digits + ring only | 84 dp |
+| Timer | `+1 min` / `Pause` / `Stop` row | 156 dp |
+| Call | no actions, name + elapsed | 88 dp |
+| Call | one action | 108 dp |
+| Call | accept + decline under the name | 140 dp |
+| Message | text only / with actions | 84 / 128 dp |
+| Screen recording, Voice Memo | clock only / with Stop | 96 / 132 dp |
+| Now playing | artwork, two lines, controls, progress | 160 dp |
+
+All of them stay inside the 247 dp gap cap. At 84 dp the timer's caption sits under the
+digits; at 156 dp it moves to y=88 and the button row takes 100-136 dp, so the caption
+never lands under a button. At a genuinely narrow card the action row stops being text:
+labels shrink once, then fall back to glyphs (pause bars, play triangle, stop square),
+because three ellipsised words read worse than three icons.
+
+## Accessibility
+
+Each card publishes one sentence instead of its glyphs and meters:
+
+* `Now playing Midnight City by M83`
+* `Pasta, 8:00 remaining` (and `paused at 7:12`, or `elapsed` for a stopwatch)
+* `Call from Rahul, 1:06`
+* `Screen recording, 0:42`
+* `Recording Voice Memo, 2:17 in Recorder`
+* `Charging, 76 percent, 1 hour 25 minutes until full`
+
+The view is a polite live region, so a changing duration is announced without
+interrupting; refreshes are throttled to 5 s so a clock does not talk every second.
+Expand / Collapse / Dismiss remain as node actions.
+
+**How this was checked:** `adb shell uiautomator dump` cannot see this window on the
+emulator image — its dumps contained only the launcher and search box, not even the
+status bar, so it never listed an overlay. Instead the island logs its own
+`createAccessibilityNodeInfo()`, which is the object TalkBack consumes. Observed on the
+timer card: `desc=Pasta, 8:00 remaining live=1 clickable=true` and, six seconds later,
+`desc=Pasta, 7:51 remaining`; on the call card `desc=Call from Rahul, 1:06`. TalkBack
+itself was not run, so the spoken phrasing and its interruption behaviour are untested.
+
+## Locale and size robustness
+
+* **RTL:** `layoutDirection == RTL` flips which slot is leading. Digits and the timer
+  ring, the capture meter and elapsed clock, the call avatar and the text column all
+  swap sides. Checked with the per-app locale `ar-XA`: compact timer shows the ring on
+  the left and the digits on the right, voice memo leads with the clock on the right,
+  the call card puts the avatar on the right with right-aligned text.
+* **Font scale 1.3:** no change to the cards. The island paints canvas text at dp-derived
+  sizes, so the system font scale does not apply to it at all — nothing can clip, but
+  the card also does not honour a user's larger font. That is a deliberate consequence
+  of drawing everything itself, recorded here rather than hidden.
+* **Large display size:** density 560 on the 1080x2400 panel leaves a 308 dp screen and a
+  ~143 dp card. Two defects showed up and were fixed: the timer ring overlapped the
+  digits (ring, digits and offsets now scale with card width), and three text buttons
+  became unlabelled circles (labels shrink, then glyphs).
+* **320 dp** (720x1600 @ 360 dpi) and **1440p** (1440x3120 @ 560 dpi) were both checked;
+  the gap cap is a fraction of the screen, so the card stays clear of the clock and the
+  battery in every configuration, including landscape.
+
 ## What could not be measured
 
 * Frame-by-frame video: `screenrecord` produces 3.42 fps on this emulator.

@@ -55,6 +55,12 @@ object IslandMotion {
     const val EXPANDED_RADIUS_DP = 44f
     const val EXPANDED_MARGIN_DP = 20f
     const val EXPANDED_MIN_HEIGHT_DP = 84f
+
+    /** Timer card with a button row (+1 min / Pause / Stop): Apple grows the island for actions. */
+    const val EXPANDED_TALL_HEIGHT_DP = 156f
+
+    /** Call card with accept/decline beneath the name. */
+    const val EXPANDED_CALL_HEIGHT_DP = 140f
     const val EXPANDED_MAX_HEIGHT_DP = 160f
     /** Concentric content corners: outer radius minus the content margin. */
     const val INNER_RADIUS_DP = EXPANDED_RADIUS_DP - EXPANDED_MARGIN_DP
