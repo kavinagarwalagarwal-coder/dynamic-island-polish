@@ -11,6 +11,9 @@ import android.database.ContentObserver
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.MediaRecorder
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
@@ -51,6 +54,9 @@ class SystemSignals(
     private var bluetoothOn = false
     private var low20 = false
     private var low10 = false
+    private var wasCharging = false
+    private var memoPackage: String? = null
+    private var deviceCallbackRegistered = false
 
     private fun ping(
         key: String,
@@ -118,7 +124,37 @@ class SystemSignals(
             val pct = level * 100 / scale
             val charging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1) in
                 setOf(BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL)
-            if (charging) { low20 = false; low10 = false; return }
+            if (charging) {
+                low20 = false; low10 = false
+                // iOS shows a rich charging card once, as the cable goes in, then step aside.
+                if (!wasCharging) {
+                    wasCharging = true
+                    val bm = context.getSystemService(BatteryManager::class.java)
+                    val ms = runCatching { bm?.computeChargeTimeRemaining() ?: -1L }.getOrDefault(-1L)
+                    val minutes = if (ms > 0L) (ms / 60_000L).toInt().coerceAtLeast(1) else null
+                    val eta = minutes?.let {
+                        if (it >= 60) "${it / 60}h ${it % 60}m until full" else "${it}m until full"
+                    } ?: "Charging"
+                    post(
+                        LiveActivity(
+                            key = "charging",
+                            packageName = "android",
+                            mode = IslandMode.CHARGING,
+                            title = "$pct%",
+                            subtitle = eta,
+                            appLabel = "Battery",
+                            appIcon = null,
+                            artwork = null,
+                            accent = NothingStyle.foreground,
+                            level = pct / 100f,
+                            batteryPercent = pct,
+                            chargeMinutes = minutes,
+                        )
+                    )
+                }
+                return
+            }
+            if (wasCharging) { wasCharging = false; remove("charging") }
             when {
                 pct <= 10 && !low10 -> {
                     low10 = true
@@ -220,11 +256,85 @@ class SystemSignals(
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
             val active = configs.isNotEmpty()
+            // An app capturing voice gets a live activity (Voice Memos analogue) instead of the
+            // one-glyph privacy ping; the state itself comes from AudioService, not the debug app.
+            val voice = configs.firstOrNull { isVoiceSource(it.audioSource) }
+            if (voice != null) {
+                if (memoPackage == null) {
+                    // getClientPackageName is not in the public SDK surface this build compiles
+                    // against, so read it reflectively; null just means "an app is recording".
+                    val pkg = runCatching {
+                        voice.javaClass.getMethod("getClientPackageName").invoke(voice) as? String
+                    }.getOrNull()
+                    memoPackage = pkg ?: "recording"
+                    post(
+                        LiveActivity(
+                            key = "voice-memo",
+                            packageName = pkg ?: "android",
+                            mode = IslandMode.VOICE_MEMO,
+                            title = if (pkg != null) AppStyle.label(context, pkg) else "Voice recording",
+                            subtitle = "Recording",
+                            appLabel = "Microphone",
+                            appIcon = if (pkg != null) AppStyle.icon(context, pkg) else null,
+                            artwork = null,
+                            accent = NothingStyle.foreground,
+                            chronometerBase = System.currentTimeMillis(),
+                            chronometerCountDown = false,
+                        )
+                    )
+                }
+            } else if (memoPackage != null) {
+                memoPackage = null
+                remove("voice-memo")
+            }
             if (active == micOn) return
             micOn = active
-            if (active) post(ping("mic", IslandMode.MICROPHONE, "Microphone", "In use"))
-            else remove("mic")
+            if (active) {
+                if (voice == null) post(ping("mic", IslandMode.MICROPHONE, "Microphone", "In use"))
+            } else remove("mic")
         }
+    }
+
+    /** Mic, voice-recognition, voice-communication, camcorder and unprocessed capture. */
+    private fun isVoiceSource(source: Int): Boolean = source == MediaRecorder.AudioSource.MIC ||
+        source == MediaRecorder.AudioSource.VOICE_RECOGNITION ||
+        source == MediaRecorder.AudioSource.VOICE_COMMUNICATION ||
+        source == MediaRecorder.AudioSource.CAMCORDER ||
+        source == MediaRecorder.AudioSource.UNPROCESSED
+
+    // ------------------------------------------------------------ routes
+
+    /**
+     * AirPlay analogue. android.media.MediaRouter's remote-route types are system API on this
+     * build, so this uses the public AudioManager output list instead: a Bluetooth/HDMI/USB sink
+     * is what a remote route looks like here. Local speaker-only playback leaves both null (every
+     * state the emulator can reach), and the card then draws no route row at all.
+     */
+    private fun readRoutes() {
+        val am = audio ?: return
+        val outputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }
+            .getOrDefault(emptyArray())
+        fun AudioDeviceInfo.external() = type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_HEARING_AID ||
+            type == AudioDeviceInfo.TYPE_HDMI || type == AudioDeviceInfo.TYPE_HDMI_ARC
+
+        MediaRoutes.remoteAudio = outputs.firstOrNull { it.external() }?.productName?.toString()
+        MediaRoutes.remoteDisplay = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_HDMI || it.type == AudioDeviceInfo.TYPE_HDMI_ARC
+        }?.productName?.toString()
+    }
+
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = readRoutes()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = readRoutes()
+    }
+
+    private fun startRoutes() {
+        if (deviceCallbackRegistered) return
+        runCatching { audio?.registerAudioDeviceCallback(deviceCallback, handler) }
+        deviceCallbackRegistered = true
+        readRoutes()
     }
 
     private val cameraCallback = object : CameraManager.AvailabilityCallback() {
@@ -264,6 +374,7 @@ class SystemSignals(
         ContextCompat.registerReceiver(context, bluetoothReceiver, btFilter, ContextCompat.RECEIVER_EXPORTED)
         registerTethering()
         runCatching { audio?.registerAudioRecordingCallback(recordingCallback, handler) }
+        startRoutes()
         val cm = context.getSystemService(CameraManager::class.java)
         runCatching { cm?.registerAvailabilityCallback(executor, cameraCallback) }
         this.cameraManager = cm
@@ -278,6 +389,12 @@ class SystemSignals(
         runCatching { context.unregisterReceiver(bluetoothReceiver) }
         unregisterTethering()
         runCatching { audio?.unregisterAudioRecordingCallback(recordingCallback) }
+        if (deviceCallbackRegistered) {
+            runCatching { audio?.unregisterAudioDeviceCallback(deviceCallback) }
+            deviceCallbackRegistered = false
+        }
+        MediaRoutes.remoteAudio = null
+        MediaRoutes.remoteDisplay = null
         runCatching { cameraManager?.unregisterAvailabilityCallback(cameraCallback) }
         handler.removeCallbacksAndMessages(null)
     }

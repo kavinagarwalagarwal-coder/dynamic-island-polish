@@ -287,6 +287,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val a = t ?: o
         val p = when {
             t != null -> when {
+                // A running capture shows its clock in the pill; only one-glyph pings are circles.
+                IslandScenarios.isCapture(t.mode) -> Presentation.COMPACT
                 t.isPing -> Presentation.CIRCLE
                 t.isBar -> Presentation.BAR
                 else -> Presentation.EXPANDED
@@ -353,6 +355,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             ongoing[activity.key] = activity
             if (isNew) {
                 timerPeek = activity.mode == IslandMode.TIMER
+                if (IslandScenarios.isCapture(activity.mode)) presentation = Presentation.COMPACT
                 // A call or timer peeks expanded only when it arrives alone. With another
                 // activity already live the newest takes the pill and the older one detaches,
                 // which an expanded card would hide entirely.

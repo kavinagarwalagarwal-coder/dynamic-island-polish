@@ -29,6 +29,11 @@ import android.os.SystemClock
 class DebugActivityReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == DEBUG_NOOP) return
+        // The capture card's Stop button and the notification's stop action land here.
+        if (intent.action == DEBUG_STOP) {
+            IslandBus.remove(intent.getStringExtra("id") ?: "recording")
+            return
+        }
         if (intent.hasExtra("trace")) {
             IslandView.traceMotion = intent.getBooleanExtra("trace", false)
             return
@@ -58,6 +63,7 @@ class DebugActivityReceiver : BroadcastReceiver() {
             "brightness" -> IslandMode.BRIGHTNESS
             "camera" -> IslandMode.CAMERA
             "mic", "microphone" -> IslandMode.MICROPHONE
+            "voicememo", "voice" -> IslandMode.VOICE_MEMO
             "lowbattery", "low" -> IslandMode.LOW_BATTERY
             else -> IslandMode.MUSIC
         }
@@ -82,6 +88,7 @@ class DebugActivityReceiver : BroadcastReceiver() {
                 IslandMode.SILENT -> "Silent"
                 IslandMode.VOLUME -> "Volume"
                 IslandMode.BRIGHTNESS -> "Brightness"
+                IslandMode.VOICE_MEMO -> "Voice Memo"
                 else -> "100%"
             },
             subtitle = when (mode) {
@@ -99,6 +106,7 @@ class DebugActivityReceiver : BroadcastReceiver() {
                 IslandMode.UNLOCK -> "Unlocked with iPhone"
                 IslandMode.VOLUME -> "65%"
                 IslandMode.BRIGHTNESS -> "65%"
+                IslandMode.VOICE_MEMO -> "Recording"
                 else -> "Charging"
             },
             appLabel = when (mode) {
@@ -106,21 +114,47 @@ class DebugActivityReceiver : BroadcastReceiver() {
                 IslandMode.TIMER -> "Clock"
                 IslandMode.CALL, IslandMode.MESSAGE -> "WhatsApp"
                 IslandMode.NAVIGATION -> "Maps"
+                IslandMode.VOICE_MEMO -> "Recorder"
                 else -> "System"
             },
             appIcon = null,
             artwork = if (mode == IslandMode.MUSIC) gradientArt() else null,
             accent = NothingStyle.foreground,
-            actions = if (mode == IslandMode.CALL) callActions(context) else emptyList(),
+            actions = when (mode) {
+                IslandMode.CALL -> callActions(context)
+                // Screen recording supplies a Stop action, exactly as the notification would.
+                IslandMode.RECORDING, IslandMode.VOICE_MEMO -> stopActions(context, key)
+                else -> emptyList()
+            },
             isPlaying = mode == IslandMode.MUSIC,
             positionMs = 107_000L,
             positionUpdatedAt = now,
             durationMs = 243_000L,
-            chronometerBase = if (mode == IslandMode.TIMER) System.currentTimeMillis() + 8 * 60_000L else null,
+            chronometerBase = when (mode) {
+                IslandMode.TIMER -> System.currentTimeMillis() + 8 * 60_000L
+                // Captures and calls count up from whenever they started.
+                IslandMode.RECORDING, IslandMode.VOICE_MEMO, IslandMode.CALL ->
+                    System.currentTimeMillis() - intent.getIntExtra("elapsed", 0) * 1_000L
+                else -> null
+            },
             chronometerCountDown = mode == IslandMode.TIMER,
             level = level,
+            batteryPercent = if (mode == IslandMode.CHARGING) intent.getIntExtra("percent", 80) else null,
+            chargeMinutes = if (mode == IslandMode.CHARGING) {
+                intent.getIntExtra("minutes", 45).takeIf { it > 0 }
+            } else null,
         )
         Handler(Looper.getMainLooper()).postDelayed({ IslandBus.post(activity) }, 900L)
+    }
+
+    private fun stopActions(context: Context, key: String): List<IslandAction> {
+        val i = Intent(context, DebugActivityReceiver::class.java)
+            .setAction(DEBUG_STOP)
+            .putExtra("id", key)
+        val pi = PendingIntent.getBroadcast(
+            context, key.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return listOf(IslandAction("Stop", pi))
     }
 
     private fun callActions(context: Context): List<IslandAction> {
@@ -143,5 +177,6 @@ class DebugActivityReceiver : BroadcastReceiver() {
 
     private companion object {
         const val DEBUG_NOOP = "com.dynamicdroid.app.DEBUG_NOOP"
+        const val DEBUG_STOP = "com.dynamicdroid.app.DEBUG_STOP"
     }
 }

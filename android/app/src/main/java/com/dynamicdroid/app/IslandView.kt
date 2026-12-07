@@ -562,6 +562,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             IslandMode.MESSAGE -> Spec(w, dp(if (visibleActions(a).isEmpty()) 84f else 128f), r, screenCenter())
             IslandMode.CHARGING -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
             IslandMode.TIMER -> Spec(w, dp(if (visibleActions(a).isEmpty()) 84f else 128f), r, screenCenter())
+            // Capture cards carry a clock plus an optional stop button, so they need the taller band.
+            IslandMode.RECORDING, IslandMode.VOICE_MEMO ->
+                Spec(w, dp(if (visibleActions(a).isEmpty()) 96f else 132f), r, screenCenter())
             else -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
         }
     }
@@ -632,6 +635,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (presentation == Presentation.IDLE) return null
         return when {
             a.mode == IslandMode.MUSIC && a.isPlaying -> 16L
+            // The recording meter animates, so it needs more than one wake per second.
+            a.mode == IslandMode.VOICE_MEMO -> 100L
             a.mode == IslandMode.CALL -> 33L
             a.clockBaseElapsed != null && a.pausedTimerMs == null -> {
                 // Smooth frames while a digit rolls, otherwise wake exactly at the next second.
@@ -783,6 +788,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 IslandMode.CALL -> drawCallExpanded(canvas, a, alpha)
                 IslandMode.CHARGING -> drawChargingExpanded(canvas, a, alpha)
                 IslandMode.TIMER -> if (liveTimer) drawTimerExpanded(canvas, a, alpha, stagger(ea, 0.22f)) else drawGenericExpanded(canvas, a, alpha)
+                IslandMode.RECORDING -> drawRecordingExpanded(canvas, a, alpha)
+                IslandMode.VOICE_MEMO -> drawVoiceMemoExpanded(canvas, a, alpha, stagger(ea, 0.22f))
                 else -> drawGenericExpanded(canvas, a, alpha)
             }
             canvas.restore()
@@ -894,10 +901,36 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val slot = compactSlot()
         val lead = rect.left + slot / 2f
         val trail = rect.right - slot / 2f
-        drawCompactGlyph(canvas, a, lead, cy, dp(22f), alpha)
+        // Capture activities put the clock in a slot rather than a glyph: Voice Memos leads with
+        // elapsed and trails with the meter; screen recording leads with the red dot.
+        if (a.mode == IslandMode.VOICE_MEMO) {
+            smallPaint.textAlign = Paint.Align.CENTER
+            text(
+                canvas, a.chronometerText() ?: "0:00", lead, cy + dp(4.5f), slot - dp(4f),
+                smallPaint, NothingStyle.foreground, alpha, center = true,
+            )
+            drawLevelMeter(canvas, trail, cy, dp(12f), alpha)
+            smallPaint.textAlign = Paint.Align.LEFT
+            return
+        }
+        if (a.mode == IslandMode.RECORDING) {
+            drawRecordDot(canvas, lead, cy, dp(6f), alpha)
+            smallPaint.textAlign = Paint.Align.CENTER
+            text(
+                canvas, a.chronometerText() ?: "0:00", trail, cy + dp(4.5f), slot - dp(4f),
+                smallPaint, NothingStyle.foreground, alpha, center = true,
+            )
+            smallPaint.textAlign = Paint.Align.LEFT
+            return
+        }
+        // A live timer draws its digits and ring through drawTimerMorph; adding the generic glyph
+        // and label here would stack two texts in the same slot.
+        val timerOwnsSlots = a.mode == IslandMode.TIMER && a.clockMs() != null
+        if (!timerOwnsSlots) drawCompactGlyph(canvas, a, lead, cy, dp(22f), alpha)
         val maxW = slot - dp(8f)
         smallPaint.textAlign = Paint.Align.CENTER
         when (a.mode) {
+            IslandMode.TIMER -> Unit
             IslandMode.MUSIC -> drawWave(canvas, trail - dp(11f), cy, dp(22f), dp(14f), waveColor, a.isPlaying, alpha)
             IslandMode.CALL -> {
                 val t = a.chronometerText()
@@ -1218,24 +1251,33 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val l = rect.left + pad
         val t = rect.top + pad
         val rr = rect.right - pad
-        val art = dp(52f)
+        // At the glyph-gap cap the card is ~247 dp wide, so the waveform (a compact affordance)
+        // is dropped and the freed column goes to the title instead of an ellipsis.
+        val art = dp(44f)
         drawArtwork(canvas, a, l, t, art, dp(IslandMotion.INNER_RADIUS_DP), alpha)
-        val tx = l + art + dp(14f)
-        val waveW = dp(20f)
-        drawWave(canvas, rr - waveW, t + dp(20f), waveW, dp(18f), waveColor, a.isPlaying, alpha)
-        text(canvas, a.title, tx, t + dp(25f), rr - waveW - dp(12f) - tx, titlePaint, Color.WHITE, alpha)
-        text(canvas, a.subtitle, tx, t + dp(46f), rr - tx, bodyPaint, GREY, alpha)
+        val tx = l + art + dp(12f)
+        text(canvas, a.title, tx, t + dp(18f), rr - tx, titlePaint, Color.WHITE, alpha)
+        text(canvas, a.subtitle, tx, t + dp(37f), rr - tx, bodyPaint, GREY, alpha)
+        // AirPlay analogue: only when Android actually reports a remote route.
+        drawRouteRow(canvas, tx, t + dp(56f), rr - tx, alpha)
 
-        // Progress (fades in a beat after the header, so the open doesn't pop all at once)
-        barY = rect.top + rect.height() - dp(52f)
+        // Controls above, time pair below them, hairline progress at the card's bottom edge.
+        val cy = rect.bottom - dp(62f)
+        val cx = rect.centerX()
+        drawSkip(canvas, cx - dp(64f), cy, false, late)
+        drawPlayPause(canvas, cx, cy, a.isPlaying, late)
+        drawSkip(canvas, cx + dp(64f), cy, true, late)
+
         val pos = if (seeking) (a.durationMs * seekFraction).toLong() else a.livePositionMs()
-        val elapsed = formatDuration(pos)
-        val remaining = "-" + formatDuration((a.durationMs - pos).coerceAtLeast(0L))
-        barLeft = l + dp(44f)
-        barRight = rr - dp(48f)
-        text(canvas, elapsed, l, barY + dp(4f), dp(40f), smallPaint, GREY, late)
-        text(canvas, remaining, rr, barY + dp(4f), dp(46f), smallPaint, GREY, late, alignRight = true)
-        val thick = if (seeking) dp(8f) else dp(5f)
+        barY = rect.bottom - dp(10f)
+        barLeft = l
+        barRight = rr
+        text(canvas, formatDuration(pos), l, barY - dp(7f), dp(70f), smallPaint, GREY, late)
+        text(
+            canvas, "-" + formatDuration((a.durationMs - pos).coerceAtLeast(0L)), rr,
+            barY - dp(7f), dp(70f), smallPaint, GREY, late, alignRight = true,
+        )
+        val thick = if (seeking) dp(6f) else dp(3f)
         val fraction = if (a.durationMs > 0L) (pos.toFloat() / a.durationMs).coerceIn(0f, 1f) else 0f
         fillPaint.color = withAlpha(waveColor, late * 50 / 255)
         canvas.drawRoundRect(barLeft, barY - thick / 2, barRight, barY + thick / 2, thick / 2, thick / 2, fillPaint)
@@ -1244,13 +1286,95 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             barLeft, barY - thick / 2, barLeft + (barRight - barLeft) * fraction, barY + thick / 2,
             thick / 2, thick / 2, fillPaint
         )
+    }
 
-        // Controls sit on the card's bottom margin, wherever the content height lands.
-        val cy = rect.top + rect.height() - dp(16f)
-        val cx = rect.centerX()
-        drawSkip(canvas, cx - dp(72f), cy, false, late)
-        drawPlayPause(canvas, cx, cy, a.isPlaying, late)
-        drawSkip(canvas, cx + dp(72f), cy, true, late)
+    /**
+     * Speaker + route name, drawn only when MediaRouter reports a selected remote route. The
+     * emulator has none, so this row is absent there by design rather than faked.
+     */
+    private fun drawRouteRow(canvas: Canvas, x: Float, y: Float, maxW: Float, alpha: Int) {
+        val name = MediaRoutes.any ?: return
+        if (maxW < dp(40f)) return
+        fillPaint.color = withAlpha(NothingStyle.muted, alpha)
+        canvas.drawRoundRect(x, y - dp(4f), x + dp(8f), y + dp(1f), dp(1.5f), dp(1.5f), fillPaint)
+        canvas.drawRoundRect(
+            x + dp(2f), y + dp(1f), x + dp(6f), y + dp(6f), dp(1f), dp(1f), fillPaint,
+        )
+        val label = if (MediaRoutes.remoteDisplay != null && MediaRoutes.remoteAudio == null)
+            "Cast · ${MediaRoutes.remoteDisplay}" else name
+        text(canvas, label, x + dp(14f), y + dp(2f), maxW - dp(14f), smallPaint, NothingStyle.muted, alpha)
+    }
+
+    /** Screen recording: the red capture dot, shared by the pill and the card. */
+    private fun drawRecordDot(canvas: Canvas, cx: Float, cy: Float, r: Float, alpha: Int) {
+        fillPaint.color = withAlpha(NothingStyle.red, alpha)
+        canvas.drawCircle(cx, cy, r, fillPaint)
+    }
+
+    /**
+     * Recording level meter. Android exposes no amplitude for another app's input, so the bars
+     * follow the capture clock: real recording state, synthetic peak shape (stated in the docs).
+     */
+    private fun drawLevelMeter(canvas: Canvas, cx: Float, cy: Float, h: Float, alpha: Int) {
+        val bars = 4
+        val bw = dp(2.5f)
+        val gap = dp(3f)
+        val total = bars * bw + (bars - 1) * gap
+        val t = (SystemClock.uptimeMillis() % 1_200L) / 1_200f
+        for (i in 0 until bars) {
+            val phase = (t + i * 0.23f) % 1f
+            val level = 0.3f + 0.7f * abs(sin(phase * Math.PI.toFloat()))
+            val bh = h * level
+            val x = cx - total / 2f + i * (bw + gap)
+            fillPaint.color = withAlpha(NothingStyle.foreground, alpha)
+            canvas.drawRoundRect(x, cy - bh / 2, x + bw, cy + bh / 2, bw / 2, bw / 2, fillPaint)
+        }
+    }
+
+    /** Stop affordance for captures; only drawn when the notification actually supplied one. */
+    private fun drawStopButton(canvas: Canvas, alpha: Int) {
+        val stop = findAction(activity ?: return, "stop", "end", "finish") ?: return
+        val size = dp(44f)
+        val x = rect.centerX() - size / 2f
+        val y = rect.bottom - dp(14f) - size
+        fillPaint.color = withAlpha(NothingStyle.red, alpha)
+        canvas.drawRoundRect(x, y, x + size, y + size, size / 2f, size / 2f, fillPaint)
+        fillPaint.color = withAlpha(Color.WHITE, alpha)
+        val s = dp(13f)
+        canvas.drawRoundRect(
+            rect.centerX() - s / 2, y + size / 2f - s / 2, rect.centerX() + s / 2,
+            y + size / 2f + s / 2, dp(2f), dp(2f), fillPaint,
+        )
+        actionHits.add(RectF(x, y, x + size, y + size) to stop)
+    }
+
+    private fun drawRecordingExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
+        val l = rect.left + pad
+        val t = rect.top + pad
+        val rr = rect.right - pad
+        drawRecordDot(canvas, l + dp(7f), t + dp(14f), dp(6.5f), alpha)
+        // "Recording" rather than "Screen recording": at the gap cap the clock needs its column.
+        text(canvas, "Recording", l + dp(22f), t + dp(19f), rr - dp(92f) - l, titlePaint, Color.WHITE, alpha)
+        text(canvas, a.chronometerText() ?: "0:00", rr, t + dp(22f), dp(88f), bigPaint, NothingStyle.foreground, alpha, alignRight = true)
+        text(canvas, "Screen · ${a.appLabel}", l + dp(22f), t + dp(38f), rr - dp(92f) - l, bodyPaint, GREY, alpha)
+        drawStopButton(canvas, alpha)
+    }
+
+    private fun drawVoiceMemoExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
+        val l = rect.left + pad
+        val t = rect.top + pad
+        val rr = rect.right - pad
+        // No avatar at the gap cap: the name needs that column more, and the red dot carries state.
+        drawRecordDot(canvas, l + dp(6f), t + dp(13f), dp(5.5f), alpha)
+        val tx = l + dp(20f)
+        val nameW = rr - tx - dp(84f)
+        text(canvas, a.title.ifBlank { "Voice Memo" }, tx, t + dp(18f), nameW, titlePaint, Color.WHITE, alpha)
+        text(canvas, a.appLabel, tx, t + dp(36f), nameW, bodyPaint, GREY, alpha)
+        text(canvas, a.chronometerText() ?: "0:00", rr, t + dp(30f), dp(84f), bigPaint, NothingStyle.foreground, alpha, alignRight = true)
+        drawLevelMeter(canvas, l + dp(24f), rect.bottom - dp(16f), dp(16f), late)
+        drawStopButton(canvas, alpha)
     }
 
     private fun drawMessageExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
@@ -1339,21 +1463,35 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun drawChargingExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
-        val cy = rect.centerY()
-        val l = rect.left + dp(22f)
-        val rr = rect.right - dp(22f)
-        drawBolt(canvas, l + dp(9f), cy, dp(18f), withAlpha(accentSoft, alpha))
-        text(canvas, "Charging", l + dp(26f), cy + dp(6f), dp(140f), titlePaint, Color.WHITE, alpha)
-        // Battery pill
-        val bw = dp(34f)
-        val bh = dp(16f)
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
+        val l = rect.left + pad
+        val t = rect.top + dp(16f)
+        val rr = rect.right - pad
+        val pct = (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull() ?: 50)
+            .coerceIn(0, 100)
+        drawBolt(canvas, l + dp(9f), t + dp(14f), dp(18f), withAlpha(accentSoft, alpha))
+        text(canvas, "Charging", l + dp(26f), t + dp(20f), dp(150f), titlePaint, Color.WHITE, alpha)
+        // Percent, then the platform's time-to-full, then the battery itself with a green fill.
+        val bw = dp(38f)
+        val bh = dp(17f)
         val bl = rr - bw
-        fillPaint.color = withAlpha(Color.WHITE, alpha * 60 / 255)
-        canvas.drawRoundRect(bl, cy - bh / 2, rr, cy + bh / 2, dp(5f), dp(5f), fillPaint)
-        val level = a.title.filter { it.isDigit() }.toIntOrNull()?.coerceIn(0, 100) ?: 50
-        fillPaint.color = withAlpha(NothingStyle.muted, alpha)
-        canvas.drawRoundRect(bl + dp(2f), cy - bh / 2 + dp(2f), bl + dp(2f) + (bw - dp(4f)) * level / 100f, cy + bh / 2 - dp(2f), dp(3.5f), dp(3.5f), fillPaint)
-        text(canvas, a.title, bl - dp(10f), cy + dp(6f), dp(80f), titlePaint, NothingStyle.muted, alpha, alignRight = true)
+        fillPaint.color = withAlpha(Color.WHITE, alpha * 55 / 255)
+        canvas.drawRoundRect(bl, t + dp(11f), rr, t + dp(11f) + bh, dp(5f), dp(5f), fillPaint)
+        fillPaint.color = withAlpha(AppStyle.GREEN, alpha)
+        val inset = dp(2f)
+        val fill = (bw - inset * 2) * pct / 100f
+        if (fill > 0f) canvas.drawRoundRect(
+            bl + inset, t + dp(11f) + inset, bl + inset + fill, t + dp(11f) + bh - inset,
+            dp(3.5f), dp(3.5f), fillPaint,
+        )
+        text(
+            canvas, "$pct%", bl - dp(8f), t + dp(25f), dp(70f), titlePaint, Color.WHITE, alpha,
+            alignRight = true,
+        )
+        val eta = a.chargeMinutes?.let {
+            if (it >= 60) "${it / 60}h ${it % 60}m until full" else "${it}m until full"
+        } ?: a.subtitle
+        text(canvas, eta, l + dp(26f), t + dp(40f), rr - l - dp(26f), bodyPaint, GREY, alpha)
     }
 
     // ---------------------------------------------------------------- timer
@@ -1364,12 +1502,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawTimerExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         val l = rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP)
         val rr = rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP)
-        val cy = rect.top + dp(42f)
-        val tx = l + dp(36f) + dp(12f)
-        val maxW = rr - dp(94f) - tx
-        text(canvas, a.title, tx, cy - dp(3f), maxW, titlePaint, Color.WHITE, alpha)
-        text(canvas, if (a.pausedTimerMs != null) "Paused" else if (a.chronometerCountDown) "Timer" else a.appLabel, tx, cy + dp(16f), maxW, bodyPaint, GREY, alpha)
-        drawActions(canvas, a, l, rect.top + dp(88f), rr, late)
+        // At 84 dp the ring and digits own the card, so the title and state share one caption
+        // line underneath instead of stacking in the digits' band.
+        val label = if (a.pausedTimerMs != null) "Paused" else if (a.chronometerCountDown) "Timer" else a.appLabel
+        val caption = if (a.title.isBlank() || a.title == label) label else "${a.title} · $label"
+        text(canvas, caption, l, rect.bottom - dp(13f), rr - l, smallPaint, GREY, alpha)
+        drawActions(canvas, a, l, rect.bottom - dp(52f), rr, late)
     }
 
     private fun drawTimerMorph(canvas: Canvas, a: LiveActivity, ea: Float, ca: Float, intro: Float) {
@@ -1382,17 +1520,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val m = ((heightS.value - compactHeight) / (expandedHeight - compactHeight)).coerceIn(0f, 1f)
         val eRing = dp(18f)
         val ringR = lerp(dp(8.5f), eRing, m)
-        // Compact ring and digits sit in the two slot centres; they glide into the card.
+        // Digits lead, the depleting arc trails. Both glide from their pill slot into the card:
+        // digits to the left of the card, the ring to its right edge.
         val lead = rect.left + compactSlot() / 2f
-        val ringX = lerp(lead, rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + eRing, m)
+        val trail = rect.right - compactSlot() / 2f
+        val ringX = lerp(trail, rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - eRing, m)
         val ringY = lerp(rect.centerY(), rect.top + dp(42f), m)
         drawRing(canvas, ringX, ringY, ringR, lerp(dp(2.6f), dp(4f), m), timerFraction(a), alpha)
 
         updateRoll(a)
         digitPaint.textSize = lerp(dp(13.5f), dp(26f), m)
-        val right = lerp(rect.right - dp(10f), rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP), m)
+        val digitX = lerp(lead, rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + dp(70f), m)
         val baseline = lerp(rect.centerY() + dp(4.8f), rect.top + dp(52f), m)
-        drawRolling(canvas, right, baseline, alpha, a.chronometerCountDown)
+        drawRolling(canvas, digitX, baseline, alpha, a.chronometerCountDown, center = true)
     }
 
     private fun drawRing(canvas: Canvas, cx: Float, cy: Float, r: Float, stroke: Float, fraction: Float, alpha: Int) {
@@ -1426,7 +1566,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     /** Digits that change roll in (from above when counting down, from below when counting up). */
-    private fun drawRolling(canvas: Canvas, right: Float, baseline: Float, alpha: Int, countDown: Boolean) {
+    private fun drawRolling(
+        canvas: Canvas,
+        right: Float,
+        baseline: Float,
+        alpha: Int,
+        countDown: Boolean,
+        center: Boolean = false,
+    ) {
         val p = digitPaint
         val cur = rollText
         val prev = rollPrev
@@ -1436,7 +1583,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val shift = p.textSize * 0.75f
         val dir = if (countDown) 1f else -1f
         val sameShape = prev.length == cur.length
-        var x = right - p.measureText(cur)
+        var x = if (center) right - p.measureText(cur) / 2f else right - p.measureText(cur)
         for (i in cur.indices) {
             val ch = cur[i]
             val s = ch.toString()
@@ -1909,6 +2056,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             .append(rect.right).append(' ').append(rect.bottom).append(' ')
             .append(presentation.name).append(' ')
             .append(contentGateAlpha()).append(' ')
+            .append(compactA.value).append(' ').append(expandedA.value).append(' ')
             .append(minimalS.value).append(' ').append(outgoingS.value).append(' ')
             .append(detached.size)
         for (c in minimalCenters()) {

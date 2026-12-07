@@ -36,8 +36,12 @@ data class LiveActivity(
     val clockBaseElapsed: Long? = chronometerBase?.let {
         SystemClock.elapsedRealtime() + (it - System.currentTimeMillis())
     },
-    /** 0..1 fill for the volume/brightness bar. */
+    /** 0..1 fill for the volume/brightness bar and the recording level meter. */
     val level: Float = 0f,
+    /** Battery charge for the charging card, straight from BatteryManager. */
+    val batteryPercent: Int? = null,
+    /** Platform time-to-full in minutes, null when the platform cannot estimate it. */
+    val chargeMinutes: Int? = null,
 ) {
     /** System pings pop in as the 36.67 pt circle and leave after their dwell. */
     val isPing: Boolean get() = IslandScenarios.isPing(mode)
@@ -75,6 +79,18 @@ fun formatDuration(ms: Long): String {
  * Both run in the same process, so objects (and bitmaps) are passed directly instead of
  * being serialised through broadcasts on every update.
  */
+/**
+ * The selected remote audio or cast route, as Android's MediaRouter reports it. Null means
+ * playback is local, which is every state the emulator can reach; the music card only draws
+ * a route row when a remote route genuinely exists.
+ */
+object MediaRoutes {
+    @Volatile var remoteAudio: String? = null
+    @Volatile var remoteDisplay: String? = null
+
+    val any: String? get() = remoteAudio ?: remoteDisplay
+}
+
 object IslandBus {
     const val MEDIA_TOGGLE = "toggle"
     const val MEDIA_PREVIOUS = "previous"

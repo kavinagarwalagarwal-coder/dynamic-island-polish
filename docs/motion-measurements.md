@@ -209,6 +209,89 @@ that maps gestures to patterns — dismiss is firm, expand/collapse/cycle/swap/s
 The JVM harness asserts the mapping and drives a recording fake, so the patterns are
 tested with no actuator. The emulator has none, so the feel itself is code-verified only.
 
+## Rich cards, all inside the gap
+
+Every card below is drawn inside the same 247 dp (650 px) cap, so none of them can
+push the clock or battery. Where content did not fit, the card was condensed rather
+than widened. The screenshots referenced are in `docs/images/v8-*.png` (untracked).
+
+### Charging
+
+`BatteryManager` reports percent and, on the emulator's API level,
+`computeChargeTimeRemaining()`. The card shows percent (right, before the actions),
+"charging" as the title, `1h 25m until full` underneath, and a green battery whose
+fill is the reported percent. The emulator has no charger, so this state is only
+reachable through the debug receiver (`--ei percent 76 --ei minutes 85`), and
+`computeChargeTimeRemaining()` returns -1 here — the ETA shown is the debug value.
+On a real device the same code path reads the platform value and hides the line when
+the platform returns -1.
+
+### Timer
+
+Digits moved to the leading slot and the remaining-time ring to the trailing slot;
+the ring is an arc that depletes clockwise as the deadline approaches (sweep =
+`remaining / total`, drawn from 12 o'clock clockwise over the remaining fraction).
+The expanded card gives the digits and ring the whole card and puts the app name and
+state on one caption line ("Pasta · Timer") at the bottom; the earlier two-line title
+collided with the digits at 84 dp. Verified with the injected timer (known 8-minute
+deadline, `--es mode timer`) and with a real `AlarmClock` timer while the island was
+running.
+
+### Now playing
+
+Two lines (title, artist), a 3 dp progress line at the card's bottom, and a route row.
+The artwork shrank to 44 dp and the waveform was removed to pay for the second line
+and the route row inside the cap.
+
+**Substitution:** the `MediaRouter` remote-route list (`ROUTE_TYPE_REMOTE_DISPLAY`,
+`selectRoute`) is `@SystemApi` and not available to a normal app build. The route row
+is instead fed by `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` plus
+`AudioDeviceCallback`, filtered to Bluetooth A2DP/LE, HDMI, USB and hearing aids — the
+public equivalent of "playing somewhere other than this speaker". The row is drawn
+only when such a device exists. The emulator has none, so the row is absent in every
+capture here; that is the code path being correct, not a drawing gap. A real
+Cast/AirPlay session is not representable without the system API.
+
+### Screen recording
+
+Red dot plus a live duration in the clock column, a stop button, and the app name.
+The title is shortened to "Recording" and the second line reads "Screen · <app>" so it
+fits beside the duration. Stop goes through the notification's action when the
+notification supplies one (`PendingIntent` from its action list); the debug receiver's
+`DEBUG_STOP` exercises the same removal path. The card keeps the capture mode's live
+clock, so it no longer disappears after 3 s.
+
+### Voice Memos
+
+A new `VOICE_MEMO` mode, driven by `AudioRecordingCallback` (an app actually holding
+the microphone with a voice-ish source: MIC, VOICE_RECOGNITION, VOICE_COMMUNICATION,
+CAMCORDER, UNPROCESSED), not by the debug receiver. Elapsed time leads, a level meter
+trails; expanded, the name and app take the left column and the meter and stop button
+the bottom row. The avatar was dropped from this card: at 247 dp it cost the name its
+column and "Voice Memo" clipped.
+
+**Shape synthetic, state real:** another app's input amplitude is not exposed by any
+public API, so the meter bars are driven by the capture clock while the *existence* of
+a recording is real. Measured audio levels would need `Visualizer` on our own session,
+which we do not have.
+
+### Call
+
+Contact/letter tile, name, `app · 0:57` meta line, and a live duration. Accept and
+decline are drawn only when the notification carries those actions; without them the
+card shows the name and duration alone. The tile falls back to a letter when the
+notification has no icon.
+
+### Verified, and what the emulator cannot show
+
+Portrait and landscape captures exist for music, timer, charging, recording, voice memo
+and call, plus Home and Settings with the native clock and battery row intact (the row
+is never covered because every card stays inside the 247 dp cap; landscape simply
+centres the same cap in a wider gap). Not observable here: a charging device, a remote
+audio route, a Cast session, real contact photos, the notification-supplied call
+actions (the debug path fabricates them to exercise the layout), genuine meter
+amplitude, and the system-API route picker.
+
 ## What could not be measured
 
 * Frame-by-frame video: `screenrecord` produces 3.42 fps on this emulator.

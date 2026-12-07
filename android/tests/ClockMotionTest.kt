@@ -86,6 +86,12 @@ fun main() {
     check(spring.value.isFinite() && spring.value in 0f..180f)
     repeat(240) { spring.step(1f / 120f) }
     check(spring.isAtRest && abs(spring.value - 34f) < 0.5f)
+    // Capture activities are live rows (their clock ticks) rather than one-glyph pings.
+    check(IslandScenarios.isCapture(IslandMode.RECORDING))
+    check(IslandScenarios.isCapture(IslandMode.VOICE_MEMO))
+    check(!IslandScenarios.isPing(IslandMode.RECORDING))
+    check(!IslandScenarios.isTransient(IslandMode.RECORDING))
+    check(!IslandScenarios.isCapture(IslandMode.MUSIC))
     // Haptic patterns are decided by policy, so they can be asserted with no actuator.
     check(HapticPolicy.plan(IslandGesture.DISMISS) == HapticPlan.FIRM)
     check(HapticPolicy.plan(IslandGesture.EXPAND) == HapticPlan.TICK)
