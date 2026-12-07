@@ -353,8 +353,13 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             ongoing[activity.key] = activity
             if (isNew) {
                 timerPeek = activity.mode == IslandMode.TIMER
-                presentation = when (activity.mode) {
-                    IslandMode.CALL, IslandMode.TIMER -> Presentation.EXPANDED
+                // A call or timer peeks expanded only when it arrives alone. With another
+                // activity already live the newest takes the pill and the older one detaches,
+                // which an expanded card would hide entirely.
+                presentation = when {
+                    ongoing.size > 1 -> Presentation.COMPACT
+                    activity.mode == IslandMode.CALL || activity.mode == IslandMode.TIMER ->
+                        Presentation.EXPANDED
                     else -> Presentation.COMPACT
                 }
             }
@@ -434,6 +439,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onExpandRequest() {
+        if (IslandView.traceMotion) android.util.Log.d("DDEvent", "expand-request")
         if (transient != null || ongoing.isEmpty()) return
         timerPeek = false
         presentation = Presentation.EXPANDED

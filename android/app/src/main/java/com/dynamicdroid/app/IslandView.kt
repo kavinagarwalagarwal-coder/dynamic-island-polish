@@ -21,7 +21,6 @@ import android.provider.Settings
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Choreographer
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -189,6 +188,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // Horizontal carry between activities: follows the finger with rubber-band resistance.
     private val cycleS = Spring(0f, 300f, 0.85f, 0.4f)
     private val velocityTracker = VelocityTracker.obtain()
+    // Haptics behind an interface: a recording fake can assert the pattern off-device.
+    private val viewHaptics by lazy { ViewHaptics(this) }
+    internal var hapticsOverride: Haptics? = null
+    private val feedback: Haptics get() = hapticsOverride ?: viewHaptics
+    // Drag-to-expand progress, 0 = pill, 1 = card. Snapped to the finger, committed on release.
+    private var dragExpand = 0f
+    // RenderEffect is immutable; cache by quantised radius so entry does not allocate per frame.
+    private var blurCachedRadius = -1f
+    // Where the shape was last drawn, so a frame can invalidate only old ∪ new bounds.
+    private val lastDrawnRect = RectF()
+    private val invalidateRect = RectF()
+    private var drawMs = 0f
     private var outgoing: LiveActivity? = null
     private var contentNode: RenderNode? = null
     // Reduce Motion: the outgoing activity's content crossfades under the incoming one.
@@ -250,8 +261,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var downY = 0f
     private val longPress = Runnable {
         if (tracking && !dragging && presentation == Presentation.COMPACT) {
+            if (traceMotion) android.util.Log.d("DDEvent", "long-press expand")
             longFired = true
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            feedback.firm()
             pressS.target = 1f
             callbacks?.onExpandRequest()
         }
@@ -311,6 +323,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         minimalS.target = if ((p == Presentation.COMPACT || p == Presentation.CIRCLE) &&
             detached.isNotEmpty()) 1f else 0f
         if (previousPresentation != p) cycleS.snap(0f)
+        if (p != Presentation.COMPACT) dragExpand = 0f
         if (previousPresentation != p || previousKey != next?.key || previousMode != next?.mode) {
             restartContentGate()
             if (reduceMotion && previousActivity != null) {
@@ -467,9 +480,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val effective = if (next == null) Presentation.IDLE else p
         val spec = specFor(effective, next)
         // A fixed horizontal origin avoids one-frame jumps when WindowManager relayouts.
-        // Keep the bottom slack tiny: the window eats touches wherever it covers, so a tall
-        // idle window would deaden a strip of the screen under the island.
-        return Pair(resources.displayMetrics.widthPixels, ((baseTop + spec.h + dp(14f)) * fit.scale).toInt())
+        // Keep the idle slack tiny: the window eats touches wherever it covers, so a tall
+        // idle window would deaden a strip of the screen under the island. With an activity
+        // shown the strip is a deliberate gesture inset: SystemUI owns the status-bar gesture
+        // zone, so a pull-down that starts on (or just under) the pill must stay inside our
+        // window for the whole drag instead of being handed to the system mid-gesture.
+        val slack = if (activity == null) dp(14f) else dp(30f)
+        return Pair(resources.displayMetrics.widthPixels, ((baseTop + spec.h + slack) * fit.scale).toInt())
     }
 
     val isAbsorbing: Boolean get() = absorbS.value > 0.002f
@@ -581,8 +598,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     "${centerS.value} ${topS.value} ${contentGateAlpha()} ${compactA.value} " +
                     "${expandedA.value} ${minimalS.value} ${cycleS.value} ${stretchS.value}",
             )
+            // Frame cost and cadence: the emulator's floor is visible here, not in the counts.
+            android.util.Log.d("DDFrame", "${SystemClock.uptimeMillis()} ${dt * 1000f} $drawMs")
         }
-        invalidate()
+        invalidateFrame()
         if (rest && !settled && !tracking) {
             settled = true
             restoreShapeSprings()
@@ -670,6 +689,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // ---------------------------------------------------------------- drawing
 
     override fun onDraw(canvas: Canvas) {
+        val started = System.nanoTime()
+        drawIsland(canvas)
+        drawMs = (System.nanoTime() - started) / 1_000_000f
+    }
+
+    private fun drawIsland(canvas: Canvas) {
         // Fully hidden (fullscreen video/photos): draw nothing at all.
         val conceal = concealS.value.coerceIn(0f, 1f)
         if (conceal < 0.01f) return
@@ -694,6 +719,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val h = max(dp(if (intro < 1f) 1f else 26f), heightS.value + stretchS.value) * press * (0.6f + 0.4f * conceal)
         val top = topS.value
         rect.set(cx - w / 2f, top, cx + w / 2f, top + h)
+        lastDrawnRect.set(rect)
+        if (traceMotion) logGeometry()
         val r = min(radiusS.value * press, h / 2f)
         val absorb = absorbS.value.coerceIn(0f, 1f)
 
@@ -786,8 +813,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (entering && Build.VERSION.SDK_INT >= 31) {
             // Blur lives on a RenderNode: blurs the incoming content, not the shell.
             val node = contentNode ?: RenderNode("island-content").also { contentNode = it }
-            val blur = ((1f - gate) * dp(4f)).coerceAtLeast(0.1f)
-            node.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
+            // Quantise to 0.25 dp so the effect is rebuilt a handful of times, not every frame.
+            val blur = max(0.25f, ((1f - gate) * dp(4f) * 4f).toInt() / 4f)
+            if (blur != blurCachedRadius) {
+                blurCachedRadius = blur
+                node.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
+            }
             val rec = node.beginRecording(width, height)
             drawContent(rec)
             node.endRecording()
@@ -887,19 +918,29 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         smallPaint.textAlign = Paint.Align.LEFT
     }
 
-    private data class MinimalCircle(val activity: LiveActivity, val cx: Float, val cy: Float, val radius: Float)
+    private class MinimalCircle(var activity: LiveActivity?, var cx: Float, var cy: Float, var radius: Float)
+
+    // Reused across frames: the draw loop allocates nothing for the detached row.
+    private val circlePool = List(IslandMotion.MAX_DETACHED) { MinimalCircle(null, 0f, 0f, 0f) }
+    private val circleList = ArrayList<MinimalCircle>(IslandMotion.MAX_DETACHED)
 
     /** Detached circles: slot 0 left of the pill, slot 1 right, at the current circle size. */
     private fun minimalCenters(): List<MinimalCircle> {
-        if (detached.isEmpty()) return emptyList()
+        circleList.clear()
+        if (detached.isEmpty()) return circleList
         val l = layout()
         val mi = minimalS.value.coerceIn(0f, 1f)
         val radius = l.circleSize * (0.6f + 0.4f * mi) / fit.scale / 2f
         val gap = l.gap * mi / fit.scale
-        return detached.mapIndexed { i, a ->
-            val cx = if (i == 0) rect.left - gap - radius else rect.right + gap + radius
-            MinimalCircle(a, cx, rect.centerY(), radius)
+        for (i in 0 until min(detached.size, circlePool.size)) {
+            val c = circlePool[i]
+            c.activity = detached[i]
+            c.cx = if (i == 0) rect.left - gap - radius else rect.right + gap + radius
+            c.cy = rect.centerY()
+            c.radius = radius
+            circleList.add(c)
         }
+        return circleList
     }
 
     /** Detached minimal presentation: up to two circles, one on each side of the pill. */
@@ -910,9 +951,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val alpha = (((mi - 0.12f) / 0.88f).coerceIn(0f, 1f) * 255 * intro).toInt()
         if (alpha < 3) return
         for (c in minimalCenters()) {
-            val s = c.activity
+            val s = c.activity ?: continue
             // While a swap morph is in flight only the flying shape exists, never a doubled one.
-            if (s.key == outgoing?.key && outgoingS.value > 0.01f) continue
+            if (s.key == outgoing?.key && outgoingS.value > 0.01f) {
+                if (traceMotion) android.util.Log.d(
+                    "DDSwap", "skip-circle ${s.key} outgoing=${outgoingS.value} view=${System.identityHashCode(this)}",
+                )
+                continue
+            }
             fillPaint.color = baseColor
             fillPaint.alpha = alpha
             canvas.drawCircle(c.cx, c.cy, c.radius, fillPaint)
@@ -1146,7 +1192,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val t = outgoingS.value.coerceIn(0f, 1f)
         if (t <= 0.01f) { outgoing = null; return }
         val e = 1f - t
-        val target = minimalCenters().firstOrNull { it.activity.key == a.key }
+        val target = minimalCenters().firstOrNull { it.activity?.key == a.key }
         val tr = (layout().circleSize / fit.scale) / 2f
         val w = lerp(rect.width(), tr * 2f, e)
         val h = lerp(rect.height(), tr * 2f, e)
@@ -1154,6 +1200,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val cy = rect.centerY()
         val rr = h / 2f
         val alpha = (255 * t).toInt()
+        if (traceMotion) android.util.Log.d(
+            "DDSwap", "fly ${a.key} t=${outgoingS.value} w=$w h=$h cx=$cx to=${target?.cx} view=${System.identityHashCode(this)}",
+        )
         fillPaint.color = baseColor
         fillPaint.alpha = alpha
         canvas.drawRoundRect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f, rr, rr, fillPaint)
@@ -1603,7 +1652,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val circleLongPress = Runnable {
         val a = circleDown ?: return@Runnable
         circleLongFired = true
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        feedback.firm()
         callbacks?.onOpen(a)
     }
 
@@ -1629,7 +1678,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     }
                 }
                 hit.set(rect)
-                hit.inset(-dp(10f), -dp(10f))
+                // Gesture inset: the pill itself sits inside SystemUI's status-bar pull-down zone,
+                // which cancels any downward drag that starts there. Growing our own hit area
+                // downward lets a pull that starts below the status row belong to the island.
+                val inset = if (presentation == Presentation.COMPACT) dp(30f) else dp(10f)
+                hit.inset(-inset, -inset)
                 if (isConcealed || !hit.contains(e.x, e.y)) return false
                 tracking = true
                 dragging = false
@@ -1644,7 +1697,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     a.durationMs > 0L && abs(e.y - barY) < dp(16f) &&
                     e.x >= barLeft - dp(12f) && e.x <= barRight + dp(12f)
                 if (seeking) seekFraction = fractionAt(e.x)
-                callbacks?.onDragSpace(true)
+                // Growing the window mid-gesture makes WindowManager cancel the touch stream, so a
+                // compact pull stays inside the fixed gesture inset below the pill. Only the
+                // expanded card (seeking) needs the taller window, and it is already that tall.
+                if (presentation != Presentation.COMPACT) callbacks?.onDragSpace(true)
                 pressS.target = if (presentation == Presentation.EXPANDED) 0.985f else 0.94f
                 if (presentation == Presentation.COMPACT) postDelayed(longPress, LONG_PRESS_MS)
                 callbacks?.onInteraction()
@@ -1666,11 +1722,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     seekFraction = fractionAt(e.x)
                     invalidate()
                 } else if (dragging) {
-                    if (presentation == Presentation.COMPACT && abs(dx) > abs(dy)) {
-                        // The row resists past its ends instead of stopping dead.
-                        cycleS.snap(-dp(34f) * kotlin.math.tanh(dx / dp(34f)))
-                    } else {
-                        stretchS.snap(rubber(dy))
+                    when {
+                        presentation == Presentation.COMPACT && abs(dx) > abs(dy) -> {
+                            // The row resists past its ends instead of stopping dead.
+                            cycleS.snap(-dp(34f) * kotlin.math.tanh(dx / dp(34f)))
+                        }
+                        presentation == Presentation.COMPACT && dy > dp(6f) -> {
+                            // Drag-to-expand: the shell follows the finger and resists near the end,
+                            // so pulling down grows the island progressively instead of waiting for UP.
+                            dragExpand = 1f - exp(-dy / dp(110f))
+                            previewExpand(dragExpand)
+                        }
+                        else -> stretchS.snap(rubber(dy))
                     }
                     kick()
                 }
@@ -1682,7 +1745,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     circleDown = null
                     removeCallbacks(circleLongPress)
                     if (!circleLongFired) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        feedback.tick()
                         callbacks?.onSwap(circle)
                     }
                     circleLongFired = false
@@ -1699,7 +1762,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     longFired -> Unit
                     dragging && abs(dx) > dp(36f) && abs(dx) > abs(dy) &&
                         presentation == Presentation.COMPACT -> {
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        feedback.tick()
                         // Carry the fling into the returning offset spring.
                         val vx = velocityTracker.xVelocity
                         cycleS.carry(-vx / fit.scale * 0.35f)
@@ -1710,12 +1773,28 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         val pos = (a.durationMs * seekFraction).toLong()
                         activity = a.copy(positionMs = pos, positionUpdatedAt = SystemClock.elapsedRealtime())
                         callbacks?.onMedia(a, IslandBus.MEDIA_SEEK, pos)
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        feedback.tick()
                     }
                     dragging && dy < -dp(26f) -> swipeUp()
                     dragging && dy > dp(26f) && presentation == Presentation.COMPACT -> {
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        callbacks?.onExpandRequest()
+                        // The pull is capped by the gesture inset below the pill, so commit from
+                        // inside that inset (about a third of the way, like iOS).
+                        if (dragExpand > 0.28f) {
+                            // Commit: the same expand spring carries the shape the rest of the way.
+                            HapticPolicy.emit(IslandGesture.EXPAND, feedback)
+                            dragExpand = 0f
+                            callbacks?.onExpandRequest()
+                        } else {
+                            // Not far enough: the shape springs back to the pill.
+                            dragExpand = 0f
+                            show(activity, Presentation.COMPACT)
+                        }
+                    }
+                    // A pull too short to commit must still spring back rather than park the
+                    // shell at a preview size.
+                    dragging && dragExpand > 0f -> {
+                        dragExpand = 0f
+                        show(activity, Presentation.COMPACT)
                     }
                     !dragging -> {
                         performClick()
@@ -1731,6 +1810,24 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     circleLongFired = false
                     removeCallbacks(circleLongPress)
                     return true
+                }
+                // A downward pull leaves the window (SystemUI owns the zone above it and a taller
+                // window would deaden the screen below), so the platform cancels the stream at the
+                // edge of our gesture inset. That is the end of the pull: commit if it got far
+                // enough, otherwise let the same springs carry the shell back.
+                if (dragExpand > 0f) {
+                    if (traceMotion) android.util.Log.d("DDEvent", "cancel dragExpand=$dragExpand")
+                    // Any real pull (past slop, downward) that the system takes away counts as
+                    // an expand: SystemUI claims this zone at an unpredictable point, so waiting
+                    // for a larger travel would make the gesture feel dead.
+                    if (dragExpand > 0.04f) {
+                        dragExpand = 0f
+                        HapticPolicy.emit(IslandGesture.EXPAND, feedback)
+                        callbacks?.onExpandRequest()
+                    } else {
+                        dragExpand = 0f
+                        show(activity, Presentation.COMPACT)
+                    }
                 }
                 finishTouch()
                 seeking = false
@@ -1750,6 +1847,77 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         kick()
     }
 
+    /**
+     * Drag-to-expand preview: the shell tracks the finger between the two layouts and the
+     * content crossfades, so releasing feels like the same spring finishing the move.
+     */
+    private fun previewExpand(f: Float) {
+        val base = specFor(Presentation.COMPACT, activity)
+        val grown = specFor(Presentation.EXPANDED, activity)
+        widthS.snap(base.w + (grown.w - base.w) * f)
+        heightS.snap(base.h + (grown.h - base.h) * f)
+        radiusS.snap(base.r + (grown.r - base.r) * f)
+        centerS.snap(base.cx + (grown.cx - base.cx) * f)
+        topS.snap(baseTop)
+        compactA.target = 1f - f
+        expandedA.target = f
+        compactA.stiffness = IslandMotion.CONTENT_OUT_K
+        expandedA.stiffness = IslandMotion.CONTENT_IN_K
+        settled = false
+    }
+
+    /**
+     * Redraw only where the island was and is going. The window is full width but only as tall
+     * as the island, so this skips the transparent strip beside the card and below the pill.
+     * Falls back to a full invalidate whenever the shape is not simply spring-driven (intro,
+     * conceal, absorb), where the drawn extent is not the settled rect.
+     */
+    private fun invalidateFrame() {
+        if (introS.value < 0.999f || concealS.value < 0.999f || isAbsorbing) {
+            invalidate()
+            return
+        }
+        val pad = dp(28f)
+        val w = widthS.value * pressS.value
+        val h = (heightS.value + stretchS.value) * pressS.value
+        val cx = centerS.value
+        invalidateRect.set(lastDrawnRect)
+        invalidateRect.union(cx - w / 2f - pad, topS.value - pad, cx + w / 2f + pad, topS.value + h + pad)
+        for (c in minimalCenters()) {
+            invalidateRect.union(
+                c.cx - c.radius - pad, c.cy - c.radius - pad,
+                c.cx + c.radius + pad, c.cy + c.radius + pad,
+            )
+        }
+        val s = fit.scale
+        invalidate(
+            (invalidateRect.left * s).toInt().coerceAtLeast(0),
+            (invalidateRect.top * s).toInt().coerceAtLeast(0),
+            kotlin.math.ceil(invalidateRect.right * s).toInt().coerceAtMost(width),
+            kotlin.math.ceil(invalidateRect.bottom * s).toInt().coerceAtMost(height),
+        )
+        dragExpand = dragExpand.coerceIn(0f, 1f)
+    }
+
+    /** Debug instrument: measured rect, every detached circle and the gates for one frame. */
+    private fun logGeometry() {
+        val sb = StringBuilder(160)
+        // View identity: MainActivity hosts its own demo island in the same process.
+        sb.append(System.identityHashCode(this)).append(' ')
+            .append(SystemClock.uptimeMillis()).append(' ')
+            .append(rect.left).append(' ').append(rect.top).append(' ')
+            .append(rect.right).append(' ').append(rect.bottom).append(' ')
+            .append(presentation.name).append(' ')
+            .append(contentGateAlpha()).append(' ')
+            .append(minimalS.value).append(' ').append(outgoingS.value).append(' ')
+            .append(detached.size)
+        for (c in minimalCenters()) {
+            sb.append(' ').append(c.activity?.key ?: "-").append(':')
+                .append(c.cx).append(',').append(c.cy).append(',').append(c.radius)
+        }
+        android.util.Log.d("DDGeom", sb.toString())
+    }
+
     private fun rubber(dy: Float): Float {
         val limit = dp(34f)
         return sign(dy) * limit * (1f - exp(-abs(dy) / dp(140f)))
@@ -1762,21 +1930,21 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val dy = lastDragDy
         when {
             presentation == Presentation.EXPANDED && a.isTransient -> {
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                HapticPolicy.emit(IslandGesture.DISMISS, feedback)
                 callbacks?.onDismiss(a)
             }
             // One continuous gesture: a short pull collapses, a full pull keeps going and dismisses.
             presentation == Presentation.EXPANDED && dy < -dp(110f) -> {
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                HapticPolicy.emit(IslandGesture.DISMISS, feedback)
                 callbacks?.onCollapseRequest()
                 callbacks?.onDismiss(a)
             }
             presentation == Presentation.EXPANDED -> {
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                HapticPolicy.emit(IslandGesture.COLLAPSE, feedback)
                 callbacks?.onCollapseRequest()
             }
             else -> {
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                HapticPolicy.emit(IslandGesture.DISMISS, feedback)
                 callbacks?.onDismiss(a)
             }
         }
@@ -1809,7 +1977,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
             android.view.accessibility.AccessibilityNodeInfo.ACTION_DISMISS -> {
                 if (a == null) return super.performAccessibilityAction(action, args)
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                feedback.firm()
                 callbacks?.onDismiss(a)
                 true
             }
@@ -1842,7 +2010,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun onDoubleTap() {
         val a = activity ?: return
-        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        if (traceMotion) android.util.Log.d("DDEvent", "double-tap pres=$presentation")
+        feedback.tick()
         // Little squish so the gesture registers visually before the morph.
         // Preserve velocity rather than teleporting the whole island on the second tap.
         pressS.target = 1f
@@ -1864,7 +2033,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             Presentation.EXPANDED -> {
                 actionHits.firstOrNull { it.first.contains(x, y) }?.let {
                     callbacks?.onAction(a, it.second)
-                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    feedback.tick()
                     return
                 }
                 if (a.mode == IslandMode.MUSIC && y > barY + dp(16f)) {
@@ -1888,7 +2057,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 }
             }
         }
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        feedback.tick()
     }
 
     override fun performClick(): Boolean {

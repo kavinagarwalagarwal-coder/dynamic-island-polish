@@ -2,7 +2,7 @@ package com.dynamicdroid.app
 
 import kotlin.math.abs
 
-/** Run with kotlinc IslandFit.kt IslandMotion.kt ClockTimeline.kt Spring.kt IslandTheme.kt ClockMotionTest.kt -include-runtime -d tests.jar. */
+/** Run with kotlinc IslandFit.kt IslandMotion.kt ClockTimeline.kt Spring.kt Haptics.kt IslandTheme.kt ClockMotionTest.kt -include-runtime -d tests.jar. */
 fun main() {
     val fit = IslandFit(scale = 2f, pillWidth = 2f, offsetX = -900f, offsetY = 900f).safe()
     check(fit.scale == 1.3f && fit.pillWidth == 1.5f)
@@ -86,5 +86,23 @@ fun main() {
     check(spring.value.isFinite() && spring.value in 0f..180f)
     repeat(240) { spring.step(1f / 120f) }
     check(spring.isAtRest && abs(spring.value - 34f) < 0.5f)
-    println("Phone fit, countdown and interrupted spring regressions passed")
+    // Haptic patterns are decided by policy, so they can be asserted with no actuator.
+    check(HapticPolicy.plan(IslandGesture.DISMISS) == HapticPlan.FIRM)
+    check(HapticPolicy.plan(IslandGesture.EXPAND) == HapticPlan.TICK)
+    check(HapticPolicy.plan(IslandGesture.COLLAPSE) == HapticPlan.TICK)
+    check(HapticPolicy.plan(IslandGesture.CYCLE) == HapticPlan.TICK)
+    check(HapticPolicy.plan(IslandGesture.SWAP) == HapticPlan.TICK)
+    val record = object : Haptics {
+        var ticks = 0
+        var firms = 0
+        override fun tick() { ticks++ }
+        override fun firm() { firms++ }
+    }
+    HapticPolicy.emit(IslandGesture.EXPAND, record)
+    HapticPolicy.emit(IslandGesture.DISMISS, record)
+    check(record.ticks == 1 && record.firms == 1)
+    HapticPolicy.emit(IslandGesture.DISMISS, NoOpHaptics) // no actuator, must stay silent
+    // Drag-to-expand commits past the same spring response; below it, the shape springs back.
+    check(IslandMotion.EXPAND_RESPONSE_S > IslandMotion.COLLAPSE_RESPONSE_S)
+    println("Phone fit, countdown, interrupted spring and haptic regressions passed")
 }

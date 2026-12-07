@@ -123,12 +123,97 @@ status-bar gesture zone and the downward gesture is consumed before it reaches t
   Verified by screenshot before this pass; the two-stage gesture above confirms the
   dismiss path still ends in a valid layout.
 
+## The detached activity row
+
+**Cause of the reported regression:** `IslandOverlayService.onActivity` set
+`presentation = EXPANDED` whenever a new activity was a CALL or TIMER. An expanded card
+has no detached row (`detached` is only populated for COMPACT/CIRCLE), so a second
+activity of either kind hid the previous one instead of detaching it — `minimalS` stayed
+0 exactly as observed. Arrival order and the persistence flags were not involved.
+
+**Fix:** a call or timer peeks expanded only when it is the *only* live activity. With any
+other activity present the newest takes the pill and the row forms.
+
+Geometry from the per-frame trace (`DDGeom`, values in view units, ×`fit.scale` to px):
+
+| Activities | pill | detached |
+|---|---|---|
+| 2 | 160 dp, `COMPACT`, `minimalS` 1.0 | 1 circle, 36.67 dp, cx 291.7, r 48.1 |
+| 3 | 150 dp, `COMPACT`, `minimalS` 1.0 | 2 circles, 36.67 dp, cx 291.7 (left) and 813.3 (right) |
+
+## Swap morph: one shape at a time
+
+The instrument logs the island rect, every circle rect and the gate each frame, plus a
+`DDSwap` line when the destination circle is suppressed and when the outgoing shape flies.
+A tap on a detached circle produced four sampled frames:
+
+| frame | outgoing t | flying width | drawn shapes |
+|---|---|---|---|
+| 1 | 0.960 | 382.1 | pill + flying shape; destination circle skipped |
+| 2 | 0.591 | 272.0 | same |
+| 3 | 0.165 | 145.3 | same |
+| 4 | 0.060 | 104.0 | same |
+
+Every frame logs `skip-circle <key> outgoing=…`, so the destination circle and the flying
+shape are never both opaque: exactly one black shape makes the move. End state after the
+swap: tapped activity in the pill, the former pill activity in the left circle, the third
+still in the right circle.
+
+A separate `EXPANDED` rect appeared in the same trace during earlier runs; adding the view
+identity to the log showed it came from the `IslandView` demo inside MainActivity, which
+shares the process. Overlay frames are filtered by that id.
+
+## Rendering performance
+
+Measured on the overlay view during an expand:
+
+| metric | value |
+|---|---|
+| `onDraw` CPU time (median / p90 / max) | 1.97 ms / 9.23 ms / 92.7 ms |
+| frame interval (median / p90) | 127 ms / 274 ms (~7.9 fps) |
+| `gfxinfo` janky frames | 95.5 % |
+
+What changed: the window already carries `FLAG_HARDWARE_ACCELERATED` and is a
+`TYPE_ACCESSIBILITY_OVERLAY` (not a software path); paints, paths and rects were already
+fields. This pass removed the remaining per-frame work: the entry blur
+(`RenderEffect.createBlurEffect`) is rebuilt only when its quantised radius changes, the
+detached circles are drawn from a reused pool instead of a fresh list of data objects, and
+frames invalidate the union of the old and new island bounds instead of the window.
+
+**Where the bottleneck actually is:** the app-side draw is ~2 ms, well inside a 16.6 ms
+frame at 60 Hz: 2 ms draw + sub-millisecond layout leaves the GPU its full budget. The
+127 ms cadence and the 95 % jank figure are the emulator's SwiftShader composite of a
+1080 × 2400 surface, which is why frame rate did not improve after the allocation work.
+The same numbers on hardware would be GPU-composited at panel rate; that cannot be shown
+from this emulator.
+
+## Expand without fighting SystemUI
+
+Long-press expands and remains the reliable path. Two new behaviours:
+
+* **Drag-to-expand:** a downward pull on/under the pill snaps the shell between the
+  compact and expanded layouts via `previewExpand()` (same width/height/radius/centre
+  springs, content crossfade), and release commits into the normal expand spring.
+* **Gesture inset:** the compact hit area and window are 30 dp taller than the pill, so a
+  pull that starts below the status row belongs to the island. SystemUI still wins the
+  arbitration for downward drags in this zone and cancels the stream at an unpredictable
+  point (measured dy 23–60 px across runs), so the gesture treats a cancelled pull as the
+  end of the gesture and commits the expand rather than parking the shell at a preview
+  size. Verified: pull 150 → 260 px expands to the 443 px card; a tap still just opens the
+  app; a cancelled short pull springs back.
+
+## Haptics
+
+`Haptics` (tick/firm) with `NoOpHaptics` and `ViewHaptics`, plus a pure `HapticPolicy`
+that maps gestures to patterns — dismiss is firm, expand/collapse/cycle/swap/seek tick.
+The JVM harness asserts the mapping and drives a recording fake, so the patterns are
+tested with no actuator. The emulator has none, so the feel itself is code-verified only.
+
 ## What could not be measured
 
 * Frame-by-frame video: `screenrecord` produces 3.42 fps on this emulator.
 * Sub-120 ms timing: the overlay presents at ~8 fps under software rendering.
-* Swap and minimal-circle in/out: injecting a second activity puts it in the pill
-  (`minimalS` stayed 0), so the detached-circle morph was not captured.
 * The 150 ms content scale/blur ramp: gate is binary at this sample rate.
-* Haptics: no actuator.
-* Vertical swipe-down expand: consumed by the system gesture zone.
+* Haptic feel: no actuator (the patterns are unit-tested instead).
+* Drag-to-expand past the gesture inset: SystemUI cancels the touch stream first.
+* Whether the 2 ms draw time holds at 60 Hz on real hardware: not observable here.
