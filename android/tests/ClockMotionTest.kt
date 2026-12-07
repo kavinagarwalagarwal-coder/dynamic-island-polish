@@ -87,6 +87,16 @@ fun main() {
     repeat(240) { spring.step(1f / 120f) }
     check(spring.isAtRest && abs(spring.value - 34f) < 0.5f)
     // Capture activities are live rows (their clock ticks) rather than one-glyph pings.
+    // Catalogue additions: every new ping is a 3 s transient, and a failed Face ID interrupts.
+    for (m in listOf(
+        IslandMode.FACE_FAIL, IslandMode.WATCH, IslandMode.CAR,
+        IslandMode.STANDBY, IslandMode.CAST,
+    )) {
+        check(IslandScenarios.isPing(m) && IslandScenarios.isTransient(m)) { "$m should ping" }
+    }
+    check(IslandScenarios.isAlert(IslandMode.FACE_FAIL))
+    check(IslandScenarios.isAlert(IslandMode.FACE_ID))
+
     check(IslandScenarios.isCapture(IslandMode.RECORDING))
     check(IslandScenarios.isCapture(IslandMode.VOICE_MEMO))
     check(!IslandScenarios.isPing(IslandMode.RECORDING))

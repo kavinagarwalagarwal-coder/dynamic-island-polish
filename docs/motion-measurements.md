@@ -357,6 +357,38 @@ itself was not run, so the spoken phrasing and its interruption behaviour are un
   the gap cap is a fraction of the screen, so the card stays clear of the clock and the
   battery in every configuration, including landscape.
 
+## The rest of the catalogue
+
+The iPhone catalogue's remaining entries, and where each one actually comes from:
+
+| ping | source | notes |
+| --- | --- | --- |
+| Face ID success | `USER_PRESENT` after the keyguard | the unlock ping that already existed |
+| Face ID failure | debug path | Android has no system-wide biometric-failure broadcast |
+| AirPods connect | `ACTION_ACL_CONNECTED` | name via `BLUETOOTH_CONNECT` |
+| Wearable connect | same broadcast, `BluetoothClass` device class | `WEARABLE_WRIST_WATCH` / major class wearable |
+| CarPlay analogue | `android.app.action.ENTER_CAR_MODE` / `EXIT_CAR_MODE` | Android Auto and car launchers send these |
+| StandBy analogue | charging starts while docked or screen-off | the charging card is replaced by the nightstand ping |
+| Screen share / cast | debug path | `MediaRouter` route callbacks are system API |
+
+Precedence is unchanged: these are all pings, so they take the pill as a 3 s transient,
+an alert interrupts and pushes the live activity into a detached circle, and pings queue
+through the single `ArrayDeque` rather than stacking. Verified with a voice memo live and
+a Face ID failure alert arriving: the memo detaches, the alert takes the pill, the memo
+returns when the dwell ends.
+
+## Density ladder
+
+The pill, an expanded card and the three-activity row were captured at 420, 480, 560 and
+640 dpi on the 1080x2400 panel. Because the gap cap is a fraction of the small side, the
+card shrinks with the screen: 247 dp at 420 dpi, ~150 dp at 640 dpi, where the screen is
+only 270 dp wide. The clock and the battery row stay clear at every step.
+
+Two things had to change for the top of the ladder: at 640 dpi the music card was
+artwork plus a pause button with no title left (the artwork now drops below 170 dp and
+the title takes the card), and the detached row falls back to the 28 pt limited-width
+circles, which is the documented Apple behaviour rather than a new layout.
+
 ## What could not be measured
 
 * Frame-by-frame video: `screenrecord` produces 3.42 fps on this emulator.

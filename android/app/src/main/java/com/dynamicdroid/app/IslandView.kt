@@ -1052,9 +1052,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
             IslandMode.CHARGING -> drawBolt(canvas, cx, cy, s * 0.64f, withAlpha(accentSoft, alpha))
             IslandMode.NAVIGATION -> drawTurnArrow(canvas, cx, cy, s * 0.72f, withAlpha(NothingStyle.foreground, alpha))
-            IslandMode.FACE_ID, IslandMode.AIRPODS, IslandMode.AIRDROP, IslandMode.RECORDING,
-            IslandMode.HOTSPOT, IslandMode.CONNECT, IslandMode.SILENT, IslandMode.UNLOCK,
-            IslandMode.VOLUME, IslandMode.BRIGHTNESS -> drawScenarioGlyph(canvas, a, cx, cy, s, alpha)
+            IslandMode.FACE_ID, IslandMode.FACE_FAIL, IslandMode.AIRPODS, IslandMode.WATCH,
+            IslandMode.AIRDROP, IslandMode.RECORDING, IslandMode.HOTSPOT, IslandMode.CONNECT,
+            IslandMode.SILENT, IslandMode.UNLOCK, IslandMode.VOLUME, IslandMode.BRIGHTNESS,
+            IslandMode.CAR, IslandMode.STANDBY, IslandMode.CAST ->
+                drawScenarioGlyph(canvas, a, cx, cy, s, alpha)
             else -> {
                 val img = a.artwork ?: a.appIcon
                 if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, s / 2, alpha)
@@ -1112,6 +1114,59 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         cx - rr, cy + r * 0.5f - rr, cx + rr, cy + r * 0.5f + rr,
                         205f, 130f, false, glyphStroke
                     )
+                }
+            }
+            IslandMode.FACE_FAIL -> {
+                // A red cross in a thin frame. At 28 pt a thick frame reads as a filled square,
+                // so the outline is a hairline and the cross carries the state.
+                glyphStroke.color = withAlpha(0xFFFF453A.toInt(), (alpha * 120 / 255))
+                glyphStroke.strokeWidth = max(dp(1f), s * 0.045f)
+                canvas.drawRoundRect(cx - r * 0.8f, cy - r * 0.84f, cx + r * 0.8f, cy + r * 0.84f, r * 0.3f, r * 0.3f, glyphStroke)
+                glyphStroke.color = red
+                glyphStroke.strokeWidth = max(dp(2f), s * 0.1f)
+                canvas.drawLine(cx - r * 0.32f, cy - r * 0.32f, cx + r * 0.32f, cy + r * 0.32f, glyphStroke)
+                canvas.drawLine(cx + r * 0.32f, cy - r * 0.32f, cx - r * 0.32f, cy + r * 0.32f, glyphStroke)
+                glyphStroke.color = white
+            }
+            IslandMode.WATCH -> {
+                // Connected wearable: watch body, crown and strap stubs.
+                canvas.drawRoundRect(cx - r * 0.44f, cy - r * 0.56f, cx + r * 0.44f, cy + r * 0.56f, r * 0.22f, r * 0.22f, glyphStroke)
+                canvas.drawRoundRect(cx - r * 0.16f, cy - r * 0.82f, cx + r * 0.16f, cy - r * 0.56f, r * 0.06f, r * 0.06f, fillPaint)
+                canvas.drawRoundRect(cx - r * 0.16f, cy + r * 0.56f, cx + r * 0.16f, cy + r * 0.82f, r * 0.06f, r * 0.06f, fillPaint)
+                canvas.drawRoundRect(cx + r * 0.46f, cy - r * 0.16f, cx + r * 0.62f, cy + r * 0.04f, r * 0.05f, r * 0.05f, fillPaint)
+            }
+            IslandMode.CAR -> {
+                // Car mode / Android Auto: body, cabin and two wheels.
+                glyphPath.reset()
+                glyphPath.moveTo(cx - r * 0.7f, cy + r * 0.22f)
+                glyphPath.lineTo(cx - r * 0.54f, cy - r * 0.16f)
+                glyphPath.lineTo(cx - r * 0.24f, cy - r * 0.36f)
+                glyphPath.lineTo(cx + r * 0.28f, cy - r * 0.36f)
+                glyphPath.lineTo(cx + r * 0.56f, cy - r * 0.14f)
+                glyphPath.lineTo(cx + r * 0.7f, cy + r * 0.22f)
+                glyphPath.close()
+                canvas.drawPath(glyphPath, glyphStroke)
+                canvas.drawCircle(cx - r * 0.34f, cy + r * 0.42f, r * 0.16f, fillPaint)
+                canvas.drawCircle(cx + r * 0.34f, cy + r * 0.42f, r * 0.16f, fillPaint)
+            }
+            IslandMode.STANDBY -> {
+                // Crescent moon: charging idle, the StandBy analogue.
+                val moon = Path()
+                moon.addOval(cx - r * 0.62f, cy - r * 0.62f, cx + r * 0.62f, cy + r * 0.62f, Path.Direction.CW)
+                val bite = Path()
+                bite.addOval(cx - r * 0.1f, cy - r * 0.86f, cx + r * 1.14f, cy + r * 0.38f, Path.Direction.CW)
+                moon.op(bite, Path.Op.DIFFERENCE)
+                canvas.drawPath(moon, fillPaint)
+            }
+            IslandMode.CAST -> {
+                // Screen share starting: a display with signal waves.
+                canvas.drawRoundRect(cx - r * 0.72f, cy - r * 0.56f, cx + r * 0.72f, cy + r * 0.34f, r * 0.1f, r * 0.1f, glyphStroke)
+                canvas.drawLine(cx - r * 0.72f, cy + r * 0.66f, cx + r * 0.72f, cy + r * 0.66f, glyphStroke)
+                canvas.drawCircle(cx - r * 0.52f, cy + r * 0.24f, r * 0.08f, fillPaint)
+                glyphStroke.strokeWidth = max(dp(1.4f), s * 0.06f)
+                for (i in 1..2) {
+                    val rr = r * 0.22f * i
+                    canvas.drawArc(cx - r * 0.52f - rr, cy + r * 0.24f - rr, cx - r * 0.52f + rr, cy + r * 0.24f + rr, 180f, 90f, false, glyphStroke)
                 }
             }
             IslandMode.AIRPODS -> {
@@ -1280,27 +1335,41 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val rr = rect.right - pad
         // At the glyph-gap cap the card is ~247 dp wide, so the waveform (a compact affordance)
         // is dropped and the freed column goes to the title instead of an ellipsis.
-        val art = dp(44f)
-        drawArtwork(canvas, a, l, t, art, dp(IslandMotion.INNER_RADIUS_DP), alpha)
-        val tx = l + art + dp(12f)
-        text(canvas, a.title, tx, t + dp(18f), rr - tx, titlePaint, Color.WHITE, alpha)
-        text(canvas, a.subtitle, tx, t + dp(37f), rr - tx, bodyPaint, GREY, alpha)
+        // At 640 dpi the whole screen is ~270 dp, so the gap cap leaves ~150 dp: the artwork
+        // shrinks, the title drops to the small face, skips are dropped and only the elapsed
+        // time is drawn — otherwise the card is artwork and a pause button with no title.
+        val narrow = rect.width() < dp(190f)
+        // Below ~170 dp even a 28 dp tile eats the name column, so the title takes the card.
+        val art = if (rect.width() < dp(170f)) 0f else if (narrow) dp(28f) else dp(44f)
+        val nameW: Float
+        if (art > 0f) drawArtwork(canvas, a, l, t, art, dp(IslandMotion.INNER_RADIUS_DP), alpha)
+        val tx = l + art + if (art > 0f) dp(10f) else 0f
+        nameW = rr - tx
+        if (narrow) {
+            text(canvas, a.title, tx, t + dp(15f), nameW, smallPaint, Color.WHITE, alpha)
+            text(canvas, a.subtitle, tx, t + dp(29f), nameW, smallPaint, GREY, alpha)
+        } else {
+            text(canvas, a.title, tx, t + dp(18f), nameW, titlePaint, Color.WHITE, alpha)
+            text(canvas, a.subtitle, tx, t + dp(37f), nameW, bodyPaint, GREY, alpha)
+        }
         // AirPlay analogue: only when Android actually reports a remote route.
-        drawRouteRow(canvas, tx, t + dp(56f), rr - tx, alpha)
+        drawRouteRow(canvas, tx, t + if (narrow) dp(44f) else dp(56f), nameW, alpha)
 
         // Controls above, time pair below them, hairline progress at the card's bottom edge.
         val cy = rect.bottom - dp(62f)
         val cx = rect.centerX()
-        drawSkip(canvas, cx - dp(64f), cy, false, late)
+        if (!narrow) {
+            drawSkip(canvas, cx - dp(64f), cy, false, late)
+            drawSkip(canvas, cx + dp(64f), cy, true, late)
+        }
         drawPlayPause(canvas, cx, cy, a.isPlaying, late)
-        drawSkip(canvas, cx + dp(64f), cy, true, late)
 
         val pos = if (seeking) (a.durationMs * seekFraction).toLong() else a.livePositionMs()
         barY = rect.bottom - dp(10f)
         barLeft = l
         barRight = rr
         text(canvas, formatDuration(pos), l, barY - dp(7f), dp(70f), smallPaint, GREY, late)
-        text(
+        if (!narrow) text(
             canvas, "-" + formatDuration((a.durationMs - pos).coerceAtLeast(0L)), rr,
             barY - dp(7f), dp(70f), smallPaint, GREY, late, alignRight = true,
         )
@@ -1433,7 +1502,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val rr = rect.right - pad
         val decline = findAction(a, "decline", "reject", "hang up", "end", "dismiss")
         val accept = findAction(a, "answer", "accept")
-        val sub = a.chronometerText()?.let { "${a.appLabel} · $it" } ?: a.subtitle.ifBlank { a.appLabel }
+        // With a button in the row the text column is ~100 dp, so the clock drops the app prefix
+        // instead of ellipsising the only thing that is actually live.
+        val hasButton = decline != null || accept != null
+        val sub = when {
+            a.chronometerText() == null -> a.subtitle.ifBlank { a.appLabel }
+            hasButton -> a.chronometerText()!!
+            else -> "${a.appLabel} · ${a.chronometerText()}"
+        }
         if (decline != null && accept != null) {
             // Two buttons do not fit beside the name at the capped width: stack them under it.
             val av = dp(44f)

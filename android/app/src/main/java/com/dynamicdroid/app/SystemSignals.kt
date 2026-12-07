@@ -1,6 +1,7 @@
 package com.dynamicdroid.app
 
 import android.Manifest
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,6 +17,7 @@ import android.media.AudioDeviceInfo
 import android.media.MediaRecorder
 import android.os.BatteryManager
 import android.os.Handler
+import android.os.PowerManager
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -32,8 +34,14 @@ import java.util.concurrent.Executor
  * - silent switch: ringer-mode broadcasts
  * - low battery: 20 % / 10 % thresholds, re-armed when charging starts
  *
+ * - a connected wearable: the ACL broadcast's BluetoothClass device class
+ * - car mode / Android Auto: ACTION_ENTER_CAR_MODE and ACTION_EXIT_CAR_MODE
+ * - StandBy analogue: charging starting while docked or with the screen off
+ *
  * Screen capture has no public "someone is recording" callback for other apps, so RECORDING is
- * still driven by the debug receiver (or the app's own capture session).
+ * still driven by the debug receiver (or the app's own capture session). Likewise there is no
+ * public "a cast/screen share started" broadcast (MediaRouter's route callbacks are system
+ * API) and no Face ID failure to observe, so CAST and FACE_FAIL stay debug paths.
  */
 class SystemSignals(
     private val context: Context,
@@ -129,6 +137,14 @@ class SystemSignals(
                 // iOS shows a rich charging card once, as the cable goes in, then step aside.
                 if (!wasCharging) {
                     wasCharging = true
+                    // StandBy analogue: plugged in on a dock / with the screen off, the charging
+                    // moment is a nightstand state rather than a card over the app.
+                    val idle = !(context.getSystemService(PowerManager::class.java)?.isInteractive ?: true) ||
+                        intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) == BatteryManager.BATTERY_PLUGGED_DOCK
+                    if (idle) {
+                        post(ping("standby", IslandMode.STANDBY, "Charging", "Docked"))
+                        return
+                    }
                     val bm = context.getSystemService(BatteryManager::class.java)
                     val ms = runCatching { bm?.computeChargeTimeRemaining() ?: -1L }.getOrDefault(-1L)
                     val minutes = if (ms > 0L) (ms / 60_000L).toInt().coerceAtLeast(1) else null
@@ -169,6 +185,25 @@ class SystemSignals(
         }
     }
 
+    /** Car mode / Android Auto: the two public broadcasts the platform sends when projecting. */
+    private var carMode = false
+    private val carReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                "android.app.action.ENTER_CAR_MODE" -> {
+                    if (carMode) return
+                    carMode = true
+                    post(ping("carplay", IslandMode.CAR, "Car mode", "Connected"))
+                }
+                "android.app.action.EXIT_CAR_MODE" -> {
+                    if (!carMode) return
+                    carMode = false
+                    remove("carplay")
+                }
+            }
+        }
+    }
+
     private val ringerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val mode = intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, -1)
@@ -187,13 +222,21 @@ class SystemSignals(
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
                     if (bluetoothOn) return
                     bluetoothOn = true
+                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
                     val name = runCatching {
                         if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
                             PackageManager.PERMISSION_GRANTED
-                        ) intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)?.name
+                        ) device?.name
                         else null
                     }.getOrNull()
-                    post(ping("bluetooth", IslandMode.AIRPODS, name ?: "Bluetooth", "Connected"))
+                    // A wearable gets the watch ping (Apple Watch analogue); everything else is
+                    // the AirPods-style "connected" ping.
+                    val wearable = runCatching {
+                        device?.bluetoothClass?.deviceClass == BluetoothClass.Device.WEARABLE_WRIST_WATCH ||
+                            device?.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.WEARABLE
+                    }.getOrDefault(false)
+                    if (wearable) post(ping("watch", IslandMode.WATCH, name ?: "Watch", "Connected"))
+                    else post(ping("bluetooth", IslandMode.AIRPODS, name ?: "Bluetooth", "Connected"))
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     if (!bluetoothOn) return
@@ -372,6 +415,11 @@ class SystemSignals(
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }
         ContextCompat.registerReceiver(context, bluetoothReceiver, btFilter, ContextCompat.RECEIVER_EXPORTED)
+        val carFilter = IntentFilter().apply {
+            addAction("android.app.action.ENTER_CAR_MODE")
+            addAction("android.app.action.EXIT_CAR_MODE")
+        }
+        ContextCompat.registerReceiver(context, carReceiver, carFilter, ContextCompat.RECEIVER_EXPORTED)
         registerTethering()
         runCatching { audio?.registerAudioRecordingCallback(recordingCallback, handler) }
         startRoutes()
@@ -387,6 +435,7 @@ class SystemSignals(
         runCatching { context.unregisterReceiver(batteryReceiver) }
         runCatching { context.unregisterReceiver(ringerReceiver) }
         runCatching { context.unregisterReceiver(bluetoothReceiver) }
+        runCatching { context.unregisterReceiver(carReceiver) }
         unregisterTethering()
         runCatching { audio?.unregisterAudioRecordingCallback(recordingCallback) }
         if (deviceCallbackRegistered) {

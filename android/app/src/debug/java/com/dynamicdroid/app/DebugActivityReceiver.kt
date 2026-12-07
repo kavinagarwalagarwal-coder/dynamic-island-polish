@@ -56,6 +56,11 @@ class DebugActivityReceiver : BroadcastReceiver() {
             "charging" -> IslandMode.CHARGING
             "navigation", "nav" -> IslandMode.NAVIGATION
             "faceid" -> IslandMode.FACE_ID
+            "facefail", "facefailed" -> IslandMode.FACE_FAIL
+            "watch" -> IslandMode.WATCH
+            "car", "carplay", "autoo" -> IslandMode.CAR
+            "standby" -> IslandMode.STANDBY
+            "cast", "screenshare" -> IslandMode.CAST
             "airpods" -> IslandMode.AIRPODS
             "airdrop" -> IslandMode.AIRDROP
             "recording" -> IslandMode.RECORDING
@@ -84,6 +89,11 @@ class DebugActivityReceiver : BroadcastReceiver() {
                 IslandMode.MESSAGE -> "Aisha"
                 IslandMode.NAVIGATION -> "Turn right in 300 m"
                 IslandMode.FACE_ID, IslandMode.UNLOCK -> "Unlocked"
+                IslandMode.FACE_FAIL -> "Face not recognized"
+                IslandMode.WATCH -> "Apple Watch"
+                IslandMode.CAR -> "Car mode"
+                IslandMode.STANDBY -> "Charging"
+                IslandMode.CAST -> "Screen sharing"
                 IslandMode.AIRPODS -> "AirPods Pro"
                 IslandMode.AIRDROP -> "AirDrop"
                 IslandMode.RECORDING -> "Recording"
@@ -111,6 +121,11 @@ class DebugActivityReceiver : BroadcastReceiver() {
                 IslandMode.VOLUME -> "65%"
                 IslandMode.BRIGHTNESS -> "65%"
                 IslandMode.VOICE_MEMO -> "Recording"
+                IslandMode.FACE_FAIL -> "Try again"
+                IslandMode.WATCH -> "Connected"
+                IslandMode.CAR -> "Android Auto"
+                IslandMode.STANDBY -> "Docked"
+                IslandMode.CAST -> "Cast started"
                 else -> "Charging"
             },
             appLabel = when (mode) {
