@@ -23,6 +23,7 @@ import android.text.TextUtils
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
@@ -58,6 +59,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fun onCollapseRequest() {}
         fun onDismiss(activity: LiveActivity) {}
         fun onInteraction() {}
+        /** A drag is in flight: keep the window tall enough that the pointer can't leave it. */
+        fun onDragSpace(need: Boolean) {}
         fun onSettled() {}
         /** Another app went fullscreen (video, photos, games) or came back out of it. */
         fun onFullscreenChanged(fullscreen: Boolean) {}
@@ -183,6 +186,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val minimalS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
     // A swapped-out activity flies from the pill into its new circle.
     private val outgoingS = Spring(0f, 260f, 1f, 0.004f)
+    // Horizontal carry between activities: follows the finger with rubber-band resistance.
+    private val cycleS = Spring(0f, 300f, 0.85f, 0.4f)
+    private val velocityTracker = VelocityTracker.obtain()
     private var outgoing: LiveActivity? = null
     private var contentNode: RenderNode? = null
     // Reduce Motion: the outgoing activity's content crossfades under the incoming one.
@@ -190,7 +196,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var prevPresentation = Presentation.IDLE
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
-        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS,
+        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS,
     )
     // Content trails the shell: out before the shape shrinks, in 150 ms after a 60 ms beat.
     private var contentShownAt = 0L
@@ -304,6 +310,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         applyShapeSprings(growing)
         minimalS.target = if ((p == Presentation.COMPACT || p == Presentation.CIRCLE) &&
             detached.isNotEmpty()) 1f else 0f
+        if (previousPresentation != p) cycleS.snap(0f)
         if (previousPresentation != p || previousKey != next?.key || previousMode != next?.mode) {
             restartContentGate()
             if (reduceMotion && previousActivity != null) {
@@ -567,6 +574,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             if (!s.isAtRest) rest = false
         }
         if (outgoing != null && outgoingS.isAtRest) outgoing = null
+        if (traceMotion) {
+            android.util.Log.d(
+                "DDMotion",
+                "${SystemClock.uptimeMillis()} ${widthS.value} ${heightS.value} " +
+                    "${centerS.value} ${topS.value} ${contentGateAlpha()} ${compactA.value} " +
+                    "${expandedA.value} ${minimalS.value} ${cycleS.value} ${stretchS.value}",
+            )
+        }
         invalidate()
         if (rest && !settled && !tracking) {
             settled = true
@@ -763,6 +778,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (absorb > 0.01f) drawAbsorb(canvas, a, absorb)
         }
 
+        val cycleShift = cycleS.value / fit.scale
+        if (abs(cycleShift) > 0.5f) {
+            canvas.save()
+            canvas.translate(cycleShift, 0f)
+        }
         if (entering && Build.VERSION.SDK_INT >= 31) {
             // Blur lives on a RenderNode: blurs the incoming content, not the shell.
             val node = contentNode ?: RenderNode("island-content").also { contentNode = it }
@@ -776,6 +796,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             contentNode?.setRenderEffect(null)
             drawContent(canvas)
         }
+        if (abs(cycleShift) > 0.5f) canvas.restore()
         if (entering) canvas.restore()
         canvas.restore()
         canvas.restore()
@@ -1615,11 +1636,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 longFired = false
                 downX = e.x
                 downY = e.y
+                cycleS.snap(0f)
+                velocityTracker.clear()
+                velocityTracker.addMovement(e)
                 val a = activity
                 seeking = presentation == Presentation.EXPANDED && a?.mode == IslandMode.MUSIC &&
                     a.durationMs > 0L && abs(e.y - barY) < dp(16f) &&
                     e.x >= barLeft - dp(12f) && e.x <= barRight + dp(12f)
                 if (seeking) seekFraction = fractionAt(e.x)
+                callbacks?.onDragSpace(true)
                 pressS.target = if (presentation == Presentation.EXPANDED) 0.985f else 0.94f
                 if (presentation == Presentation.COMPACT) postDelayed(longPress, LONG_PRESS_MS)
                 callbacks?.onInteraction()
@@ -1631,7 +1656,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (!tracking) return false
                 val dx = e.x - downX
                 val dy = e.y - downY
+                velocityTracker.addMovement(e)
                 if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
+                    if (traceMotion) android.util.Log.d("DDMotion", "drag-start dx=$dx dy=$dy")
                     dragging = true
                     removeCallbacks(longPress)
                 }
@@ -1639,7 +1666,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     seekFraction = fractionAt(e.x)
                     invalidate()
                 } else if (dragging) {
-                    stretchS.snap(rubber(dy))
+                    if (presentation == Presentation.COMPACT && abs(dx) > abs(dy)) {
+                        // The row resists past its ends instead of stopping dead.
+                        cycleS.snap(-dp(34f) * kotlin.math.tanh(dx / dp(34f)))
+                    } else {
+                        stretchS.snap(rubber(dy))
+                    }
                     kick()
                 }
                 return true
@@ -1660,13 +1692,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 finishTouch()
                 val dx = e.x - downX
                 val dy = e.y - downY
+                lastDragDy = dy
                 val a = activity
+                if (traceMotion) android.util.Log.d("DDMotion", "up drag=$dragging dx=$dx dy=$dy pres=$presentation")
                 when {
                     longFired -> Unit
                     dragging && abs(dx) > dp(36f) && abs(dx) > abs(dy) &&
                         presentation == Presentation.COMPACT -> {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        // Carry the fling into the returning offset spring.
+                        val vx = velocityTracker.xVelocity
+                        cycleS.carry(-vx / fit.scale * 0.35f)
                         callbacks?.onCycle()
+                        cycleS.target = 0f
                     }
                     seeking && a != null -> {
                         val pos = (a.durationMs * seekFraction).toLong()
@@ -1675,7 +1713,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
                     dragging && dy < -dp(26f) -> swipeUp()
-                    dragging && dy > dp(26f) && presentation == Presentation.COMPACT -> callbacks?.onExpandRequest()
+                    dragging && dy > dp(26f) && presentation == Presentation.COMPACT -> {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        callbacks?.onExpandRequest()
+                    }
                     !dragging -> {
                         performClick()
                         onTapUp(e.x, e.y)
@@ -1700,6 +1741,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun finishTouch() {
+        callbacks?.onDragSpace(false)
         tracking = false
         removeCallbacks(longPress)
         pressS.target = 1f
@@ -1717,10 +1759,30 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun swipeUp() {
         val a = activity ?: return
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        if (presentation == Presentation.EXPANDED && !a.isTransient) callbacks?.onCollapseRequest()
-        else callbacks?.onDismiss(a)
+        val dy = lastDragDy
+        when {
+            presentation == Presentation.EXPANDED && a.isTransient -> {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                callbacks?.onDismiss(a)
+            }
+            // One continuous gesture: a short pull collapses, a full pull keeps going and dismisses.
+            presentation == Presentation.EXPANDED && dy < -dp(110f) -> {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                callbacks?.onCollapseRequest()
+                callbacks?.onDismiss(a)
+            }
+            presentation == Presentation.EXPANDED -> {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                callbacks?.onCollapseRequest()
+            }
+            else -> {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                callbacks?.onDismiss(a)
+            }
+        }
     }
+
+    private var lastDragDy = 0f
 
     /** TalkBack: Activate, Expand / Collapse and Dismiss, matching the touch gestures. */
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
@@ -1844,6 +1906,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     companion object {
+        /** Set only by the debug receiver: logs every frame's shell geometry for measurement. */
+        var traceMotion = false
+
         private val GREY = NothingStyle.muted
         private const val LONG_PRESS_MS = 350L
         private const val SHEEN_MS = 800L

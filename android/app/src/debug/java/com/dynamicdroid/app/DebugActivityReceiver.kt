@@ -29,6 +29,10 @@ import android.os.SystemClock
 class DebugActivityReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == DEBUG_NOOP) return
+        if (intent.hasExtra("trace")) {
+            IslandView.traceMotion = intent.getBooleanExtra("trace", false)
+            return
+        }
         val key = intent.getStringExtra("id") ?: "debug"
         if (intent.getBooleanExtra("remove", false)) {
             IslandBus.remove(key)

@@ -64,7 +64,8 @@ object IslandMotion {
 
     // Shape spring, per direction. Expand overshoots ~5%; collapse lands flat.
     const val EXPAND_RESPONSE_S = 0.45f
-    const val EXPAND_DAMPING_RATIO = 0.72f
+    // 0.68 gives the ~5% single bounce the device traces show at 0.72 as 3.2%.
+    const val EXPAND_DAMPING_RATIO = 0.68f
     const val COLLAPSE_RESPONSE_S = 0.35f
     const val COLLAPSE_DAMPING_RATIO = 1f
 
@@ -75,8 +76,10 @@ object IslandMotion {
 
     /** Legacy neutral stiffness, still used between gestures and after the intro. */
     const val SHAPE_K = 224f
-    const val WIDTH_DAMPING_RATIO = 0.76f
-    const val HEIGHT_DAMPING_RATIO = 0.80f
+    // Measured 3.3% overshoot at 0.76/0.80; iOS lands near 5%, so the shell is slightly
+    // more energetic on the way out (frames: docs/motion-measurements.md).
+    const val WIDTH_DAMPING_RATIO = 0.70f
+    const val HEIGHT_DAMPING_RATIO = 0.70f
     const val RADIUS_DAMPING_RATIO = 0.88f
     const val CENTER_DAMPING_RATIO = 0.84f
 

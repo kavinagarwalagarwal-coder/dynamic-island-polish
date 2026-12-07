@@ -56,8 +56,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private val transientQueue = ArrayDeque<LiveActivity>()
     private val clearTransient = Runnable { popTransient() }
 
-    private fun dwellFor(a: LiveActivity): Long =
-        if (a.mode == IslandMode.CHARGING || a.isPing) ALERT_DWELL_MS else MESSAGE_TIMEOUT_MS
+    private fun dwellFor(a: LiveActivity): Long = when {
+        // Hardware bars clear quickly like iOS; system alerts keep the full dwell.
+        a.isBar -> BAR_DWELL_MS
+        a.mode == IslandMode.CHARGING || a.isPing -> ALERT_DWELL_MS
+        else -> MESSAGE_TIMEOUT_MS
+    }
 
     private fun showTransient(next: LiveActivity) {
         transient = next
@@ -512,9 +516,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             changed = true
         }
-        if (lp.width != w || lp.height != h) {
+        val hFinal = if (dragSpace) maxOf(h, view.windowSizeFor(a, Presentation.EXPANDED).second) else h
+        if (lp.width != w || lp.height != hFinal) {
             lp.width = w
-            lp.height = h
+            lp.height = hFinal
             changed = true
         }
         // Idle island: the window still spans the top for the next intro, so let touches
@@ -524,6 +529,21 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             changed = true
         }
         if (changed) runCatching { windowManager?.updateViewLayout(view, lp) }
+    }
+
+    private var dragSpace = false
+
+    override fun onDragSpace(need: Boolean) {
+        if (dragSpace == need) return
+        dragSpace = need
+        val view = island ?: return
+        val lp = params ?: return
+        val (w, h) = view.windowSizeFor(view.activity, view.presentation)
+        val target = if (need) maxOf(h, view.windowSizeFor(view.activity, Presentation.EXPANDED).second) else h
+        if (lp.width == w && lp.height == target) return
+        lp.width = w
+        lp.height = target
+        runCatching { windowManager?.updateViewLayout(view, lp) }
     }
 
     // ---------------------------------------------------------------- window
@@ -611,6 +631,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         private const val EXPANDED_TIMEOUT_MS = 6_000L
         /** Apple dwells ~3 s on a system alert, then restores the previous arrangement. */
         private const val ALERT_DWELL_MS = 3_000L
+        /** Volume and brightness bars clear in about 1.5 s. */
+        private const val BAR_DWELL_MS = 1_500L
         /** Apple dwells ~3 s on an alert before collapsing back to compact. */
         private const val MESSAGE_TIMEOUT_MS = 3_000L
         private const val TIMER_PEEK_MS = 3_000L

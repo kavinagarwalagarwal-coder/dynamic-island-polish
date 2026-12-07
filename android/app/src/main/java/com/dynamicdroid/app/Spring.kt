@@ -25,13 +25,21 @@ class Spring(
         velocity = 0f
     }
 
+    /** Carry a gesture's velocity into the spring so motion never stops dead on release. */
+    fun carry(velocityIn: Float) {
+        velocity = velocityIn
+    }
+
     fun step(dtSeconds: Float) {
         if (isAtRest) {
             value = target
             velocity = 0f
             return
         }
-        var remaining = dtSeconds.coerceIn(0f, 0.064f)
+        // Fixed 1/240 s substeps keep the integrator stable at any frame rate, so the only
+        // reason for a cap is a long stall. It must stay well above a slow frame or the
+        // motion would run slower than wall clock on a device that presents at 8-15 fps.
+        var remaining = dtSeconds.coerceIn(0f, 0.25f)
         val damping = 2f * dampingRatio * sqrt(stiffness)
         while (remaining > 0f) {
             val h = min(remaining, 1f / 240f)
