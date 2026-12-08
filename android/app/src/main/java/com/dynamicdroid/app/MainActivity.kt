@@ -322,17 +322,44 @@ class MainActivity : AppCompatActivity() {
             setPadding(s.dp(24), s.dp(22), s.dp(24), 0)
         })
 
-        return ScrollView(this).apply {
+        val scroll = ScrollView(this).apply {
             setBackgroundColor(tokens.grouped)
             isFillViewport = true
+            // Rows scroll up under the bar instead of being clipped at it.
             clipToPadding = false
             addView(column)
-            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
-                val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-                view.updatePadding(top = bars.top + s.dp(4), bottom = bars.bottom)
-                insets
-            }
         }
+        val bar = FrostedBar(this, tokens).apply {
+            title = "Dynamic Island"
+            content = column
+            offset = { scroll.scrollY }
+        }
+        val root = FrameLayout(this).apply {
+            addView(scroll, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            addView(bar, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, bar.barHeight
+            ))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            bar.setStatusInset(bars.top)
+            (bar.layoutParams as FrameLayout.LayoutParams).height = bar.barHeight
+            bar.requestLayout()
+            scroll.updatePadding(top = bar.barHeight, bottom = bars.bottom)
+            bar.post { bar.capture() }
+            insets
+        }
+        // The bar appears as the large title leaves and content passes behind it.
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            bar.setProgress(y / s.px(44f))
+            bar.capture()
+        }
+        column.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            bar.post { bar.capture() }
+        }
+        return root
     }
 
     private fun previewWell(): View {
@@ -342,25 +369,7 @@ class MainActivity : AppCompatActivity() {
             applyFit(fit.copy(offsetY = 0f))
             applyTheme(theme)
         }
-        return FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, screen.dp(196)
-            )
-            setBackgroundColor(screen.tokens.previewWell)
-            addView(preview, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            ))
-            // A preview, not the real island: one tap expands the card and one tap puts it back.
-            addView(View(this@MainActivity).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                isClickable = true
-                isFocusable = true
-                contentDescription = "Island preview, tap to expand"
-                setOnClickListener { togglePreview() }
-            })
-        }
+        return IslandPreviewCard(this, preview, screen.dp(42)) { togglePreview() }
     }
 
     private fun swatchRow(): View {

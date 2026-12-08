@@ -3,21 +3,26 @@ package com.dynamicdroid.app
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.TextPaint
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
+import kotlin.math.abs
 
 /**
  * The one colour set for the settings screen, resolved from the system theme.
@@ -388,5 +393,150 @@ class SettingsScreen(private val context: Context, val tokens: SettingsTokens) {
     }.apply {
         layoutParams = LinearLayout.LayoutParams(dp(7), dp(12)).apply { marginStart = dp(8) }
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+}
+
+/**
+ * The live island preview. The card keeps no height of its own: it is the island's current
+ * height plus one even padding, and it follows the island's spring frame by frame, so a tap
+ * that expands the island grows the card with it instead of leaving a pill in an empty box.
+ */
+class IslandPreviewCard(
+    context: Context,
+    private val island: IslandView,
+    private val padding: Int,
+    onTap: () -> Unit,
+) : FrameLayout(context) {
+
+    private var lastHeight = -1f
+
+    init {
+        addView(island, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // A preview, not the real island: one tap expands the card and one tap puts it back.
+        addView(View(context).apply {
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Island preview, tap to expand"
+            setOnClickListener { onTap() }
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        island.onShape = { height ->
+            if (lastHeight < 0f || abs(height - lastHeight) > 0.5f) {
+                lastHeight = height
+                requestLayout()
+            }
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val zone = (island.shapeHeight + 2f * padding).toInt().coerceAtLeast(padding * 2)
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(zone, MeasureSpec.EXACTLY))
+        // Even air above and below the pill in every state: compact stays a shallow card.
+        island.translationY = padding - island.shapeTop
+    }
+}
+
+/**
+ * iOS's navigation material, drawn by the app's own window. Rows that scroll up pass behind a
+ * frosted strip: a downsampled copy of the content underneath, tinted and finished with a
+ * hairline, with the small title centred in its 44 dp band. No system status-bar paint is
+ * involved — the bar is a view, the clock stays the system's own.
+ */
+class FrostedBar(context: Context, private val tokens: SettingsTokens) : View(context) {
+
+    private val density = context.resources.displayMetrics.density
+    private fun dp(value: Float) = value * density
+
+    private var inset = 0
+    private var progress = 0f
+    private var backdrop: Bitmap? = null
+
+    private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val tintPaint = Paint()
+    private val hairPaint = Paint()
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, 17f, context.resources.displayMetrics
+        )
+        textAlign = Paint.Align.CENTER
+    }
+
+    var title: String = ""
+
+    /** The scrolling content itself, drawn at [offset] to make the copy under the bar. */
+    var content: View? = null
+    var offset: (() -> Int)? = null
+
+    /** Status bar inset plus the 44 dp title band. */
+    val barHeight: Int get() = inset + dp(44f).toInt()
+
+    init {
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun setStatusInset(px: Int) {
+        if (px == inset) return
+        inset = px
+        requestLayout()
+        invalidate()
+    }
+
+    /** 0 at rest with the large title on screen, 1 once content is under the bar. */
+    fun setProgress(value: Float) {
+        val next = value.coerceIn(0f, 1f)
+        if (abs(next - progress) < 0.01f) return
+        progress = next
+        invalidate()
+    }
+
+    /** Re-copies the content that is currently passing under the bar. */
+    fun capture() {
+        val source = content ?: return
+        if (width <= 0 || height <= 0) return
+        val top = offset?.invoke() ?: 0
+        // A 1/10 capture scaled back up is the blur: soft, cheap, and always of what is really there.
+        val scale = 0.10f
+        val w = (width * scale).toInt().coerceAtLeast(1)
+        val h = (height * scale).toInt().coerceAtLeast(1)
+        val bitmap = backdrop?.takeIf { !it.isRecycled && it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                backdrop?.recycle()
+                backdrop = it
+            }
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(tokens.grouped)
+        canvas.save()
+        canvas.scale(scale, scale)
+        // Same offset the ScrollView is showing, so the copy is exactly what is behind the bar.
+        canvas.translate(0f, (height - top).toFloat())
+        source.draw(canvas)
+        canvas.restore()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val alpha = (progress * 255f).toInt()
+        if (alpha <= 2) return
+        val bitmap = backdrop
+        if (bitmap != null && !bitmap.isRecycled) {
+            imagePaint.alpha = alpha
+            canvas.drawBitmap(bitmap, null, Rect(0, 0, width, height), imagePaint)
+        }
+        // Frost, don't hide: enough tint to keep the clock legible, thin enough that the
+        // colours of the rows sliding underneath still move behind the bar.
+        tintPaint.color = tokens.grouped
+        tintPaint.alpha = (alpha * if (tokens.dark) 0.52f else 0.46f).toInt()
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), tintPaint)
+        hairPaint.color = tokens.separator
+        hairPaint.alpha = alpha
+        val hair = (density * 0.75f).coerceAtLeast(1f)
+        canvas.drawRect(0f, height - hair, width.toFloat(), height.toFloat(), hairPaint)
+        if (title.isNotEmpty()) {
+            val metrics = titlePaint.fontMetrics
+            val baseline = inset + dp(44f) / 2f - (metrics.ascent + metrics.descent) / 2f
+            titlePaint.color = tokens.label
+            titlePaint.alpha = alpha
+            canvas.drawText(title, width / 2f, baseline, titlePaint)
+        }
     }
 }

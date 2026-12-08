@@ -74,10 +74,10 @@ every colour comes from one token set resolved for light or dark.
 </tr>
 </table>
 
-Scrolled to **Triggers**, where each system signal reports whether it is really available on
-the device: volume and brightness, charging, the ringer, camera and microphone, car mode and
-hotspot are wired; Bluetooth needs the Bluetooth permission; screen recording and cast have no
-public Android signal at all.
+Scrolling works like iOS Settings: the large title slides away, and rows pass *behind* a
+frosted bar under the status bar — a blurred copy of the rows beneath, tinted, with a hairline
+at its bottom edge and the small centred title. The blur is drawn by the app's own window, so
+the island's overlay still paints nothing in the status-bar band.
 
 <table>
 <tr>
@@ -90,15 +90,18 @@ public Android signal at all.
 </tr>
 </table>
 
-The header preview is the island itself, not a picture: tapping the pill expands it into the
-full now-playing card and tapping again puts it back.
+The header preview is the island itself, not a picture, and its card keeps no height of its
+own: it is the pill plus even padding, so tapping expands the card with the island's own spring
+and collapses it just as tightly. Nothing around it is ever an empty box.
 
 <table>
 <tr>
+<td><img src="docs/images/settings/preview-expanding.png" width="300" alt="Island preview expanding in the settings header"></td>
 <td><img src="docs/images/settings/preview-expanded.png" width="300" alt="Island preview expanded in the settings header"></td>
 <td><img src="docs/images/settings/font-1.3x.png" width="300" alt="Settings at font scale 1.3"></td>
 </tr>
 <tr>
+<td align="center">Preview, mid-expand</td>
 <td align="center">Preview, expanded</td>
 <td align="center">Font scale 1.3&times;</td>
 </tr>

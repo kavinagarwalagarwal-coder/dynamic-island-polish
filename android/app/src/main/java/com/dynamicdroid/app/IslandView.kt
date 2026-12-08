@@ -90,6 +90,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun dp(v: Float) = v * density
 
     /**
+     * Live geometry of the drawn shell, in view pixels. The settings screen's preview card
+     * sizes itself from these so the card is always the island plus even padding, and grows
+     * on the island's own spring instead of a second animation.
+     */
+    val shapeHeight: Float get() = (heightS.value + stretchS.value) * fit.scale
+    val shapeTop: Float get() = topS.value * fit.scale
+
+    /** Called every display frame the shape is moving, with [shapeHeight]. */
+    var onShape: ((heightPx: Float) -> Unit)? = null
+
+    /**
      * Crossfade only, no springs: the system's "Remove animations" (animator scale 0) or the
      * settings screen's own Reduce motion switch. Cached; [refreshMotion] re-reads it.
      */
@@ -633,6 +644,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             s.step(dt)
             if (!s.isAtRest) rest = false
         }
+        onShape?.invoke(shapeHeight)
         if (outgoing != null && outgoingS.isAtRest) outgoing = null
         if (traceMotion) {
             android.util.Log.d(
