@@ -3,7 +3,8 @@
     <style name="Theme.DynamicDroid" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:fontFamily">monospace</item>
         <item name="android:colorAccent">#EB3030</item>
-        <item name="android:navigationBarColor">#0D0D0D</item>
+        <!-- The grouped background runs edge to edge; the nav bar is never painted by a colour. -->
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <!-- No status-bar colour item: no window of this app paints the status-bar band. -->
         <item name="android:windowLightStatusBar">false</item>
     </style>

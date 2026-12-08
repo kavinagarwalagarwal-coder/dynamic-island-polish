@@ -2,7 +2,10 @@ package com.dynamicdroid.app
 
 import android.Manifest
 import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -10,6 +13,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -19,33 +23,40 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.SeekBar
-import androidx.appcompat.widget.SwitchCompat
-import android.content.res.ColorStateList
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.updatePadding
 
 class MainActivity : AppCompatActivity() {
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     private lateinit var preview: IslandView
+    private lateinit var screen: SettingsScreen
     private var demo: LiveActivity? = null
-    private var demoPresentation = Presentation.EXPANDED
-    private val buttons = HashMap<String, Button>()
+    private var demoPresentation = Presentation.COMPACT
+
+    private var settings = IslandSettings()
     private var fit = IslandFit()
-    private val fitSliders = ArrayList<SeekBar>()
-    private var cameraSwitch: SwitchCompat? = null
     private var theme = IslandTheme()
-    private var themeSwitch: SwitchCompat? = null
+
+    private var overlaySwitch: SettingsScreen.SwitchRow? = null
+    private var hapticsSwitch: SettingsScreen.SwitchRow? = null
+    private var motionSwitch: SettingsScreen.SwitchRow? = null
+    private var themeSwitch: SettingsScreen.SwitchRow? = null
+    private var dwellRow: SettingsScreen.ValueRow? = null
+    private var cameraSwitch: SettingsScreen.SwitchRow? = null
     private var swatchA: View? = null
     private var swatchB: View? = null
+
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val bmp = uri?.let {
             runCatching { contentResolver.openInputStream(it)?.use(BitmapFactory::decodeStream) }.getOrNull()
@@ -55,22 +66,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settings = IslandPreferences.readSettings(this)
         fit = IslandPreferences.read(this)
         theme = IslandPreferences.readTheme(this)
         setContentView(buildScreen())
         if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        showDemo(demoMusic(true), Presentation.EXPANDED)
+        showDemo(demoMusic(true), Presentation.COMPACT)
         applyThemeUpdate()
     }
 
     override fun onResume() {
         super.onResume()
-        val overlay = Settings.canDrawOverlays(this)
-        buttons["overlay"]?.text = if (overlay) "Display over other apps: allowed" else "Allow display over other apps"
-        buttons["usage"]?.text = if (ForegroundWatcher.hasPermission(this)) "Usage access: allowed" else "Allow usage access (optional)"
-        val a11y = IslandAccessibilityService.isEnabled(this)
-        buttons["a11y"]?.text = if (a11y) "Top-edge tapping: enabled" else "Allow tapping over the status bar"
-        if (overlay || a11y) startIsland()
+        syncOverlayRow()
+        if (settings.overlayOn && islandAllowed()) startIsland()
     }
 
     // ---------------------------------------------------------------- live preview
@@ -79,6 +87,11 @@ class MainActivity : AppCompatActivity() {
         demo = a
         demoPresentation = p
         preview.show(a, p)
+    }
+
+    private fun togglePreview() {
+        val a = demo ?: return
+        showDemo(a, if (demoPresentation == Presentation.EXPANDED) Presentation.COMPACT else Presentation.EXPANDED)
     }
 
     private val previewCallbacks = object : IslandView.Callbacks {
@@ -102,14 +115,16 @@ class MainActivity : AppCompatActivity() {
             title = "Midnight City", subtitle = "M83", appLabel = "Spotify",
             appIcon = AppStyle.icon(this, "com.spotify.music"), artwork = art,
             accent = NothingStyle.foreground,
-            isPlaying = playing, positionMs = position, positionUpdatedAt = SystemClock.elapsedRealtime(), durationMs = 243_000L,
+            isPlaying = playing, positionMs = position,
+            positionUpdatedAt = SystemClock.elapsedRealtime(), durationMs = 243_000L,
         )
     }
 
     private fun demoMessage() = LiveActivity(
         key = "demo-msg", packageName = "com.whatsapp", mode = IslandMode.MESSAGE,
         title = "Aisha", subtitle = "Are we still on for dinner at 8? 🍝", appLabel = "WhatsApp",
-        appIcon = AppStyle.icon(this, "com.whatsapp"), artwork = gradientArt(Color.rgb(255, 196, 120), Color.rgb(220, 90, 120)),
+        appIcon = AppStyle.icon(this, "com.whatsapp"),
+        artwork = gradientArt(Color.rgb(255, 196, 120), Color.rgb(220, 90, 120)),
         accent = AppStyle.accent(this, "com.whatsapp"),
         actions = listOf(IslandAction("Mark as read", selfIntent())),
     )
@@ -117,7 +132,8 @@ class MainActivity : AppCompatActivity() {
     private fun demoCall() = LiveActivity(
         key = "demo-call", packageName = "com.whatsapp", mode = IslandMode.CALL,
         title = "Rahul", subtitle = "WhatsApp voice call", appLabel = "WhatsApp",
-        appIcon = AppStyle.icon(this, "com.whatsapp"), artwork = gradientArt(Color.rgb(90, 200, 250), Color.rgb(40, 80, 200)),
+        appIcon = AppStyle.icon(this, "com.whatsapp"),
+        artwork = gradientArt(Color.rgb(90, 200, 250), Color.rgb(40, 80, 200)),
         accent = AppStyle.accent(this, "com.whatsapp"),
         actions = listOf(IslandAction("Decline", selfIntent()), IslandAction("Answer", selfIntent())),
     )
@@ -149,197 +165,297 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- screen
 
-    private fun buildScreen(): ScrollView {
-        val pad = dp(20)
+    private fun buildScreen(): View {
+        val s = SettingsScreen(this, SettingsTokens.of(this))
+        screen = s
+        val tokens = s.tokens
+        window.setBackgroundDrawable(ColorDrawable(tokens.grouped))
+        // Draw edge to edge so the grouped background runs under the system bars: the app has
+        // no bar of its own, and the window insets keep every row clear of them.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 26) window.navigationBarColor = tokens.grouped
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !tokens.dark
+        controller.isAppearanceLightNavigationBars = !tokens.dark
+
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(pad, dp(20), pad, pad)
+            setPadding(0, 0, 0, s.dp(28))
         }
-        column.addView(heading("( 01 )  DROID / NOTHING INSPIRED"), row(-2))
-        column.addView(DotHeading(this), row(dp(64)))
+
+        column.addView(s.header("Dynamic Island", "Live activities at the top of your screen"))
+        column.addView(s.customCard(previewWell()).view)
+
+        // ---- Island
+        column.addView(s.sectionHeader("Island", topGap = 20))
+        val islandCard = s.card()
+        overlaySwitch = s.switchRow(
+            "Island overlay",
+            overlaySubtitle(),
+            islandAllowed(),
+        ) { on -> setOverlay(on) }
+        islandCard.add(overlaySwitch!!.view)
+        hapticsSwitch = s.switchRow(
+            "Haptics",
+            "A tap when a card expands or is dismissed",
+            settings.haptics,
+        ) { on ->
+            settings = settings.copy(haptics = on)
+            IslandPreferences.saveSettings(this, settings)
+        }
+        islandCard.add(hapticsSwitch!!.view)
+        motionSwitch = s.switchRow(
+            "Reduce motion",
+            "Crossfade instead of springs",
+            settings.reduceMotion,
+        ) { on ->
+            settings = settings.copy(reduceMotion = on)
+            IslandPreferences.saveSettings(this, settings)
+            preview.refreshMotion()
+        }
+        islandCard.add(motionSwitch!!.view)
+        column.addView(islandCard.view)
+
+        // ---- Behaviour
+        column.addView(s.sectionHeader("Behaviour"))
+        val behaviourCard = s.card()
+        val kinds = listOf(
+            Triple("Music", "Now playing from any music app", settings.music),
+            Triple("Calls", "Incoming and ongoing calls", settings.calls),
+            Triple("Messages", "Banners that open in place", settings.messages),
+            Triple("Timers", "Countdowns and alarms", settings.timers),
+        )
+        kinds.forEachIndexed { index, (title, detail, checked) ->
+            val row = s.switchRow(title, detail, checked) { on -> setKind(index, on) }
+            behaviourCard.add(row.view)
+        }
+        dwellRow = s.cycleRow(
+            "Dwell time",
+            IslandSettings.dwellLabel(settings.dwellMs),
+            "How long an alert stays before it clears",
+        ) { cycleDwell() }
+        behaviourCard.add(dwellRow!!.view)
+        column.addView(behaviourCard.view)
+
+        // ---- Triggers
+        column.addView(s.sectionHeader("Triggers"))
+        val triggerCard = s.card()
+        triggers().forEach { trigger ->
+            triggerCard.add(
+                s.infoRow(
+                    trigger.title,
+                    if (trigger.available) "Available" else "Unavailable",
+                    if (trigger.available) tokens.accent else tokens.secondary,
+                    trigger.detail,
+                )
+            )
+        }
+        column.addView(triggerCard.view)
+
+        // ---- Island fit
+        column.addView(s.sectionHeader("Island fit"))
+        val fitCard = s.card()
+        cameraSwitch = s.switchRow(
+            "Align with camera",
+            "Sit over the cutout instead of the top edge",
+            fit.alignCamera,
+        ) { on -> fit = fit.copy(alignCamera = on); updateFit() }
+        fitCard.add(cameraSwitch!!.view)
+        fitCard.add(s.sliderRow("Size", 70, 130, (fit.scale * 100).toInt(), "%", "percent") {
+            fit = fit.copy(scale = it / 100f); updateFit()
+        })
+        fitCard.add(s.sliderRow("Pill width", 70, 150, (fit.pillWidth * 100).toInt(), "%", "percent") {
+            fit = fit.copy(pillWidth = it / 100f); updateFit()
+        })
+        fitCard.add(s.sliderRow("Left / right", -180, 180, fit.offsetX.toInt(), " dp", "pixels") {
+            fit = fit.copy(offsetX = it.toFloat()); updateFit()
+        })
+        fitCard.add(s.sliderRow("Up / down", -24, 160, fit.offsetY.toInt(), " dp", "pixels") {
+            fit = fit.copy(offsetY = it.toFloat()); updateFit()
+        })
+        fitCard.add(s.actionRow("Reset island fit") {
+            fit = IslandFit()
+            listOf(30, 30, 180, 24).forEachIndexed { i, progress -> screen.sliders.getOrNull(i)?.progress = progress }
+            cameraSwitch?.setChecked(true)
+            updateFit()
+        })
+        column.addView(fitCard.view)
+
+        // ---- Appearance
+        column.addView(s.sectionHeader("Appearance"))
+        val themeCard = s.card()
+        themeSwitch = s.switchRow(
+            "Match wallpaper",
+            "Accents take your wallpaper's colours",
+            theme.enabled,
+        ) { on ->
+            theme = theme.copy(enabled = on)
+            applyThemeUpdate()
+        }
+        themeCard.add(themeSwitch!!.view)
+        themeCard.add(swatchRow())
+        themeCard.add(s.actionRow("Use my current wallpaper") {
+            applyWallpaperTheme(WallpaperTheme.fromSystem(this))
+        })
+        themeCard.add(s.actionRow("Pick an image instead") { pickImage.launch("image/*") })
+        column.addView(themeCard.view)
+
+        // ---- About
+        column.addView(s.sectionHeader("About"))
+        val aboutCard = s.card()
+        val version = runCatching {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            "${info.versionName} (${info.longVersionCode})"
+        }.getOrDefault("—")
+        aboutCard.add(s.infoRow("Version", version))
+        aboutCard.add(s.valueRow("Source on GitHub") { openUrl(REPO_URL) }.view)
+        aboutCard.add(s.valueRow("Research notes", subtitle = "How each state was measured") { openUrl(RESEARCH_URL) }.view)
+        column.addView(aboutCard.view)
+
+        column.addView(TextView(this).apply {
+            text = "Dynamic Island for Android · not affiliated with Apple"
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(tokens.secondary)
+            typeface = s.sans
+            gravity = Gravity.CENTER
+            setPadding(s.dp(24), s.dp(22), s.dp(24), 0)
+        })
+
+        return ScrollView(this).apply {
+            setBackgroundColor(tokens.grouped)
+            isFillViewport = true
+            clipToPadding = false
+            addView(column)
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                view.updatePadding(top = bars.top + s.dp(4), bottom = bars.bottom)
+                insets
+            }
+        }
+    }
+
+    private fun previewWell(): View {
         preview = IslandView(this).apply {
             anchorToCutout = false
             callbacks = previewCallbacks
             applyFit(fit.copy(offsetY = 0f))
             applyTheme(theme)
         }
-        column.addView(FrameLayout(this).apply { addView(preview, FrameLayout.LayoutParams(-1, -1)) }, row(dp(270)))
-        val musicRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        musicRow.addView(chip("Music") { showDemo(demoMusic(true), Presentation.EXPANDED) })
-        musicRow.addView(chip("Chat") { showDemo(demoMessage(), Presentation.EXPANDED) })
-        val activityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        activityRow.addView(chip("Call") { showDemo(demoCall(), Presentation.EXPANDED) })
-        activityRow.addView(chip("Timer") { showDemo(demoTimer(), Presentation.EXPANDED) })
-        column.addView(musicRow, row(-2).apply { topMargin = dp(14) })
-        column.addView(activityRow, row(-2).apply { topMargin = dp(8) })
-
-        column.addView(heading("( 02 )  PHONE FIT"), row(-2).apply { topMargin = dp(24) })
-        column.addView(fitControl("Size", 70, 130, (fit.scale * 100).toInt(), "%") { fit = fit.copy(scale = it / 100f); updateFit() }, row(-2))
-        column.addView(fitControl("Pill width", 70, 150, (fit.pillWidth * 100).toInt(), "%") { fit = fit.copy(pillWidth = it / 100f); updateFit() }, row(-2))
-        column.addView(fitControl("Left / right", -180, 180, fit.offsetX.toInt(), "dp") { fit = fit.copy(offsetX = it.toFloat()); updateFit() }, row(-2))
-        column.addView(fitControl("Up / down", -24, 160, fit.offsetY.toInt(), "dp") { fit = fit.copy(offsetY = it.toFloat()); updateFit() }, row(-2))
-        cameraSwitch = SwitchCompat(this).apply {
-            text = "Align with camera"
-            textSize = 16f
-            minHeight = dp(56)
-            setPadding(0, dp(12), 0, dp(12))
-            setTextColor(NothingStyle.foreground)
-            typeface = NothingStyle.body
-            isChecked = fit.alignCamera
-            buttonTintList = ColorStateList.valueOf(NothingStyle.red)
-            setOnCheckedChangeListener { _, checked -> fit = fit.copy(alignCamera = checked); updateFit() }
-        }
-        column.addView(cameraSwitch, row(-2))
-        column.addView(action("reset", "Reset phone fit") {
-            fit = IslandFit()
-            val defaults = listOf(30, 30, 180, 24)
-            fitSliders.forEachIndexed { index, slider -> slider.progress = defaults[index] }
-            cameraSwitch?.isChecked = true
-            updateFit()
-        }, row(-2))
-
-        column.addView(heading("( 03 )  WALLPAPER THEME"), row(-2).apply { topMargin = dp(28) })
-        themeSwitch = SwitchCompat(this).apply {
-            text = "Match island to wallpaper"
-            textSize = 16f
-            minHeight = dp(56)
-            setPadding(0, dp(12), 0, dp(12))
-            setTextColor(NothingStyle.foreground)
-            typeface = NothingStyle.body
-            isChecked = theme.enabled
-            buttonTintList = ColorStateList.valueOf(NothingStyle.red)
-            setOnCheckedChangeListener { _, checked -> theme = theme.copy(enabled = checked); applyThemeUpdate() }
-        }
-        column.addView(themeSwitch, row(-2))
-        val swatches = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        swatchA = swatch().also { swatches.addView(it) }
-        swatchB = swatch().also { swatches.addView(it) }
-        swatches.addView(label("Island accent colours", 13f, NothingStyle.muted))
-        column.addView(swatches, row(-2))
-        column.addView(action("wallpaper", "Use my current wallpaper") {
-            applyWallpaperTheme(WallpaperTheme.fromSystem(this))
-        }, row(-2).apply { topMargin = dp(8) })
-        column.addView(action("pick", "Pick an image instead") {
-            pickImage.launch("image/*")
-        }, row(-2).apply { topMargin = dp(10) })
-
-        column.addView(heading("( 04 )  CONNECTIONS"), row(-2).apply { topMargin = dp(28) })
-
-        column.addView(action("overlay", "Allow display over other apps") {
-            if (!Settings.canDrawOverlays(this)) {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            } else startIsland()
-        }, row(-2).apply { topMargin = dp(16) })
-        column.addView(action("notifications", "Allow notification access") {
-            startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
-        }, row(-2).apply { topMargin = dp(10) })
-        column.addView(action("a11y", "Allow tapping over the status bar") {
-            toast("Find Dynamic Droid under Installed apps. If it's greyed out: App info → ⋮ → Allow restricted settings.")
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }, row(-2).apply { topMargin = dp(10) })
-        column.addView(action("usage", "Allow usage access (optional)") {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-        }, row(-2).apply { topMargin = dp(10) })
-
-        return ScrollView(this).apply {
-            setBackgroundColor(BG)
-            addView(column)
-        }
-    }
-
-    private fun chip(text: String, click: () -> Unit) = Button(this).apply {
-        this.text = text
-        isAllCaps = false
-        textSize = 16f
-        minHeight = dp(56)
-        setPadding(dp(12), dp(14), dp(12), dp(14))
-        contentDescription = "$text preview"
-        setTextColor(NothingStyle.foreground)
-        typeface = NothingStyle.body
-        background = NothingStyle.panel()
-        setOnClickListener { click() }
-        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dp(3); marginEnd = dp(3)
-        }
-    }
-
-    private fun action(key: String, text: String, click: () -> Unit) = Button(this).apply {
-        this.text = text
-        isAllCaps = false
-        textSize = 16f
-        minHeight = dp(56)
-        gravity = Gravity.CENTER
-        setPadding(dp(16), dp(16), dp(16), dp(16))
-        setTextColor(NothingStyle.foreground)
-        typeface = NothingStyle.body
-        background = NothingStyle.panel()
-        setOnClickListener { click() }
-        buttons[key] = this
-    }
-
-    private fun label(text: String, size: Float, color: Int) = TextView(this).apply {
-        this.text = text
-        textSize = size
-        setTextColor(color)
-        typeface = NothingStyle.mono
-    }
-
-    private fun heading(text: String) = label(text, 14f, NothingStyle.foreground).apply {
-        ViewCompat.setAccessibilityHeading(this, true)
-    }
-
-    private fun fitControl(name: String, min: Int, max: Int, value: Int, unit: String, change: (Int) -> Unit): LinearLayout {
-        val spokenUnit = if (unit == "%") "percent" else "density-independent pixels"
-        val title = label("$name  ·  $value$unit", 16f, NothingStyle.foreground).apply {
-            typeface = NothingStyle.body
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        val slider = SeekBar(this).apply {
-            id = View.generateViewId()
-            this.max = max - min
-            progress = value - min
-            contentDescription = name
-            ViewCompat.setStateDescription(this, "$value $spokenUnit")
-            progressTintList = ColorStateList.valueOf(NothingStyle.red)
-            thumbTintList = ColorStateList.valueOf(NothingStyle.foreground)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    title.text = "$name  ·  ${progress + min}$unit"
-                    seekBar?.let { ViewCompat.setStateDescription(it, "${progress + min} $spokenUnit") }
-                    if (fromUser) change(progress + min)
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        return FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, screen.dp(196)
+            )
+            setBackgroundColor(screen.tokens.previewWell)
+            addView(preview, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            // A preview, not the real island: one tap expands the card and one tap puts it back.
+            addView(View(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                isClickable = true
+                isFocusable = true
+                contentDescription = "Island preview, tap to expand"
+                setOnClickListener { togglePreview() }
             })
         }
-        fitSliders.add(slider)
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(16), 0, 0)
-            addView(title, row(-2))
-            addView(slider, row(dp(48)))
-        }
     }
+
+    private fun swatchRow(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = screen.dp(44)
+            setPadding(screen.dp(16), screen.dp(10), screen.dp(16), screen.dp(10))
+        }
+        row.addView(screen.text("Island accents", 17f, screen.tokens.label, screen.sans).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        swatchA = swatch().also { row.addView(it) }
+        swatchB = swatch().also { row.addView(it) }
+        return row
+    }
+
+    private fun swatch() = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(screen.dp(22), screen.dp(22)).apply {
+            marginStart = screen.dp(8)
+        }
+        contentDescription = "Theme colour"
+    }
+
+    // ---------------------------------------------------------------- settings actions
+
+    private fun setKind(index: Int, on: Boolean) {
+        settings = when (index) {
+            0 -> settings.copy(music = on)
+            1 -> settings.copy(calls = on)
+            2 -> settings.copy(messages = on)
+            else -> settings.copy(timers = on)
+        }
+        IslandPreferences.saveSettings(this, settings)
+    }
+
+    private fun cycleDwell() {
+        val choices = IslandSettings.DWELL_CHOICES
+        val next = choices[(choices.indexOf(settings.dwellMs).coerceAtLeast(0) + 1) % choices.size]
+        settings = settings.copy(dwellMs = next)
+        IslandPreferences.saveSettings(this, settings)
+        dwellRow?.setValue(IslandSettings.dwellLabel(next))
+    }
+
+    private fun setOverlay(on: Boolean) {
+        if (on) {
+            if (!islandAllowed()) {
+                overlaySwitch?.setChecked(false)
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                )
+                return
+            }
+            settings = settings.copy(overlayOn = true)
+            IslandPreferences.saveSettings(this, settings)
+            startIsland()
+        } else {
+            settings = settings.copy(overlayOn = false)
+            IslandPreferences.saveSettings(this, settings)
+            stopService(Intent(this, IslandOverlayService::class.java))
+        }
+        syncOverlayRow()
+    }
+
+    /** The switch shows what the system will actually let the island do right now. */
+    private fun syncOverlayRow() {
+        val allowed = islandAllowed()
+        val running = allowed && settings.overlayOn
+        overlaySwitch?.setChecked(running)
+        overlaySwitch?.setSubtitle(overlaySubtitle())
+    }
+
+    private fun overlaySubtitle(): String = when {
+        IslandAccessibilityService.isEnabled(this) ->
+            "Above the status bar, so top-edge taps reach it"
+        Settings.canDrawOverlays(this) ->
+            "Over other apps. Turn on accessibility for top-edge taps"
+        else ->
+            "Allow display over other apps to turn this on"
+    }
+
+    private fun islandAllowed(): Boolean =
+        Settings.canDrawOverlays(this) || IslandAccessibilityService.isEnabled(this)
 
     private fun updateFit() {
         IslandPreferences.save(this, fit)
         preview.applyFit(fit.copy(offsetY = 0f))
-        if (Settings.canDrawOverlays(this) || IslandAccessibilityService.isEnabled(this)) {
-            ContextCompat.startForegroundService(this, Intent(this, IslandOverlayService::class.java).setAction(IslandOverlayService.ACTION_FIT))
+        if (settings.overlayOn && islandAllowed()) {
+            ContextCompat.startForegroundService(
+                this, Intent(this, IslandOverlayService::class.java).setAction(IslandOverlayService.ACTION_FIT)
+            )
         }
     }
 
     // ---------------------------------------------------------------- wallpaper theme
-
-    private fun swatch() = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) }
-        contentDescription = "Theme colour"
-    }
 
     private fun applyWallpaperTheme(next: IslandTheme?) {
         if (next == null) {
@@ -347,7 +463,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         theme = next.copy(enabled = true).safe()
-        themeSwitch?.isChecked = true
+        themeSwitch?.setChecked(true)
         applyThemeUpdate()
         toast("Island now matches your wallpaper")
     }
@@ -359,29 +475,79 @@ class MainActivity : AppCompatActivity() {
         swatchA?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (theme.enabled) theme.accent else NothingStyle.red)
-            setStroke(2, NothingStyle.line)
         }
         swatchB?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (theme.enabled) theme.secondary else NothingStyle.muted)
-            setStroke(2, NothingStyle.line)
         }
-        if (Settings.canDrawOverlays(this) || IslandAccessibilityService.isEnabled(this)) {
-            ContextCompat.startForegroundService(this, Intent(this, IslandOverlayService::class.java).setAction(IslandOverlayService.ACTION_THEME))
+        if (settings.overlayOn && islandAllowed()) {
+            ContextCompat.startForegroundService(
+                this, Intent(this, IslandOverlayService::class.java).setAction(IslandOverlayService.ACTION_THEME)
+            )
         }
     }
 
+    // ---------------------------------------------------------------- triggers
+
+    private class Trigger(
+        val title: String,
+        val detail: String,
+        val available: Boolean,
+    )
+
+    /** Real availability, read from the platform rather than assumed. */
+    private fun triggers(): List<Trigger> {
+        val hasBluetooth = runCatching {
+            getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true ||
+                BluetoothAdapter.getDefaultAdapter() != null
+        }.getOrDefault(false)
+        val canReadBluetooth = Build.VERSION.SDK_INT < 31 || ContextCompat.checkSelfPermission(
+            this, Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+        val tethering = runCatching {
+            Build.VERSION.SDK_INT >= 30 && Class.forName("android.net.TetheringManager") != null
+        }.getOrDefault(false)
+        return listOf(
+            Trigger("Volume & brightness", "Read from the system volume and brightness", true),
+            Trigger("Charging & low battery", "Battery broadcasts at 20% and 10%", true),
+            Trigger("Silent switch", "Ringer mode changes", true),
+            Trigger("Camera & microphone", "Privacy indicators from the system", true),
+            Trigger("Car mode", "Enter and exit car mode broadcasts", true),
+            Trigger(
+                "Hotspot",
+                if (tethering) "Tethering state from the system" else "Needs Android 11 or newer",
+                tethering,
+            ),
+            Trigger(
+                "Bluetooth & wearables",
+                when {
+                    !hasBluetooth -> "This device has no Bluetooth adapter"
+                    !canReadBluetooth -> "Needs the Bluetooth permission"
+                    else -> "Connected audio and wearable pings"
+                },
+                hasBluetooth && canReadBluetooth,
+            ),
+            Trigger("Screen recording", "Android has no public recording signal", false),
+            Trigger("Cast", "No public cast-start broadcast", false),
+        )
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { toast("No browser to open that link") }
+    }
+
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
-    private fun row(height: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun startIsland() {
         ContextCompat.startForegroundService(this, Intent(this, IslandOverlayService::class.java))
     }
 
     companion object {
-        private val BG = NothingStyle.background
-        private val SURFACE = NothingStyle.surface
-        private val MUTED = NothingStyle.muted
+        private const val REPO_URL = "https://github.com/kavinagarwalagarwal-coder/dynamic-island-polish"
+        private const val RESEARCH_URL =
+            "https://github.com/kavinagarwalagarwal-coder/dynamic-island-polish/blob/replica/docs/ios-dynamic-island-deep-dive.md"
     }
 }

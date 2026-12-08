@@ -58,10 +58,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private val clearTransient = Runnable { popTransient() }
 
     private fun dwellFor(a: LiveActivity): Long = when {
-        // Hardware bars clear quickly like iOS; system alerts keep the full dwell.
+        // Hardware bars clear quickly like iOS; everything else uses the settings' dwell,
+        // whose default is the 3 s the island has always used.
         a.isBar -> BAR_DWELL_MS
-        a.mode == IslandMode.CHARGING || a.isPing -> ALERT_DWELL_MS
-        else -> MESSAGE_TIMEOUT_MS
+        else -> IslandPreferences.readSettings(this).dwellMs.toLong()
     }
 
     private fun showTransient(next: LiveActivity) {
@@ -191,6 +191,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // The settings switch is the single source of truth: an overlay the user turned off
+        // stays off even if a stale pending start arrives.
+        if (!IslandPreferences.readSettings(this).overlayOn) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (island == null && attachWindow()) render()
         if (intent?.action == ACTION_FIT) {
             island?.let { view ->
@@ -342,6 +348,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onActivity(activity: LiveActivity) {
+        // Behaviour switches: the four live-activitiy kinds can be muted per category.
+        // System pings are not switchable, and every default keeps them all on.
+        if (!IslandPreferences.readSettings(this).allows(activity.mode)) return
         if (activity.isTransient) {
             when {
                 transient?.key == activity.key -> {
@@ -646,8 +655,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         private const val CHANNEL_ID = "dynamic_island"
         private const val NOTIFICATION_ID = 7104
         private const val EXPANDED_TIMEOUT_MS = 6_000L
-        /** Apple dwells ~3 s on a system alert, then restores the previous arrangement. */
-        private const val ALERT_DWELL_MS = 3_000L
         /** Volume and brightness bars clear in about 1.5 s. */
         private const val BAR_DWELL_MS = 1_500L
         /** Apple dwells ~3 s on an alert before collapsing back to compact. */

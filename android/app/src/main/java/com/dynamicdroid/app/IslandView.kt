@@ -89,11 +89,26 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
 
-    /** System "Remove animations" (animator scale 0) means crossfade only, no springs. */
-    private val animationScale = Settings.Global.getFloat(
+    /**
+     * Crossfade only, no springs: the system's "Remove animations" (animator scale 0) or the
+     * settings screen's own Reduce motion switch. Cached; [refreshMotion] re-reads it.
+     */
+    private var motionOff = Settings.Global.getFloat(
         context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
-    )
-    private val reduceMotion: Boolean get() = animationScale == 0f
+    ) == 0f || IslandPreferences.readSettings(context).reduceMotion
+    private val reduceMotion: Boolean get() = motionOff
+
+    /** Re-reads Reduce motion after the settings screen changes it, then settles on the new rule. */
+    fun refreshMotion() {
+        val off = Settings.Global.getFloat(
+            context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        ) == 0f || IslandPreferences.readSettings(context).reduceMotion
+        if (off == motionOff) return
+        motionOff = off
+        settled = false
+        kick()
+        invalidate()
+    }
 
     private var baseTop = dp(8f)
     private var fit = IslandFit()
