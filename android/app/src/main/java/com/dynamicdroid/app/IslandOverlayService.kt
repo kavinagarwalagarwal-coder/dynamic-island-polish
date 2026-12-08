@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
@@ -222,6 +223,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             it.applyTheme(IslandPreferences.readTheme(this))
         }
         island = view
+        // The window is only a canvas for the island shapes. It gets no background of its own and
+        // no dim behind it, so the status-bar band is never painted: the system's own bar, clock
+        // and battery stay exactly as they are. Nothing is drawn outside the pill, card or circles.
+        view.setBackgroundColor(Color.TRANSPARENT)
         // Reads the *current* island: reattach replaces the view, and a captured one would be stale.
         IslandBus.probe = { island?.logAccessibilityNode() }
         val (w, h) = view.windowSizeFor(null, Presentation.IDLE)
