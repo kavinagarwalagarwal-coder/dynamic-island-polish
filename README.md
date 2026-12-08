@@ -56,6 +56,54 @@ bash tests/run.sh                       # JVM harness for the pure motion/clock 
 [Skip](https://skip.tools)); `android/` is the hand port that ships today. This Mac's
 Swift 5.7 cannot run the current Skip CLI, so `skip export` is not part of the build.
 
+## The settings screen
+
+The app is an iOS-Settings grouped list: a large title, a live island preview you can tap
+to expand, and inset cards for the island switches, behaviour, trigger availability, phone
+fit, wallpaper theming and about. It follows the system theme and the system font scale, and
+every colour comes from one token set resolved for light or dark.
+
+<table>
+<tr>
+<td><img src="docs/images/settings/light.png" width="300" alt="Settings in light mode"></td>
+<td><img src="docs/images/settings/dark.png" width="300" alt="Settings in dark mode"></td>
+</tr>
+<tr>
+<td align="center">Light</td>
+<td align="center">Dark</td>
+</tr>
+</table>
+
+Scrolled to **Triggers**, where each system signal reports whether it is really available on
+the device: volume and brightness, charging, the ringer, camera and microphone, car mode and
+hotspot are wired; Bluetooth needs the Bluetooth permission; screen recording and cast have no
+public Android signal at all.
+
+<table>
+<tr>
+<td><img src="docs/images/settings/light-scrolled.png" width="300" alt="Trigger availability in light mode"></td>
+<td><img src="docs/images/settings/dark-scrolled.png" width="300" alt="Trigger availability in dark mode"></td>
+</tr>
+<tr>
+<td align="center">Light</td>
+<td align="center">Dark</td>
+</tr>
+</table>
+
+The header preview is the island itself, not a picture: tapping the pill expands it into the
+full now-playing card and tapping again puts it back.
+
+<table>
+<tr>
+<td><img src="docs/images/settings/preview-expanded.png" width="300" alt="Island preview expanded in the settings header"></td>
+<td><img src="docs/images/settings/font-1.3x.png" width="300" alt="Settings at font scale 1.3"></td>
+</tr>
+<tr>
+<td align="center">Preview, expanded</td>
+<td align="center">Font scale 1.3&times;</td>
+</tr>
+</table>
+
 ## Card catalogue
 
 Widths are always capped by the camera gap, so no card can reach the status zones.
