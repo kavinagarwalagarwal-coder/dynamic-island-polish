@@ -305,6 +305,20 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 render()
             }
         }
+        if (intent?.action == ACTION_TEST) {
+            // Placement check from the settings screen (and the device test): a plain compact
+            // card, held long enough for the reviewer to see where the island sits.
+            presentation = Presentation.COMPACT
+            showTransient(
+                LiveActivity(
+                    "placement-test", packageName, IslandMode.MUSIC,
+                    getString(R.string.placement_test_title), getString(R.string.placement_test_text),
+                    getString(R.string.app_name), null, null, 0xFFFFFFFF.toInt(), isPlaying = true,
+                )
+            )
+            handler.removeCallbacks(clearTransient)
+            handler.postDelayed(clearTransient, 12_000L)
+        }
         if (intent?.action == ACTION_THEME) {
             island?.applyTheme(IslandPreferences.readTheme(this))
         }
@@ -338,6 +352,13 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                     .invoke(null, intent, key) as LiveActivity
                 if (intent.getBooleanExtra("expand", true)) demoExpandKey = key
                 handler.postDelayed({ IslandBus.post(activity) }, 600L)
+                // A second card for the same shot: --es second <mode>.
+                intent.getStringExtra("second")?.let { mode ->
+                    val secondIntent = Intent(intent).putExtra("mode", mode).putExtra("demo", mode)
+                    val second = debug.getMethod("build", Intent::class.java, String::class.java)
+                        .invoke(null, secondIntent, "demo-second-$mode") as LiveActivity
+                    handler.postDelayed({ island?.setSecondary(second) }, 900L)
+                }
             }
         }
         if (ongoing.isNotEmpty()) watcher?.start()

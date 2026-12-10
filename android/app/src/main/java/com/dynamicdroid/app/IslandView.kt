@@ -86,6 +86,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     var detached: List<LiveActivity> = emptyList()
         private set
 
+    // Second activity card, drawn under the pill on the same spring family.
+    private val secondaryS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
+    private val secondaryRect = RectF()
+
     fun setDetached(next: List<LiveActivity>) {
         if (next.map { it.key } == detached.map { it.key }) { detached = next; return }
         detached = next
@@ -119,12 +123,23 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val reduceMotion: Boolean get() = motionOff
 
     /** Re-reads Reduce motion after the settings screen changes it, then settles on the new rule. */
-    /**
-     * MERGE-TODO: main's settings previews put a second activity behind the pill. The polished
-     * island has detached circles only, so this maps the request onto that slot.
-     */
+    var secondary: LiveActivity? = null
+        private set
+
     fun setSecondary(next: LiveActivity?) {
-        setDetached(listOfNotNull(next))
+        if (next?.key == secondary?.key) {
+            secondary = next
+            invalidate()
+            return
+        }
+        secondary = next
+        secondaryS.target = if (next == null) 0f else 1f
+        if (reduceMotion) secondaryS.snap(secondaryS.target)
+        settled = false
+        kick()
+        invalidate()
+        // The overlay window has to hold the card; show() re-applies the current shape.
+        show(activity, presentation)
     }
 
     /** Main's optional feature set: idle pill, dot music, artwork backdrop, hide for media. */
@@ -356,7 +371,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var prevPresentation = Presentation.IDLE
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
-        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS,
+        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, secondaryS,
     )
     // Content trails the shell: out before the shape shrinks, in 150 ms after a 60 ms beat.
     private var contentShownAt = 0L
@@ -479,6 +494,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         activity = next
         presentation = p
+        // The second card is a companion to the main one: when the island goes idle there is
+        // nothing for it to sit under, so it leaves with the card.
+        if (next == null && secondary != null) {
+            secondary = null
+            secondaryS.target = 0f
+        }
         refreshContentDescription()
         // Mid-intro: the widen stage picks up the latest state itself.
         if (!absorb && SystemClock.uptimeMillis() < introHoldUntil) return
@@ -660,7 +681,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // zone, so a pull-down that starts on (or just under) the pill must stay inside our
         // window for the whole drag instead of being handed to the system mid-gesture.
         val slack = if (activity == null) dp(14f) else dp(30f)
-        return Pair(resources.displayMetrics.widthPixels, ((baseTop + spec.h + slack) * fit.scale).toInt())
+        val second = if (secondary == null) 0f else dp(8f) + secondCardHeight(spec.h)
+        return Pair(
+            resources.displayMetrics.widthPixels,
+            ((baseTop + spec.h + second + slack) * fit.scale).toInt(),
+        )
     }
 
     val isAbsorbing: Boolean get() = absorbS.value > 0.002f
@@ -936,6 +961,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
         shapePaint.color = baseColor
         val bodyAlpha = (255 * (1f - absorb * 0.3f) * min(1f, intro * 2.5f)).toInt()
+        // The second activity card lives under the pill, so it is drawn before the body.
+        drawSecondCard(canvas, bodyAlpha)
         shapePaint.alpha = bodyAlpha
         canvas.drawRoundRect(rect, r, r, shapePaint)
         if (features.artworkBackdrop) a?.artwork?.let { drawArtBackdrop(canvas, rect, r, it, bodyAlpha) }
@@ -1171,6 +1198,47 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
         }
         smallPaint.textAlign = Paint.Align.LEFT
+    }
+
+    /**
+     * How tall the second card may be: pill plus card stay inside the 247 dp band, so a tall
+     * expanded card shortens the second one instead of pushing it out of the window.
+     */
+    private fun secondCardHeight(mainHeight: Float): Float {
+        if (secondary == null || activity == null) return 0f
+        val room = dp(SECONDARY_BAND_DP) - (baseTop + mainHeight + dp(8f))
+        return min(dp(SECONDARY_HEIGHT_DP), room).coerceAtLeast(0f)
+    }
+
+    /**
+     * Second live activity: its own rounded card under the pill, the same body colour, corner
+     * rule and type sizes as the expanded cards, sliding out from under the pill on a spring.
+     */
+    private fun drawSecondCard(canvas: Canvas, bodyAlpha: Int) {
+        val a = secondary ?: return
+        val s = secondaryS.value.coerceIn(0f, 1f)
+        if (s < 0.01f) return
+        val h = secondCardHeight(heightS.value + stretchS.value)
+        if (h < dp(34f)) return
+        val w = max(rect.width(), dp(190f)).coerceAtMost(expandedWidth())
+        val cx = rect.centerX()
+        val top = rect.bottom + dp(8f) * s
+        secondaryRect.set(cx - w / 2f, top, cx + w / 2f, top + h * s)
+        val r = min(dp(24f), h / 2f)
+        shapePaint.color = baseColor
+        shapePaint.alpha = bodyAlpha
+        canvas.drawRoundRect(secondaryRect, r, r, shapePaint)
+        if (s < 0.6f) return
+        val alpha = (((s - 0.6f) / 0.4f) * 255).toInt().coerceAtMost(bodyAlpha)
+        val pad = dp(16f)
+        val l = secondaryRect.left + pad
+        val rr = secondaryRect.right - pad
+        val cy = secondaryRect.centerY()
+        drawModeIcon(canvas, a, l + dp(10f), cy, dp(11f), alpha)
+        val tx = l + dp(30f)
+        text(canvas, a.title, tx, cy - dp(2f), rr - tx, titlePaint, NothingStyle.foreground, alpha)
+        val detail = a.subtitle.ifBlank { a.appLabel }
+        text(canvas, detail, tx, cy + dp(14f), rr - tx, smallPaint, GREY, alpha)
     }
 
     private class MinimalCircle(var activity: LiveActivity?, var cx: Float, var cy: Float, var radius: Float)
@@ -2786,6 +2854,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun handleTap(x: Float, y: Float) {
         val a = activity
         if (a == null) { callbacks?.onHomeRequest(); return }
+        // The second card expands into the pill: the current activity moves into its slot.
+        val second = secondary
+        if (second != null && secondaryS.value > 0.5f && secondaryRect.contains(x, y)) {
+            callbacks?.onSecondaryExpand(second)
+            feedback.tick()
+            return
+        }
         when (presentation) {
             Presentation.IDLE -> return
             Presentation.COMPACT, Presentation.CIRCLE, Presentation.BAR -> callbacks?.onOpen(a)
@@ -2893,5 +2968,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         private const val INTRO_HOLD_MS = 190L
         private const val ROLL_MS = 320L
         private const val DESC_THROTTLE_MS = 5_000L
+
+        /** Pill plus second card never pass this band, measured from the camera down. */
+        private const val SECONDARY_BAND_DP = 247f
+        private const val SECONDARY_HEIGHT_DP = 64f
     }
 }

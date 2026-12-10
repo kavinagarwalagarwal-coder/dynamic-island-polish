@@ -27,6 +27,28 @@ class DeviceCompatibilityTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) button(view.getChildAt(i), text)?.let { return it }
         return null
     }
+
+    /**
+     * The merged island pins itself under the cutout at its own baseTop, and the system status
+     * bar stays native. So status_bar_height is the wrong baseline: check the island against the
+     * top it configured for itself and against the window that holds it.
+     */
+    private fun clipReason(view: IslandView): String? {
+        val baseTop = IslandView::class.java.getDeclaredField("baseTop")
+            .apply { isAccessible = true }.getFloat(view)
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val top = location[1] + view.shapeTop
+        val bottom = top + view.shapeHeight
+        val windowTop = location[1]
+        val windowBottom = location[1] + view.height
+        return when {
+            baseTop <= 0f -> "configured baseTop sits at the screen edge (baseTop=$baseTop)"
+            top < windowTop -> "island starts above its window (top=$top windowTop=$windowTop)"
+            bottom > windowBottom -> "island is taller than its window (bottom=$bottom windowBottom=$windowBottom)"
+            else -> null
+        }
+    }
     @Test fun pagesAndStandardOverlayRemainUsableOnLegacyAndCurrentAndroid() {
         val context = instrumentation.targetContext
         shell("appops set ${APP_ID} SYSTEM_ALERT_WINDOW allow")
@@ -48,22 +70,21 @@ class DeviceCompatibilityTest {
                         Intent(activity, IslandOverlayService::class.java).setAction(IslandOverlayService.ACTION_TEST))
                 }
                 val deadline = SystemClock.uptimeMillis() + 8000L
-                var seen = false
-                while (!seen && SystemClock.uptimeMillis() < deadline) {
+                var checked = false
+                var clip: String? = null
+                while (!checked && SystemClock.uptimeMillis() < deadline) {
                     instrumentation.runOnMainSync {
                         val service = IslandBus.listener as? IslandOverlayService
                         val view = service?.let { IslandOverlayService::class.java.getDeclaredField("island").apply { isAccessible = true }.get(it) as? IslandView }
                         if (view?.activity?.key == "placement-test") {
-                            val top = IslandView::class.java.getDeclaredField("baseTop").apply { isAccessible = true }.getFloat(view)
-                            val location = IntArray(2); view.getLocationOnScreen(location)
-                            val id = view.resources.getIdentifier("status_bar_height", "dimen", "android")
-                            val bar = if (id != 0) view.resources.getDimensionPixelSize(id) else 0
-                            if (top + location[1] >= bar) seen = true
+                            checked = true
+                            clip = clipReason(view)
                         }
                     }
-                    if (!seen) SystemClock.sleep(100)
+                    if (!checked) SystemClock.sleep(100)
                 }
-                assertTrue("Test island is clipped behind the status bar", seen)
+                assertTrue("Placement test island never appeared", checked)
+                assertNull("Island is clipped by its own window: $clip", clip)
             }
         } finally {
             context.stopService(Intent(context, IslandOverlayService::class.java))
