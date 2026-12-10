@@ -899,6 +899,8 @@ class MainActivity : AppCompatActivity() {
         IslandMode.HOME -> R.string.mode_home
         IslandMode.LIVE -> R.string.mode_live
         IslandMode.RECORDING -> R.string.mode_recording
+        // Merged ping and privacy modes; the label is shared until string work lands.
+        else -> R.string.mode_event
     })
 
     private fun accentName(index: Int) = getString(when (index) {

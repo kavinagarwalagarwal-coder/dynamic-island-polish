@@ -1,7 +1,5 @@
 package com.dynamicdroid.app
 
-import android.annotation.SuppressLint
-
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -18,12 +16,11 @@ import androidx.palette.graphics.Palette
 object WallpaperTheme {
 
     /** System wallpaper: fast WallpaperColors on API 27+, palette of the drawable otherwise. */
-    @SuppressLint("MissingPermission")
     fun fromSystem(context: Context): IslandTheme? {
         val wm = WallpaperManager.getInstance(context) ?: return null
         if (Build.VERSION.SDK_INT >= 27) {
             runCatching { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) }.getOrNull()?.let { colors ->
-                val primary = colors.primaryColor.toArgb()
+                val primary = colors.primaryColor?.toArgb()
                 if (primary != null) {
                     val secondary = colors.secondaryColor?.toArgb() ?: colors.tertiaryColor?.toArgb() ?: primary
                     return IslandTheme(true, AppStyle.readable(primary), AppStyle.readable(secondary), darken(primary))

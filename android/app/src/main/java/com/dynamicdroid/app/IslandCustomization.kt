@@ -54,6 +54,8 @@ object IslandCustomization {
         // A recording is something to know about at all times, like a call; a live trip or order
         // ranks with navigation.
         IslandMode.RECORDING -> 90; IslandMode.LIVE -> 58
+        // Merged ping and privacy modes share the alert priority.
+        else -> 20
     }
 
     fun customAccent(context: Context, pkg: String): Int? =
