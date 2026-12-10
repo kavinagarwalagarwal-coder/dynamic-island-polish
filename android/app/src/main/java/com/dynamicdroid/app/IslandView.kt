@@ -125,17 +125,117 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         setDetached(listOfNotNull(next))
     }
 
-    /** MERGE-TODO: main's optional feature set (idle pill, dot music, artwork backdrop). */
+    /** Main's optional feature set: idle pill, dot music, artwork backdrop, hide for media. */
     var features: IslandFeatureSet = IslandFeatureSet()
 
     fun applyFeatures(next: IslandFeatureSet) {
         features = next
-        refreshMotion()
+        show(activity, presentation)
         invalidate()
     }
 
-    /** MERGE-TODO: main's wallpaper liquid glass is not drawn by this island yet. */
-    fun applyWallpaper(style: WallpaperStyle, image: Bitmap?) = Unit
+    // Wallpaper liquid glass: the user's own still image, refracted inside the island shape.
+    private val wallpaperSkin = WallpaperSkinRenderer()
+    private val liveScreenSkin = WallpaperSkinRenderer().apply {
+        style = WallpaperStyle(enabled = true, glass = true, x = .5f, y = 0f, strength = .65f)
+    }
+    private val liquidGlass = WallpaperLiquidGlass(context)
+    var nativeGlassEnabled = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+    // Fixed area the wallpaper is laid out in, so it stays still while the island morphs.
+    private val wallpaperStage = RectF()
+    private var acceptsLiveScreenFrames = false
+    private val liveFrameUpdatePosted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val liveFrameListener = LiveScreenFrames.Listener {
+        if (liveFrameUpdatePosted.compareAndSet(false, true)) post {
+            liveFrameUpdatePosted.set(false)
+            if (acceptsLiveScreenFrames) {
+                liveScreenSkin.image = LiveScreenFrames.latest()
+                invalidate()
+            }
+        }
+    }
+
+    fun applyWallpaper(style: WallpaperStyle, image: Bitmap?) {
+        wallpaperSkin.style = style.safe()
+        wallpaperSkin.image = image
+        liquidGlass.resetFailure()
+        invalidate()
+    }
+
+    fun setLiveScreenCaptureEnabled(enabled: Boolean) {
+        if (acceptsLiveScreenFrames == enabled) return
+        acceptsLiveScreenFrames = enabled
+        if (enabled) LiveScreenFrames.addListener(liveFrameListener)
+        else {
+            LiveScreenFrames.removeListener(liveFrameListener)
+            liveScreenSkin.image = null
+        }
+        invalidate()
+    }
+
+    // Dot music: the album art becomes a spinning record of dots.
+    private val compactDots = IslandDots(9)
+    private val cardDots = IslandDots(15)
+    private var dotsKey: String? = null
+    private var dotsAt = 0L
+    private fun usesDots(a: LiveActivity?) = features.dotMusic && a?.mode == IslandMode.MUSIC
+
+    private fun advanceDots(a: LiveActivity) {
+        val key = a.key + ":" + (a.artwork?.hashCode() ?: 0)
+        val now = System.nanoTime()
+        if (key != dotsKey) {
+            dotsKey = key
+            dotsAt = now
+            compactDots.prepare(a.artwork, false, !reduceMotion)
+            cardDots.prepare(a.artwork, false, !reduceMotion)
+        }
+        val dt = ((now - dotsAt) / 1_000_000_000f).coerceIn(0f, 0.05f)
+        dotsAt = now
+        compactDots.step(dt, a.isPlaying, null, reduceMotion)
+        cardDots.step(dt, a.isPlaying, null, reduceMotion)
+    }
+
+    private val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val backdropMatrix = Matrix()
+    private var backdropShader: BitmapShader? = null
+    private var backdropSource: Bitmap? = null
+
+    /** Artwork backdrop: the album cover, dark and stretched under the pill's content. */
+    private fun drawArtBackdrop(canvas: Canvas, bounds: RectF, radius: Float, art: Bitmap, alpha: Int) {
+        if (backdropSource !== art) {
+            backdropSource = art
+            backdropShader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        val shader = backdropShader ?: return
+        val side = max(bounds.width(), bounds.height())
+        val sx = side / art.width
+        val sy = side / art.height
+        backdropMatrix.setScale(sx, sy)
+        backdropMatrix.postTranslate(
+            bounds.centerX() - art.width * sx / 2f,
+            bounds.centerY() - art.height * sy / 2f,
+        )
+        shader.setLocalMatrix(backdropMatrix)
+        clip.reset()
+        clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(clip)
+        backdropPaint.shader = shader
+        backdropPaint.alpha = (alpha * 0.55f).toInt().coerceIn(0, 255)
+        canvas.drawRect(bounds, backdropPaint)
+        // A dark scrim keeps the white text readable over a bright cover.
+        backdropPaint.shader = null
+        backdropPaint.color = Color.BLACK
+        backdropPaint.alpha = (alpha * 0.45f).toInt().coerceIn(0, 255)
+        canvas.drawRect(bounds, backdropPaint)
+        backdropPaint.color = Color.WHITE
+        canvas.restore()
+    }
 
     fun refreshMotion() {
         val off = Settings.Global.getFloat(
@@ -804,6 +904,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // Fully hidden (fullscreen video/photos): draw nothing at all.
         val conceal = concealS.value.coerceIn(0f, 1f)
         if (conceal < 0.01f) return
+        // The user can turn the resting pill off: then an idle island is fully invisible.
+        if (activity == null && !features.idlePill) return
         val layered = conceal < 0.995f
         if (layered) canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (conceal * 255).toInt())
         canvas.save()
@@ -831,8 +933,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val absorb = absorbS.value.coerceIn(0f, 1f)
 
         shapePaint.color = baseColor
-        shapePaint.alpha = (255 * (1f - absorb * 0.3f) * min(1f, intro * 2.5f)).toInt()
+        val bodyAlpha = (255 * (1f - absorb * 0.3f) * min(1f, intro * 2.5f)).toInt()
+        shapePaint.alpha = bodyAlpha
         canvas.drawRoundRect(rect, r, r, shapePaint)
+        if (features.artworkBackdrop) a?.artwork?.let { drawArtBackdrop(canvas, rect, r, it, bodyAlpha) }
         drawSheen(canvas, r)
         drawMinimal(canvas, intro)
         drawOutgoing(canvas)
@@ -842,6 +946,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         clip.addRoundRect(rect, r, r, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(clip)
+        // The wallpaper skin lives inside the island only; the status bar stays the system's.
+        if (wallpaperSkin.style.enabled && wallpaperSkin.image != null && absorb < 0.06f) {
+            wallpaperStage.set(0f, 0f, width / fit.scale, max(baseTop + dp(320f), rect.bottom))
+            val renderer = if (LiveScreenFrames.isActive && liveScreenSkin.image != null) liveScreenSkin else wallpaperSkin
+            liquidGlass.draw(canvas, wallpaperStage, rect, r, bodyAlpha, renderer)
+        }
 
         val ea = expandedA.value.coerceIn(0f, 1f)
         val ca = compactA.value.coerceIn(0f, 1f)
@@ -1035,7 +1145,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         smallPaint.textAlign = Paint.Align.CENTER
         when (a.mode) {
             IslandMode.TIMER -> Unit
-            IslandMode.MUSIC -> drawWave(canvas, trail - dp(11f), cy, dp(22f), dp(14f), waveColor, a.isPlaying, alpha)
+            IslandMode.MUSIC -> if (usesDots(a)) {
+                advanceDots(a)
+                compactDots.drawRecord(canvas, fillPaint, trail, cy, dp(10f), a.isPlaying, alpha)
+            } else drawWave(canvas, trail - dp(11f), cy, dp(22f), dp(14f), waveColor, a.isPlaying, alpha)
             IslandMode.CALL -> {
                 val t = a.chronometerText()
                 if (t != null) text(canvas, t, trail, cy + dp(4.5f), maxW, smallPaint, NothingStyle.muted, alpha, center = true)
@@ -1419,7 +1532,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // Below ~170 dp even a 28 dp tile eats the name column, so the title takes the card.
         val art = if (rect.width() < dp(170f)) 0f else if (narrow) dp(28f) else dp(44f)
         val nameW: Float
-        if (art > 0f) drawArtwork(canvas, a, l, t, art, dp(IslandMotion.INNER_RADIUS_DP), alpha)
+        if (art > 0f) {
+            if (usesDots(a)) {
+                advanceDots(a)
+                val acx = l + art / 2f
+                val acy = t + art / 2f
+                fillPaint.style = Paint.Style.FILL
+                cardDots.drawRing(canvas, fillPaint, acx, acy, art / 2f - dp(1.5f), dp(2.4f), dp(1f),
+                    3, waveColor, a.isPlaying, alpha)
+                cardDots.drawRecord(canvas, fillPaint, acx, acy, art / 2f - dp(4f), a.isPlaying, alpha)
+            } else drawArtwork(canvas, a, l, t, art, dp(IslandMotion.INNER_RADIUS_DP), alpha)
+        }
         val tx = l + art + if (art > 0f) dp(10f) else 0f
         nameW = rr - tx
         if (narrow) {

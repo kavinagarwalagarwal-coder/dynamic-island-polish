@@ -48,6 +48,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var transient: LiveActivity? = null
     private var presentation = Presentation.COMPACT
     private var foregroundPkg: String? = null
+    /** Feature switches, cached: render() must not parse preferences on every frame. */
+    private var features = IslandFeatureSet()
     private var watcher: ForegroundWatcher? = null
     /** A newly started timer opens briefly, then morphs up into the pill. */
     private var timerPeek = false
@@ -175,6 +177,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             },
             ContextCompat.RECEIVER_EXPORTED
         )
+        features = IslandFeatures.read(this)
         watcher = ForegroundWatcher(this, ::onForegroundChanged)
         IslandAccessibilityService.onChanged = { handler.post { reattach() } }
         attachWindow()
@@ -236,6 +239,14 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (intent?.action == ACTION_THEME) {
             island?.applyTheme(IslandPreferences.readTheme(this))
         }
+        if (intent?.action == ACTION_CUSTOMIZATION) {
+            features = IslandFeatures.read(this)
+            island?.applyFeatures(features)
+            render()
+        }
+        if (intent?.action == ACTION_WALLPAPER) {
+            island?.applyWallpaper(WallpaperSkinStore.read(this), WallpaperSkinStore.image(this))
+        }
         if (ongoing.isNotEmpty()) watcher?.start()
         return START_STICKY
     }
@@ -254,6 +265,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             it.callbacks = this
             it.applyFit(IslandPreferences.read(this))
             it.applyTheme(IslandPreferences.readTheme(this))
+            it.applyFeatures(features)
+            it.applyWallpaper(WallpaperSkinStore.read(this), WallpaperSkinStore.image(this))
+            it.setLiveScreenCaptureEnabled(LiveScreenFrames.isActive)
         }
         island = view
         // The window is only a canvas for the island shapes. It gets no background of its own and
@@ -349,7 +363,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         // Calls stay visible even over fullscreen video; everything else steps aside. The
         // island also hides behind the keyguard instead of leaving a black pill on the lock screen.
         val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-        val concealed = (fullscreen && a?.mode != IslandMode.CALL) || locked
+        val mediaApp = features.hideForMedia && foregroundPkg in MEDIA_PACKAGES
+        val concealed = (fullscreen && a?.mode != IslandMode.CALL) || locked ||
+            (a == null && !features.idlePill) || (mediaApp && a?.mode != IslandMode.CALL)
         view.setConcealed(concealed)
         // A settled idle or hidden window is touch-through; restore touches the moment something shows.
         params?.let { lp ->
@@ -438,6 +454,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private fun onForegroundChanged(pkg: String) {
         val previous = foregroundPkg
         foregroundPkg = pkg
+        // Reels and full-screen players never hide the status bar, so the package is the signal.
+        if (features.hideForMedia && (pkg in MEDIA_PACKAGES || previous in MEDIA_PACKAGES)) {
+            render()
+        }
         val o = ongoing.values.lastOrNull() ?: return
         if (previous == o.packageName && pkg != o.packageName && transient == null) {
             // Swiped away from the app: fly it into the island.
@@ -680,10 +700,23 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     companion object {
         @Volatile private var instance: IslandOverlayService? = null
 
-        /** A screen capture started or stopped: main's glass availability changes. */
+        /** A screen capture started or stopped: the island's glass switches source. */
         fun onLiveCaptureStateChanged() {
-            instance?.let { service -> service.handler.post { service.island?.invalidate() } }
+            instance?.let { service ->
+                service.handler.post {
+                    service.island?.setLiveScreenCaptureEnabled(LiveScreenFrames.isActive)
+                }
+            }
         }
+
+        /** Apps that play full-screen video without hiding the status bar. */
+        private val MEDIA_PACKAGES = setOf(
+            "com.google.android.youtube", "com.google.android.apps.youtube.music",
+            "com.netflix.mediaclient", "com.amazon.avod.thirdpartyclient",
+            "com.disney.disneyplus", "com.hulu.plus", "com.hbo.hbonow",
+            "com.instagram.android", "com.zhiliaoapp.musically", "tv.twitch.android.app",
+            "org.videolan.vlc", "com.mxtech.videoplayer.ad", "com.google.android.apps.photos",
+        )
 
         const val ACTION_CUSTOMIZATION = "com.dynamicdroid.app.CUSTOMIZATION"
         const val ACTION_TEST = "com.dynamicdroid.app.TEST_PLACEMENT"

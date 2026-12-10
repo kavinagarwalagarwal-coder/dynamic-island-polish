@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +73,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 
 internal val PAGE_ORDER = listOf("Home", "Islands", "Look", "More")
 
+/** Height of the solid header inside the black top band. */
+private val StatusBand = 54.dp
+
 /**
  * The whole app: a slim header, the current page, and a floating bar to move between four pages.
  * Settings live in cards that fold open, so each page starts short and calm.
@@ -79,8 +84,9 @@ internal val PAGE_ORDER = listOf("Home", "Islands", "Look", "More")
 internal fun MainActivity.MainScreen() {
     val reduce = Motion.reduced(this)
     Box(Modifier.fillMaxSize().background(Fluid.backdrop)) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp)) {
-            Header()
+        // The page owns the window so scrolled content passes behind the solid band above it.
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 20.dp)) {
             AnimatedContent(
                 targetState = page,
                 transitionSpec = {
@@ -97,7 +103,8 @@ internal fun MainActivity.MainScreen() {
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) { name ->
                 // Room at the bottom so the last card scrolls clear of the floating bar.
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 96.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(top = StatusBand + 6.dp, bottom = 96.dp)) {
                     val flow = Flow(visit, entered && !reduce)
                     when (name) {
                         "Home" -> HomePage(flow)
@@ -108,6 +115,13 @@ internal fun MainActivity.MainScreen() {
                 }
             }
         }
+        // Solid black status bar and app bar in both themes: no wallpaper shows through and
+        // nothing is tinted or blurred. Content scrolls underneath this block.
+        Column(
+            Modifier.fillMaxWidth().background(Color.Black)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 20.dp),
+        ) { Header() }
         NavBar(PAGE_ORDER.map { it to navLabel(it) }, page,
             Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) { selectPage(it) }

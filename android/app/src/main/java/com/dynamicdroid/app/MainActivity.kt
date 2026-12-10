@@ -136,8 +136,11 @@ class MainActivity : AppCompatActivity() {
         wallpaperStyle = WallpaperSkinStore.read(this)
         features = IslandFeatures.read(this)
         hasDotPhoto = WallpaperPhoto.exists(this)
-        window.statusBarColor = NothingStyle.background
+        // Always a solid black band at the top, in light and dark: never the wallpaper.
+        window.statusBarColor = android.graphics.Color.BLACK
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            .isAppearanceLightStatusBars = false
         buildPreviews()
         // Home shows the next setup step first when something is missing, so it's always the start.
         page = "Home"
@@ -159,13 +162,15 @@ class MainActivity : AppCompatActivity() {
             applyFit(fit.copy(offsetY = 0f))
             applyTheme(theme)
             applyWallpaper(wallpaperStyle, WallpaperSkinStore.image(this@MainActivity))
-            applyFeatures(features)
+            // Qualified: inside apply{} the bare name would resolve to IslandView.features.
+            applyFeatures(this@MainActivity.features)
         }
         wallpaperPreview = IslandView(this).apply {
             anchorToCutout = false
             applyFit(IslandFit(scale = .85f, alignCamera = false)); applyTheme(theme)
             applyWallpaper(wallpaperStyle, WallpaperSkinStore.image(this@MainActivity))
-            applyFeatures(features)
+            // Qualified: inside apply{} the bare name would resolve to IslandView.features.
+            applyFeatures(this@MainActivity.features)
             callbacks = object : IslandView.Callbacks {
                 override fun onExpandRequest() { show(activity, Presentation.EXPANDED) }
                 override fun onCollapseRequest() { show(activity, Presentation.COMPACT) }
