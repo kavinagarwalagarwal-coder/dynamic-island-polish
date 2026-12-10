@@ -451,7 +451,7 @@ class FrostedBar(context: Context, private val tokens: SettingsTokens) : View(co
     private var backdrop: Bitmap? = null
 
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val tintPaint = Paint()
+    private val barPaint = Paint()
     private val hairPaint = Paint()
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -515,26 +515,32 @@ class FrostedBar(context: Context, private val tokens: SettingsTokens) : View(co
     }
 
     override fun onDraw(canvas: Canvas) {
+        // Solid black, both themes: the status bar sits on a black block and never shows the
+        // wallpaper through it. This is a view in the app's own window — the island overlay and
+        // the system bar itself are untouched.
+        barPaint.color = Color.BLACK
+        barPaint.alpha = 255
+        canvas.drawRect(0f, 0f, width.toFloat(), inset.toFloat(), barPaint)
         val alpha = (progress * 255f).toInt()
         if (alpha <= 2) return
+        // The 44 dp title band becomes the same black block once content scrolls under it.
+        canvas.drawRect(0f, inset.toFloat(), width.toFloat(), height.toFloat(), barPaint)
         val bitmap = backdrop
         if (bitmap != null && !bitmap.isRecycled) {
-            imagePaint.alpha = alpha
+            // Frost, don't hide: a dimmed copy of the rows under the bar keeps the sense of
+            // content passing behind, over black rather than over a translucent tint.
+            imagePaint.alpha = (alpha * 0.55f).toInt()
             canvas.drawBitmap(bitmap, null, Rect(0, 0, width, height), imagePaint)
         }
-        // Frost, don't hide: enough tint to keep the clock legible, thin enough that the
-        // colours of the rows sliding underneath still move behind the bar.
-        tintPaint.color = tokens.grouped
-        tintPaint.alpha = (alpha * if (tokens.dark) 0.52f else 0.46f).toInt()
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), tintPaint)
-        hairPaint.color = tokens.separator
-        hairPaint.alpha = alpha
+        hairPaint.color = Color.WHITE
+        hairPaint.alpha = (alpha * 0.16f).toInt()
         val hair = (density * 0.75f).coerceAtLeast(1f)
         canvas.drawRect(0f, height - hair, width.toFloat(), height.toFloat(), hairPaint)
         if (title.isNotEmpty()) {
             val metrics = titlePaint.fontMetrics
             val baseline = inset + dp(44f) / 2f - (metrics.ascent + metrics.descent) / 2f
-            titlePaint.color = tokens.label
+            // Light title on the black block, in light and dark alike.
+            titlePaint.color = Color.WHITE
             titlePaint.alpha = alpha
             canvas.drawText(title, width / 2f, baseline, titlePaint)
         }

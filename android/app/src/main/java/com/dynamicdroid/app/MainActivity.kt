@@ -176,7 +176,8 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 26) window.navigationBarColor = tokens.grouped
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.isAppearanceLightStatusBars = !tokens.dark
+        // The status band is always black (see FrostedBar), so its icons stay light in both themes.
+        controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = !tokens.dark
 
         val column = LinearLayout(this).apply {
