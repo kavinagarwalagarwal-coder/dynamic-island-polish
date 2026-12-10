@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -46,11 +47,17 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     /** Ongoing activities in arrival order; the newest wraps the pill, older ones detach. */
     private val ongoing = LinkedHashMap<String, LiveActivity>()
     private var transient: LiveActivity? = null
+    /** Debug builds only: the demo card that should open as a full card. */
+    private var demoExpandKey: String? = null
     private var presentation = Presentation.COMPACT
     private var foregroundPkg: String? = null
     /** Feature switches, cached: render() must not parse preferences on every frame. */
     private var features = IslandFeatureSet()
     private var watcher: ForegroundWatcher? = null
+    // main's detectors, unchanged: Bluetooth devices, system events, the cricket feed.
+    private var devices: DeviceMonitor? = null
+    private var events: SystemEvents? = null
+    private var cricket: CricketScoreFeed? = null
     /** A newly started timer opens briefly, then morphs up into the pill. */
     private var timerPeek = false
     /** Foreground app hid the status bar (video, photos, games): tuck the island away. */
@@ -63,7 +70,56 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         // Hardware bars clear quickly like iOS; everything else uses the settings' dwell,
         // whose default is the 3 s the island has always used.
         a.isBar -> BAR_DWELL_MS
+        a.mode == IslandMode.HOME -> HOME_DWELL_MS
         else -> IslandPreferences.readSettings(this).dwellMs.toLong()
+    }
+
+    /** The ringer switch and Do Not Disturb both broadcast; no polling. */
+    private val ringerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!features.ringer) return
+            val am = getSystemService(AudioManager::class.java) ?: return
+            val state = when (am.ringerMode) {
+                AudioManager.RINGER_MODE_VIBRATE -> RingerState.VIBRATE
+                AudioManager.RINGER_MODE_SILENT -> RingerState.SILENT
+                else -> RingerState.RING
+            }
+            val dnd = getSystemService(NotificationManager::class.java)
+                ?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+            val shown = if (dnd) RingerState.DND_ON else state
+            showTransient(LiveActivity(
+                key = "ringer", packageName = packageName, mode = IslandMode.RINGER,
+                title = when (shown) {
+                    RingerState.VIBRATE -> "Vibrate"
+                    RingerState.SILENT -> "Silent"
+                    RingerState.DND_ON -> "Do Not Disturb"
+                    RingerState.DND_OFF -> "Do Not Disturb off"
+                    else -> "Ring"
+                },
+                subtitle = "Ringer", appLabel = "Sound", appIcon = null, artwork = null,
+                accent = Color.WHITE, ringer = shown,
+            ))
+        }
+    }
+
+    /** The resting pill shows the time, date and battery; no background poll. */
+    private fun homeActivity(): LiveActivity {
+        val pct = getSystemService(BatteryManager::class.java)
+            ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val status = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        return LiveActivity(
+            key = "own:home", packageName = packageName, mode = IslandMode.HOME,
+            title = "Home", subtitle = if (charging) "Charging" else "", appLabel = "Home",
+            appIcon = null, artwork = null, accent = Color.WHITE,
+            batteryPercent = pct?.takeIf { it >= 0 }, progress = null,
+        )
+    }
+
+    override fun onHomeRequest() {
+        showTransient(homeActivity())
     }
 
     private fun showTransient(next: LiveActivity) {
@@ -178,7 +234,20 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             ContextCompat.RECEIVER_EXPORTED
         )
         features = IslandFeatures.read(this)
+        ContextCompat.registerReceiver(
+            this, ringerReceiver,
+            IntentFilter().apply {
+                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         watcher = ForegroundWatcher(this, ::onForegroundChanged)
+        devices = DeviceMonitor(this, ::onActivity).also { it.start() }
+        events = SystemEvents(this, ::onActivity, ::onRemoved).also { it.start() }
+        if (features.autoCricket) {
+            cricket = CricketScoreFeed(this, ::onActivity, ::onRemoved).also { it.start() }
+        }
         IslandAccessibilityService.onChanged = { handler.post { reattach() } }
         attachWindow()
         IslandBus.listener = this
@@ -242,10 +311,34 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (intent?.action == ACTION_CUSTOMIZATION) {
             features = IslandFeatures.read(this)
             island?.applyFeatures(features)
+            devices?.stop(); devices?.start()
+            events?.refresh()
+            cricket?.stop()
+            cricket = null
+            if (features.autoCricket) {
+                cricket = CricketScoreFeed(this, ::onActivity, ::onRemoved).also { it.start() }
+            }
             render()
         }
         if (intent?.action == ACTION_WALLPAPER) {
             island?.applyWallpaper(WallpaperSkinStore.read(this), WallpaperSkinStore.image(this))
+        }
+        intent?.getStringExtra("remove_key")?.let {
+            if (it == demoExpandKey) demoExpandKey = null
+            IslandBus.remove(it)
+        }
+        if (intent?.hasExtra("demo") == true &&
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        ) {
+            // Debug builds only: a demo card from adb, so no activity window covers the island.
+            runCatching {
+                val debug = Class.forName("com.dynamicdroid.app.DebugDemo")
+                val key = intent.getStringExtra("id") ?: "demo-${intent.getStringExtra("demo")}"
+                val activity = debug.getMethod("build", Intent::class.java, String::class.java)
+                    .invoke(null, intent, key) as LiveActivity
+                if (intent.getBooleanExtra("expand", true)) demoExpandKey = key
+                handler.postDelayed({ IslandBus.post(activity) }, 600L)
+            }
         }
         if (ongoing.isNotEmpty()) watcher?.start()
         return START_STICKY
@@ -347,8 +440,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 t.isBar -> Presentation.BAR
                 else -> Presentation.EXPANDED
             }
-            o != null -> presentation
-            else -> Presentation.IDLE
+            o == null -> Presentation.IDLE
+            o.key == demoExpandKey -> Presentation.EXPANDED
+            else -> presentation
         }
         // The newest activity keeps the pill; the next two detach left then right. Anything
         // older stays queued and slides in when one of the three ends. A ping pushes every live
@@ -369,7 +463,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         view.setConcealed(concealed)
         // A settled idle or hidden window is touch-through; restore touches the moment something shows.
         params?.let { lp ->
-            val touchable = a != null && !concealed
+            // The idle pill takes a tap to open the home card; it is a thin strip at the
+            // camera, not the whole band.
+            val touchable = (a != null || (features.idlePill && features.homeCard)) && !concealed
             val isOff = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
             if (touchable == isOff) {
                 lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -673,6 +769,11 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onDestroy() {
+        devices?.stop()
+        events?.stop()
+        cricket?.stop()
+        runCatching { unregisterReceiver(ringerReceiver) }
+        if (instance === this) instance = null
         signals?.stop()
         handler.removeCallbacks(keyguardTick)
         handler.removeCallbacks(unlockPing)
@@ -724,6 +825,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         const val ACTION_QUICK = "com.dynamicdroid.app.QUICK"
         const val EXTRA_WHAT = "what"
         const val PAUSE_MS = 15 * 60 * 1000L
+        private const val HOME_DWELL_MS = 6_000L
         const val ACTION_FIT = "com.dynamicdroid.app.UPDATE_FIT"
         const val ACTION_THEME = "com.dynamicdroid.app.UPDATE_THEME"
         private const val CHANNEL_ID = "dynamic_island"

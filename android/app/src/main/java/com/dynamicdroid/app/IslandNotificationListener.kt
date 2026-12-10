@@ -83,11 +83,21 @@ class IslandNotificationListener : NotificationListenerService() {
         }
 
         val chronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+        // Progress notifications are downloads; a promoted ongoing update is a live card.
+        val progress = if (extras.containsKey(Notification.EXTRA_PROGRESS)) {
+            extras.getInt(Notification.EXTRA_PROGRESS, 0).toFloat() /
+                extras.getInt(Notification.EXTRA_PROGRESS_MAX, 100).coerceAtLeast(1)
+        } else null
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
         val mode = when {
             n.category == Notification.CATEGORY_CALL -> IslandMode.CALL
+            n.category == Notification.CATEGORY_ALARM -> IslandMode.ALARM
             n.category == Notification.CATEGORY_NAVIGATION && sbn.isOngoing -> IslandMode.NAVIGATION
-            sbn.isOngoing && (chronometer || n.category == Notification.CATEGORY_ALARM || n.category == "stopwatch") -> IslandMode.TIMER
-            sbn.isOngoing -> return // downloads, "app is running", etc.
+            sbn.isOngoing && progress != null && progress < 1f &&
+                (n.category == Notification.CATEGORY_PROGRESS || sbn.isOngoing) -> IslandMode.DOWNLOAD
+            sbn.isOngoing && (chronometer || n.category == "stopwatch") -> IslandMode.TIMER
+            sbn.isOngoing && subText.isNotBlank() -> IslandMode.LIVE
+            sbn.isOngoing -> return // "app is running", silent services, etc.
             else -> IslandMode.MESSAGE
         }
 
@@ -138,6 +148,9 @@ class IslandNotificationListener : NotificationListenerService() {
             artwork = largeIcon(n),
             accent = AppStyle.accent(this, sbn.packageName),
             contentIntent = n.contentIntent,
+            progress = if (mode == IslandMode.DOWNLOAD) progress else null,
+            detail = subText,
+            shortText = if (mode == IslandMode.LIVE) subText.takeIf { it.length <= 12 } else null,
             actions = actions,
             chronometerBase = base,
             chronometerCountDown = nativeCountDown || parsedRemaining != null || deadline != null,

@@ -70,6 +70,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fun onVolumeChange(fraction: Float) {}
         fun onRingerMode(state: RingerState) {}
         fun onSwitchActivity() {}
+        /** Tapped the resting pill: show the home card (time, date, battery). */
+        fun onHomeRequest() {}
     }
 
     var callbacks: Callbacks? = null
@@ -140,12 +142,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         style = WallpaperStyle(enabled = true, glass = true, x = .5f, y = 0f, strength = .65f)
     }
     private val liquidGlass = WallpaperLiquidGlass(context)
-    var nativeGlassEnabled = false
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
     // Fixed area the wallpaper is laid out in, so it stays still while the island morphs.
     private val wallpaperStage = RectF()
     private var acceptsLiveScreenFrames = false
@@ -761,6 +757,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             // Capture cards carry a clock plus an optional stop button, so they need the taller band.
             IslandMode.RECORDING, IslandMode.VOICE_MEMO ->
                 Spec(w, dp(if (visibleActions(a).isEmpty()) 96f else 132f), r, screenCenter())
+            // System cards: two text rows and one bar; the scorecard and home card need more room.
+            IslandMode.LIVE -> Spec(w, dp(if (a.scoreboard != null) 120f else 104f), r, screenCenter())
+            IslandMode.HOME -> Spec(w, dp(104f), r, screenCenter())
+            IslandMode.DOWNLOAD -> Spec(w, dp(96f), r, screenCenter())
+            IslandMode.DEVICE, IslandMode.ALARM, IslandMode.RINGER, IslandMode.EVENT,
+            IslandMode.TORCH, IslandMode.SLEEP -> Spec(w, dp(88f), r, screenCenter())
             else -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
         }
     }
@@ -1002,6 +1004,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 IslandMode.TIMER -> if (liveTimer) drawTimerExpanded(canvas, a, alpha, stagger(ea, 0.22f)) else drawGenericExpanded(canvas, a, alpha)
                 IslandMode.RECORDING -> drawRecordingExpanded(canvas, a, alpha)
                 IslandMode.VOICE_MEMO -> drawVoiceMemoExpanded(canvas, a, alpha, stagger(ea, 0.22f))
+                IslandMode.DEVICE, IslandMode.DOWNLOAD, IslandMode.ALARM, IslandMode.RINGER,
+                IslandMode.EVENT, IslandMode.TORCH, IslandMode.SLEEP, IslandMode.HOME,
+                IslandMode.LIVE -> drawExtraExpanded(canvas, a, alpha, stagger(ea, 0.22f))
                 else -> drawGenericExpanded(canvas, a, alpha)
             }
             canvas.restore()
@@ -1516,6 +1521,210 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val img = a.artwork ?: a.appIcon
         if (img != null) drawImage(canvas, img, cx - g / 2f, cy - g / 2f, g, g / 2f, alpha)
         else drawLetterTile(canvas, a, cx - g / 2f, cy - g / 2f, g, g / 2f, alpha)
+    }
+
+
+    // ---------------------------------------------------------------- system cards
+    // One shared skeleton (leading glyph, two text rows, one hairline bar) so every mode reads
+    // like the other cards: same 20 dp margin, same 16/14/11.5 sp faces, same 84-120 dp band.
+    private fun drawExtraExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
+        val l = rect.left + pad
+        val rr = rect.right - pad
+        val top = rect.top + dp(14f)
+        when (a.mode) {
+            IslandMode.DEVICE -> {
+                val cy = rect.centerY()
+                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
+                val tx = l + dp(44f)
+                text(canvas, a.title, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(13f), it, alpha) }
+            }
+            IslandMode.DOWNLOAD -> {
+                text(canvas, a.title, l, top + dp(20f), rr - l - dp(54f), titlePaint, Color.WHITE, alpha)
+                val p = a.progress ?: 0f
+                text(canvas, "${(p * 100).toInt()}%", rr, top + dp(20f), dp(50f), titlePaint, Color.WHITE, alpha, alignRight = true)
+                text(canvas, a.subtitle.ifBlank { a.appLabel }, l, top + dp(40f), rr - l, bodyPaint, GREY, alpha)
+                drawCardBar(canvas, l, rr, rect.bottom - dp(16f), p, alpha)
+            }
+            IslandMode.ALARM -> {
+                val time = a.title.substringBefore(" —").substringBefore(" –").ifBlank { a.subtitle }
+                text(canvas, "Alarm", l, top + dp(16f), dp(60f), smallPaint, GREY, alpha)
+                text(canvas, time, l, top + dp(42f), rr - l, bigPaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { "Ringing" }, l, top + dp(60f), rr - l, bodyPaint, GREY, alpha)
+                drawModeIcon(canvas, a, rr - dp(14f), top + dp(16f), dp(14f), alpha)
+            }
+            IslandMode.RINGER -> {
+                val cy = rect.centerY()
+                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
+                val tx = l + dp(44f)
+                text(canvas, a.title.ifBlank { ringerLabel(a) }, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, "Ringer", tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
+            }
+            IslandMode.EVENT -> {
+                val cy = rect.centerY()
+                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
+                val tx = l + dp(44f)
+                text(canvas, a.title, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(13f), it, alpha) }
+            }
+            IslandMode.TORCH -> {
+                val cy = rect.centerY()
+                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
+                val tx = l + dp(44f)
+                text(canvas, a.title.ifBlank { "Flashlight" }, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { "On" }, tx, cy + dp(18f), rr - tx - dp(52f), bodyPaint, GREY, alpha)
+                a.progress?.let {
+                    text(canvas, "${(it * 100).toInt()}%", rr, cy + dp(4f), dp(48f), smallPaint, GREY, alpha, alignRight = true)
+                    drawCardBar(canvas, tx, rr, rect.bottom - dp(13f), it, alpha)
+                }
+            }
+            IslandMode.SLEEP -> {
+                val cy = rect.centerY()
+                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
+                val tx = l + dp(44f)
+                text(canvas, a.title, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { "Sleep" }, tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
+            }
+            IslandMode.HOME -> {
+                val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                val date = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date())
+                text(canvas, clock, l, top + dp(32f), dp(150f), bigPaint, Color.WHITE, alpha)
+                text(canvas, date, l, top + dp(54f), rr - l - dp(64f), smallPaint, GREY, alpha)
+                val pct = a.batteryPercent
+                if (pct != null) {
+                    text(canvas, "$pct%", rr, top + dp(24f), dp(60f), titlePaint, Color.WHITE, alpha, alignRight = true)
+                    text(canvas, if (a.subtitle.isNotBlank()) a.subtitle else "Battery", rr, top + dp(44f), dp(80f), smallPaint, GREY, alpha, alignRight = true)
+                }
+            }
+            IslandMode.LIVE -> {
+                a.scoreboard?.let { drawScoreCard(canvas, a, it, alpha); return }
+                text(canvas, a.appLabel, l, top + dp(13f), rr - l - dp(56f), smallPaint, NothingStyle.foreground, alpha)
+                a.shortText?.takeIf { it.isNotBlank() }?.let {
+                    text(canvas, it, rr, top + dp(13f), dp(54f), smallPaint, GREY, alpha, alignRight = true)
+                }
+                text(canvas, a.title, l, top + dp(35f), rr - l, titlePaint, Color.WHITE, alpha)
+                val line = a.detail.ifBlank { a.subtitle }
+                if (line.isNotBlank()) text(canvas, line, l, top + dp(55f), rr - l, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(15f), it, alpha) }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun ringerLabel(a: LiveActivity) = when (a.ringer) {
+        RingerState.VIBRATE -> "Vibrate"
+        RingerState.SILENT -> "Silent"
+        RingerState.DND_ON -> "Do Not Disturb"
+        RingerState.DND_OFF -> "Do Not Disturb off"
+        else -> "Ring"
+    }
+
+    private fun drawCardBar(canvas: Canvas, left: Float, right: Float, y: Float, fraction: Float, alpha: Int) {
+        val h = dp(3f)
+        fillPaint.color = withAlpha(Color.WHITE, alpha * 40 / 255)
+        canvas.drawRoundRect(left, y - h / 2, right, y + h / 2, h / 2, h / 2, fillPaint)
+        val f = fraction.coerceIn(0f, 1f)
+        if (f <= 0f) return
+        fillPaint.color = withAlpha(accentSoft, alpha)
+        canvas.drawRoundRect(left, y - h / 2, left + (right - left) * f, y + h / 2, h / 2, h / 2, fillPaint)
+    }
+
+    /** A small accent tile with a simple symbol, shared by the system cards. */
+    private fun drawModeIcon(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, size: Float, alpha: Int) {
+        fillPaint.color = withAlpha(a.accent, alpha * 32 / 255)
+        canvas.drawCircle(cx, cy, size * 0.95f, fillPaint)
+        val color = withAlpha(a.accent, alpha)
+        fillPaint.color = color
+        val s = size * 0.5f
+        when (a.mode) {
+            IslandMode.TORCH -> drawBolt(canvas, cx, cy, size, color)
+            IslandMode.DOWNLOAD -> {
+                iconPath.reset()
+                iconPath.moveTo(cx, cy + s)
+                iconPath.lineTo(cx - s, cy)
+                iconPath.lineTo(cx - s * 0.35f, cy)
+                iconPath.lineTo(cx - s * 0.35f, cy - s)
+                iconPath.lineTo(cx + s * 0.35f, cy - s)
+                iconPath.lineTo(cx + s * 0.35f, cy)
+                iconPath.lineTo(cx + s, cy)
+                iconPath.close()
+                canvas.drawPath(iconPath, fillPaint)
+            }
+            IslandMode.DEVICE -> {
+                iconPath.reset()
+                iconPath.moveTo(cx - s * 0.7f, cy - s)
+                iconPath.lineTo(cx + s * 0.7f, cy)
+                iconPath.lineTo(cx - s * 0.7f, cy + s)
+                iconPath.lineTo(cx - s * 0.7f, cy - s)
+                iconPath.moveTo(cx - s * 0.7f, cy + s)
+                iconPath.lineTo(cx + s * 0.7f, cy)
+                canvas.drawPath(iconPath, fillPaint)
+            }
+            IslandMode.RINGER -> {
+                iconPath.reset()
+                iconPath.moveTo(cx - s * 0.8f, cy + s * 0.55f)
+                iconPath.lineTo(cx + s * 0.8f, cy + s * 0.55f)
+                iconPath.lineTo(cx + s * 0.55f, cy + s * 0.15f)
+                iconPath.lineTo(cx + s * 0.55f, cy - s * 0.25f)
+                iconPath.quadTo(cx, cy - s, cx - s * 0.55f, cy - s * 0.25f)
+                iconPath.lineTo(cx - s * 0.55f, cy + s * 0.15f)
+                iconPath.close()
+                canvas.drawPath(iconPath, fillPaint)
+            }
+            IslandMode.HOME -> {
+                iconPath.reset()
+                iconPath.moveTo(cx, cy - s)
+                iconPath.lineTo(cx + s, cy)
+                iconPath.lineTo(cx + s * 0.6f, cy)
+                iconPath.lineTo(cx + s * 0.6f, cy + s)
+                iconPath.lineTo(cx - s * 0.6f, cy + s)
+                iconPath.lineTo(cx - s * 0.6f, cy)
+                iconPath.lineTo(cx - s, cy)
+                iconPath.close()
+                canvas.drawPath(iconPath, fillPaint)
+            }
+            IslandMode.ALARM, IslandMode.SLEEP -> {
+                ringPaint.color = color
+                ringPaint.strokeWidth = dp(1.6f)
+                canvas.drawCircle(cx, cy, s * 0.85f, ringPaint)
+                canvas.drawLine(cx, cy, cx, cy - s * 0.55f, ringPaint)
+                canvas.drawLine(cx, cy, cx + s * 0.45f, cy, ringPaint)
+            }
+            else -> canvas.drawCircle(cx, cy, s * 0.55f, fillPaint)
+        }
+    }
+
+    /** Two teams, one on each side of the camera: code, score, overs, then one summary line. */
+    private fun drawScoreCard(canvas: Canvas, a: LiveActivity, b: Scoreboard, alpha: Int) {
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
+        val l = rect.left + pad
+        val rr = rect.right - pad
+        val top = rect.top + dp(14f)
+        text(canvas, b.league.ifBlank { a.appLabel }, l, top + dp(10f), rr - l - dp(40f), smallPaint, GREY, alpha)
+        if (b.inPlay) text(canvas, "LIVE", rr, top + dp(10f), dp(36f), smallPaint, AppStyle.GREEN, alpha, alignRight = true)
+        val rowCy = rect.top + dp(46f)
+        scoreTeam(canvas, b.home, l, rowCy, (rr - l) / 2f - dp(14f), alpha, alignRight = false)
+        scoreTeam(canvas, b.away, rr, rowCy, (rr - l) / 2f - dp(14f), alpha, alignRight = true)
+        val cx = rect.centerX()
+        val target = b.teams.firstNotNullOfOrNull { it.target }
+        if (target != null) {
+            text(canvas, "TGT $target", cx, rowCy + dp(5f), dp(60f), smallPaint, GREY, alpha, center = true)
+        } else {
+            text(canvas, "vs", cx, rowCy + dp(5f), dp(30f), smallPaint, GREY, alpha, center = true)
+        }
+        if (b.summary.isNotBlank()) {
+            text(canvas, b.summary, l, rect.bottom - dp(12f), rr - l, smallPaint, NothingStyle.foreground, alpha)
+        }
+    }
+
+    private fun scoreTeam(canvas: Canvas, t: Scoreboard.Team, x: Float, cy: Float, room: Float, alpha: Int, alignRight: Boolean) {
+        val dot = if (t.batting) " ●" else ""
+        text(canvas, t.code + dot, x, cy - dp(12f), room, smallPaint, GREY, alpha, alignRight = alignRight)
+        text(canvas, t.score.ifBlank { "–" }, x, cy + dp(9f), room, titlePaint, Color.WHITE, alpha, alignRight = alignRight)
+        t.overs?.let { text(canvas, it, x, cy + dp(24f), room, smallPaint, GREY, alpha, alignRight = alignRight) }
     }
 
     private fun drawMusicExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
@@ -2575,7 +2784,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun handleTap(x: Float, y: Float) {
-        val a = activity ?: return
+        val a = activity
+        if (a == null) { callbacks?.onHomeRequest(); return }
         when (presentation) {
             Presentation.IDLE -> return
             Presentation.COMPACT, Presentation.CIRCLE, Presentation.BAR -> callbacks?.onOpen(a)
