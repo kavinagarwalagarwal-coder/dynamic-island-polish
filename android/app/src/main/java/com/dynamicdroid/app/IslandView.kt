@@ -275,6 +275,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var barRight = 0f
     private var barY = -1000f
     private val actionHits = ArrayList<Pair<RectF, IslandAction>>()
+    // Rects for [actionHits], reused across frames so a live card draws without allocating.
+    private val hitPool = ArrayList<RectF>()
+    private var hitPoolIndex = 0
+
+    private fun hitRect(l: Float, t: Float, r: Float, b: Float): RectF {
+        val rect = if (hitPoolIndex < hitPool.size) hitPool[hitPoolIndex]
+        else RectF().also { hitPool.add(it) }
+        hitPoolIndex++
+        rect.set(l, t, r, b)
+        return rect
+    }
 
     // Touch state
     private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -685,6 +696,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun continuousDelay(): Long? {
         val a = activity ?: return null
         if (presentation == Presentation.IDLE) return null
+        // Nothing of the island is on screen (keyguard, fullscreen video, window hidden): every
+        // pixel this loop would draw is clipped away, so it must not keep waking. The wave is a
+        // function of the clock, so it resumes at the right phase the moment the shape reappears.
+        if (!isShown || concealS.value < 0.01f) return null
         return when {
             a.mode == IslandMode.MUSIC && a.isPlaying -> 16L
             // The recording meter animates, so it needs more than one wake per second.
@@ -820,6 +835,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         @Suppress("NAME_SHADOWING")
         val liveTimer = isLiveTimer(a)
         actionHits.clear()
+        hitPoolIndex = 0
         if (presentation == Presentation.CIRCLE) {
             drawScenarioGlyph(canvas, a, rect.centerX(), rect.centerY(), dp(18f), (255 * intro * gate).toInt())
         } else if (presentation == Presentation.BAR) {
@@ -1552,10 +1568,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val by = rect.bottom - dp(18f) - btn / 2f
             val ax = rect.centerX() - total / 2f
             drawCallButton(canvas, ax, by - btn / 2, btn, AppStyle.GREEN, false, alpha)
-            actionHits.add(RectF(ax, by - btn / 2, ax + btn, by + btn / 2) to accept)
+            actionHits.add(hitRect(ax, by - btn / 2, ax + btn, by + btn / 2) to accept)
             val dx = ax + btn + gap
             drawCallButton(canvas, dx, by - btn / 2, btn, NothingStyle.red, true, alpha)
-            actionHits.add(RectF(dx, by - btn / 2, dx + btn, by + btn / 2) to decline)
+            actionHits.add(hitRect(dx, by - btn / 2, dx + btn, by + btn / 2) to decline)
             return
         }
         val av = dp(48f)
@@ -1567,13 +1583,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (decline != null) {
             val x = if (mirrored) free else free - btn
             drawCallButton(canvas, x, cy - btn / 2, btn, NothingStyle.red, true, alpha)
-            actionHits.add(RectF(x, cy - btn / 2, x + btn, cy + btn / 2) to decline)
+            actionHits.add(hitRect(x, cy - btn / 2, x + btn, cy + btn / 2) to decline)
             free = if (mirrored) x + btn + dp(12f) else x - dp(12f)
         }
         if (accept != null) {
             val x = if (mirrored) free else free - btn
             drawCallButton(canvas, x, cy - btn / 2, btn, AppStyle.GREEN, false, alpha)
-            actionHits.add(RectF(x, cy - btn / 2, x + btn, cy + btn / 2) to accept)
+            actionHits.add(hitRect(x, cy - btn / 2, x + btn, cy + btn / 2) to accept)
             free = if (mirrored) x + btn + dp(12f) else x - dp(12f)
         }
         val tx = if (mirrored) rr - av - dp(12f) else l + av + dp(12f)
@@ -1809,7 +1825,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 text(canvas, label, x + w / 2, t + h / 2 + dp(4.5f), room, smallPaint, lighten(NothingStyle.foreground), alpha, center = true)
                 smallPaint.textAlign = Paint.Align.LEFT
             }
-            actionHits.add(RectF(x, t, x + w, t + h) to action)
+            actionHits.add(hitRect(x, t, x + w, t + h) to action)
         }
     }
 
@@ -1846,10 +1862,24 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     // ---------------------------------------------------------------- drawing helpers
 
+    // Placeholder-cover gradient, rebuilt only when its rect moves (a live pill redraws 60x/s).
+    private var artShader: LinearGradient? = null
+    private var artShaderKey = Float.NaN
+
     private fun drawArtwork(canvas: Canvas, a: LiveActivity, l: Float, t: Float, size: Float, radius: Float, alpha: Int) {
         val art = a.artwork
         if (art != null) { drawImage(canvas, art, l, t, size, radius, alpha); return }
-        fillPaint.shader = LinearGradient(l, t, l + size, t + size, NothingStyle.foreground, ColorUtils.blendARGB(NothingStyle.foreground, Color.BLACK, 0.6f), Shader.TileMode.CLAMP)
+        val key = l * 3.1f + t * 7.7f + size * 1.3f
+        var shader = artShader
+        if (shader == null || key != artShaderKey) {
+            shader = LinearGradient(
+                l, t, l + size, t + size, NothingStyle.foreground,
+                ColorUtils.blendARGB(NothingStyle.foreground, Color.BLACK, 0.6f), Shader.TileMode.CLAMP,
+            )
+            artShader = shader
+            artShaderKey = key
+        }
+        fillPaint.shader = shader
         fillPaint.alpha = alpha
         canvas.drawRoundRect(l, t, l + size, t + size, radius, radius, fillPaint)
         fillPaint.shader = null
@@ -1980,10 +2010,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         alignRight: Boolean = false, center: Boolean = false,
     ) {
         if (maxW <= 0f || s.isBlank()) return
-        val out = TextUtils.ellipsize(s.replace('\n', ' '), p, maxW, TextUtils.TruncateAt.END).toString()
+        // One line, shortened only when it really does not fit: ellipsize allocates, and this runs
+        // for every label on every frame of a live card.
+        var out: CharSequence = if (s.indexOf('\n') >= 0) s.replace('\n', ' ') else s
         p.color = withAlpha(color, alpha * Color.alpha(color) / 255)
-        val dx = if (alignRight && !center) x - p.measureText(out) else x
-        canvas.drawText(out, dx, y, p)
+        var width = p.measureText(out, 0, out.length)
+        if (width > maxW) {
+            out = TextUtils.ellipsize(out, p, maxW, TextUtils.TruncateAt.END)
+            width = p.measureText(out, 0, out.length)
+        }
+        val dx = if (alignRight && !center) x - width else x
+        canvas.drawText(out, 0, out.length, dx, y, p)
     }
 
     private fun withAlpha(color: Int, alpha: Int) = ColorUtils.setAlphaComponent(color, alpha.coerceIn(0, 255))

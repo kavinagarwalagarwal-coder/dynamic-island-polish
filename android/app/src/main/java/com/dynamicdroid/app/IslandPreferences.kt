@@ -33,11 +33,30 @@ data class IslandSettings(
     }
 }
 
-/** Device-local calibration, shared by the settings screen and both overlay hosts. */
+/**
+ * Device-local calibration, shared by the settings screen and both overlay hosts.
+ *
+ * Reads are cached in memory: the overlay asks for them on every render, every dwell and every
+ * incoming activity, and the unlock path must never parse the preference file on the main thread.
+ * Both writers live in this process, so the cache is the single source of truth once loaded.
+ */
 object IslandPreferences {
     private fun prefs(context: Context) = context.getSharedPreferences("island_fit", Context.MODE_PRIVATE)
 
-    fun read(context: Context): IslandFit {
+    @Volatile private var cachedFit: IslandFit? = null
+    @Volatile private var cachedSettings: IslandSettings? = null
+    @Volatile private var cachedTheme: IslandTheme? = null
+
+    /** Loads all three once, off the main thread (see [IslandOverlayService.onCreate]). */
+    fun warm(context: Context) {
+        read(context); readSettings(context); readTheme(context)
+    }
+
+    fun read(context: Context): IslandFit = cachedFit ?: synchronized(this) {
+        cachedFit ?: buildFit(context).also { cachedFit = it }
+    }
+
+    private fun buildFit(context: Context): IslandFit {
         val p = prefs(context)
         return IslandFit(p.getFloat("scale", 1f), p.getFloat("width", 1f),
             p.getFloat("x", 0f), p.getFloat("y", 0f), p.getBoolean("camera", true)).safe()
@@ -45,11 +64,16 @@ object IslandPreferences {
 
     fun save(context: Context, fit: IslandFit) {
         val f = fit.safe()
+        cachedFit = f
         prefs(context).edit().putFloat("scale", f.scale).putFloat("width", f.pillWidth)
             .putFloat("x", f.offsetX).putFloat("y", f.offsetY).putBoolean("camera", f.alignCamera).apply()
     }
 
-    fun readSettings(context: Context): IslandSettings {
+    fun readSettings(context: Context): IslandSettings = cachedSettings ?: synchronized(this) {
+        cachedSettings ?: buildSettings(context).also { cachedSettings = it }
+    }
+
+    private fun buildSettings(context: Context): IslandSettings {
         val p = prefs(context)
         return IslandSettings(
             overlayOn = p.getBoolean("settings_overlay", true),
@@ -64,6 +88,7 @@ object IslandPreferences {
     }
 
     fun saveSettings(context: Context, settings: IslandSettings) {
+        cachedSettings = settings
         prefs(context).edit()
             .putBoolean("settings_overlay", settings.overlayOn)
             .putBoolean("settings_haptics", settings.haptics)
@@ -76,7 +101,11 @@ object IslandPreferences {
             .apply()
     }
 
-    fun readTheme(context: Context): IslandTheme {
+    fun readTheme(context: Context): IslandTheme = cachedTheme ?: synchronized(this) {
+        cachedTheme ?: buildTheme(context).also { cachedTheme = it }
+    }
+
+    private fun buildTheme(context: Context): IslandTheme {
         val p = prefs(context)
         return IslandTheme(
             p.getBoolean("theme_on", false),
@@ -88,6 +117,7 @@ object IslandPreferences {
 
     fun saveTheme(context: Context, theme: IslandTheme) {
         val t = theme.safe()
+        cachedTheme = t
         prefs(context).edit().putBoolean("theme_on", t.enabled)
             .putInt("theme_accent", t.accent).putInt("theme_secondary", t.secondary)
             .putInt("theme_base", t.base).apply()

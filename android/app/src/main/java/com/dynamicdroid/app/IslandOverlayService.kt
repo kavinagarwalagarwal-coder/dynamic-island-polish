@@ -105,6 +105,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     // actually unlocked and the unlock animation has cleared.
 
     private var introArmed = false
+    private var screenOn = true
     private val playIntro = Runnable { island?.playIntro() }
     private val waitForUnlock = object : Runnable {
         override fun run() {
@@ -130,9 +131,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                     handler.removeCallbacks(playIntro)
                     introArmed = true
                     fullscreen = false
+                    screenOn = false
+                    watcher?.setScreenOn(false)
+                    syncKeyguardPolling()
                     island?.hideForIntro()
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    screenOn = true
+                    watcher?.setScreenOn(true)
+                    syncKeyguardPolling()
                     handler.removeCallbacks(waitForUnlock)
                     handler.post(waitForUnlock)
                     if (intent.action == Intent.ACTION_USER_PRESENT) {
@@ -172,22 +179,41 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         attachWindow()
         IslandBus.listener = this
         signals = SystemSignals(this, ::onActivity) { key -> onRemoved(key) }.also { it.start() }
-        handler.postDelayed(keyguardTick, 800)
+        // Settings are read on the hot paths (every render, dwell, activity); parse them once off
+        // the main thread so nothing on the unlock path ever touches disk.
+        Thread { IslandPreferences.warm(this) }.start()
     }
 
     private var signals: SystemSignals? = null
     private var lastLocked = false
+    private var keyguardPolling = false
 
     /** The keyguard has no "changed" broadcast: poll it so conceal/reveal follows the lock. */
     private val keyguardTick = object : Runnable {
         override fun run() {
+            if (!keyguardPolling) return
             val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
             if (locked != lastLocked) {
                 lastLocked = locked
                 render()
             }
-            handler.postDelayed(this, 700)
+            handler.postDelayed(this, KEYGUARD_POLL_MS)
         }
+    }
+
+    /**
+     * The poll only exists to notice the keyguard while something is on screen to conceal; an idle
+     * island (or a sleeping screen) has nothing to hide, so it must not wake the process at all.
+     * Every render() re-reads the lock state itself, so concealment is never stale.
+     */
+    private fun syncKeyguardPolling() {
+        val wanted = screenOn && (ongoing.isNotEmpty() || transient != null)
+        if (wanted == keyguardPolling) return
+        keyguardPolling = wanted
+        handler.removeCallbacks(keyguardTick)
+        if (!wanted) return
+        lastLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        handler.postDelayed(keyguardTick, KEYGUARD_POLL_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -345,6 +371,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         growWindow(view.windowSizeFor(a, p), absorb)
         view.show(a, p, absorb)
+        syncKeyguardPolling()
     }
 
     override fun onActivity(activity: LiveActivity) {
@@ -655,6 +682,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         private const val CHANNEL_ID = "dynamic_island"
         private const val NOTIFICATION_ID = 7104
         private const val EXPANDED_TIMEOUT_MS = 6_000L
+        private const val KEYGUARD_POLL_MS = 700L
         /** Volume and brightness bars clear in about 1.5 s. */
         private const val BAR_DWELL_MS = 1_500L
         /** Apple dwells ~3 s on an alert before collapsing back to compact. */
