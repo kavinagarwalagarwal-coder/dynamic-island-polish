@@ -19,6 +19,7 @@
     <string name="features_islands">ISLANDS</string>
     <string name="features_islands_note">Pick which system events get their own island.</string>
     <string name="feature_volume">Volume in the island</string>
+    <string name="feature_brightness">Brightness in the island</string>
     <string name="feature_volume_note">Volume keys show a level bar in the island instead of the system slider. Needs the camera-area overlay. If the system slider still appears after an update, turn Dynamic Droid off and on again in Accessibility settings.</string>
     <string name="feature_headphones">Headphones island</string>
     <string name="feature_headphones_note">Name and battery when Bluetooth headphones or a wearable connect. Asks for the Nearby devices permission.</string>

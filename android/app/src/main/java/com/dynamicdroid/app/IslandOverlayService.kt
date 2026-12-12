@@ -493,9 +493,11 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         // The top activity keeps the pill and the next one becomes the second card. Anything
         // beyond those two detaches into the circles left then right. A ping pushes every live
-        // activity out to the circles for its dwell.
-        val second = if (t == null && o != null &&
+        // activity out to the circles for its dwell. Auto-fetched cricket scores never become the
+        // second card: a second rounded island under the main one just clutters the screen.
+        val secondCandidate = if (t == null && o != null &&
             (p == Presentation.COMPACT || p == Presentation.EXPANDED)) ranked.getOrNull(1) else null
+        val second = if (secondCandidate?.key == CricketScores.KEY) null else secondCandidate
         val detached = when {
             p == Presentation.CIRCLE -> ranked.drop(2).take(IslandMotion.MAX_DETACHED).reversed()
             t == null && p == Presentation.COMPACT ->
@@ -542,6 +544,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         // Behaviour switches: the four live-activitiy kinds can be muted per category.
         // System pings are not switchable, and every default keeps them all on.
         if (!IslandPreferences.readSettings(this).allows(activity.mode)) return
+        if (activity.mode == IslandMode.VOLUME && !features.volume) return
+        if (activity.mode == IslandMode.BRIGHTNESS && !features.brightness) return
         if (activity.isTransient) {
             when {
                 transient?.key == activity.key -> {

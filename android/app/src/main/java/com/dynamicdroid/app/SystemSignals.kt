@@ -53,7 +53,7 @@ class SystemSignals(
     private val resolver = context.contentResolver
     private val audio = context.getSystemService(AudioManager::class.java)
 
-    private var lastVolume = -1
+    private val lastVolumes = intArrayOf(-1, -1, -1)
     private var lastBrightness = -1
     private var lastRinger = -1
     private var micOn = false
@@ -96,18 +96,26 @@ class SystemSignals(
 
     private fun readVolume() {
         val am = audio ?: return
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        // Keys land in Settings.System; read that first so a write is never missed, then fall
-        // back to the live stream (the two agree once AudioService applies the setting).
-        val setting = runCatching {
-            Settings.System.getInt(resolver, "volume_music", -1)
-        }.getOrDefault(-1)
-        val v = if (setting >= 0) setting else am.getStreamVolume(AudioManager.STREAM_MUSIC)
-        if (lastVolume < 0) { lastVolume = v; return }
-        if (v == lastVolume) return
-        lastVolume = v
-        val pct = Math.round(v * 100f / max)
-        post(ping("volume", IslandMode.VOLUME, "Volume", "$pct%", v / max.toFloat()))
+        // Volume keys may target the music, ring or system stream depending on what is active, so
+        // watch all three: a change in any of them shows the volume bar instead of missing it.
+        val streams = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING, AudioManager.STREAM_SYSTEM)
+        for (i in streams.indices) {
+            val stream = streams[i]
+            val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+            val settingKey = when (stream) {
+                AudioManager.STREAM_MUSIC -> "volume_music"
+                AudioManager.STREAM_RING -> "volume_ring"
+                else -> "volume_system"
+            }
+            val setting = runCatching { Settings.System.getInt(resolver, settingKey, -1) }.getOrDefault(-1)
+            val v = if (setting >= 0) setting else am.getStreamVolume(stream)
+            if (lastVolumes[i] < 0) { lastVolumes[i] = v; continue }
+            if (v == lastVolumes[i]) continue
+            lastVolumes[i] = v
+            val pct = Math.round(v * 100f / max)
+            post(ping("volume", IslandMode.VOLUME, "Volume", "$pct%", v / max.toFloat()))
+            return
+        }
     }
 
     private fun readBrightness() {

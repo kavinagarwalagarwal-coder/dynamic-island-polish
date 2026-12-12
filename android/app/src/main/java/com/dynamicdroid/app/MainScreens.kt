@@ -551,6 +551,7 @@ private fun MainActivity.FeaturesPage(flow: Flow) {
     SettingsCard(stringResource(R.string.group_sound), count(f.volume, f.ringer, f.ringerControls), flow.next(),
         checked = f.volume, onChecked = { setFeature("volume", it) }) {
         Note(stringResource(R.string.feature_volume_note), size = 13)
+        toggle(R.string.feature_brightness, "brightness", f.brightness)
         toggle(R.string.feature_ringer, "ringer", f.ringer, R.string.feature_ringer_note)
         toggle(R.string.feature_ringer_controls, "ringer_controls", f.ringerControls, R.string.feature_ringer_controls_note)
     }

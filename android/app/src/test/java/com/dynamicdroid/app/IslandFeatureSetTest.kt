@@ -7,7 +7,10 @@ import org.junit.Test
 class IslandFeatureSetTest {
     @Test fun everyKindShowsByDefault() {
         val features = IslandFeatureSet()
-        IslandMode.values().forEach { assertTrue("$it should show by default", features.shows(it)) }
+        IslandMode.values().forEach {
+            if (it == IslandMode.BRIGHTNESS) assertFalse("$it is off by default", features.shows(it))
+            else assertTrue("$it should show by default", features.shows(it))
+        }
     }
 
     @Test fun eachSwitchTurnsOffOnlyItsOwnKind() {
@@ -21,7 +24,7 @@ class IslandFeatureSetTest {
         )
         cases.forEach { (mode, features) ->
             assertFalse("$mode should be off", features.shows(mode))
-            IslandMode.values().filter { it != mode }.forEach { other ->
+            IslandMode.values().filter { it != mode && it != IslandMode.BRIGHTNESS }.forEach { other ->
                 assertTrue("$other should stay on when only $mode is off", features.shows(other))
             }
         }

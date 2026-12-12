@@ -24,6 +24,8 @@ enum class HapticGesture { TAP, HOLD, SWIPE, UP }
  */
 data class IslandFeatureSet(
     val volume: Boolean = true,
+    /** Volume and brightness bars on the island. Brightness is off by default: it fires on every auto-brightness step. */
+    val brightness: Boolean = false,
     val headphones: Boolean = true,
     val bluetoothLost: Boolean = true,
     val downloads: Boolean = true,
@@ -121,6 +123,7 @@ data class IslandFeatureSet(
         IslandMode.DOWNLOAD -> downloads
         IslandMode.ALARM -> alarms
         IslandMode.VOLUME -> volume
+        IslandMode.BRIGHTNESS -> brightness
         IslandMode.RINGER -> ringer
         IslandMode.DEVICE -> true
         IslandMode.EVENT -> true
@@ -158,6 +161,7 @@ object IslandFeatures {
             .getOrDefault(d.look)
         return IslandFeatureSet(
             volume = p.getBoolean("volume", d.volume),
+            brightness = p.getBoolean("brightness", d.brightness),
             headphones = p.getBoolean("headphones", d.headphones),
             bluetoothLost = p.getBoolean("bluetooth_lost", d.bluetoothLost),
             downloads = p.getBoolean("downloads", d.downloads),
