@@ -60,11 +60,11 @@ class TourAndLogoRenderTest {
                 canvas.save(); canvas.translate((i * size).toFloat(), 0f); logo.draw(canvas); canvas.restore()
             }
         }
-        // The final frame must contain the white pill and the red camera dot.
+        // The final frame must contain the white pill and the aqua camera dot.
         val pill = strip.getPixel(size * 7 + size * 20 / 100, size / 2)
         assertTrue("Logo pill missing", android.graphics.Color.red(pill) > 200)
         val dot = strip.getPixel(size * 7 + size * 38 / 100, size / 2)
-        assertTrue("Logo camera dot missing", android.graphics.Color.red(dot) > 200 && android.graphics.Color.green(dot) < 120)
+        assertEquals("Logo camera dot missing", NothingStyle.aqua, dot)
         save("tour-logo-frames", strip)
     }
 
