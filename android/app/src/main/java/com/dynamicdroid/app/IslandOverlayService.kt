@@ -49,6 +49,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var transient: LiveActivity? = null
     /** Debug builds only: the demo card that should open as a full card. */
     private var demoExpandKey: String? = null
+    /** A second card the user tapped: it keeps the pill until that activity ends. */
+    private var primaryOverride: String? = null
     private var presentation = Presentation.COMPACT
     private var foregroundPkg: String? = null
     /** Feature switches, cached: render() must not parse preferences on every frame. */
@@ -65,6 +67,18 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     /** Alerts queue instead of stacking: the second waits for the first's dwell. */
     private val transientQueue = ArrayDeque<LiveActivity>()
     private val clearTransient = Runnable { popTransient() }
+
+    /**
+     * Order for the pill and the second card: a call, then music, a timer, a download, then
+     * everything else. The second card takes the next activity in this order.
+     */
+    private fun activityRank(mode: IslandMode): Int = when (mode) {
+        IslandMode.CALL -> 0
+        IslandMode.MUSIC -> 1
+        IslandMode.TIMER -> 2
+        IslandMode.DOWNLOAD -> 3
+        else -> 4
+    }
 
     private fun dwellFor(a: LiveActivity): Long = when {
         // Hardware bars clear quickly like iOS; everything else uses the settings' dwell,
@@ -357,7 +371,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                     val secondIntent = Intent(intent).putExtra("mode", mode).putExtra("demo", mode)
                     val second = debug.getMethod("build", Intent::class.java, String::class.java)
                         .invoke(null, secondIntent, "demo-second-$mode") as LiveActivity
-                    handler.postDelayed({ island?.setSecondary(second) }, 900L)
+                    // Posted as a real activity: render() decides whether it takes the
+                    // second card or the pill.
+                    handler.postDelayed({ IslandBus.post(second) }, 900L)
                 }
             }
         }
@@ -451,7 +467,17 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         val t = transient
         val live = ongoing.values.filter { it.packageName != foregroundPkg }
-        val o = live.lastOrNull()
+        // Priority decides the pill and the second card. Equal ranks keep the newest first,
+        // as the arrival order did before. A tapped second card holds the pill until it ends.
+        val ranked = live.withIndex()
+            .sortedWith(compareBy({ activityRank(it.value.mode) }, { -it.index }))
+            .map { it.value }.toMutableList()
+        primaryOverride?.let { key ->
+            val chosen = ranked.firstOrNull { it.key == key }
+            if (chosen == null) primaryOverride = null
+            else { ranked.remove(chosen); ranked.add(0, chosen) }
+        }
+        val o = ranked.firstOrNull()
         val a = t ?: o
         val p = when {
             t != null -> when {
@@ -465,16 +491,19 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             o.key == demoExpandKey -> Presentation.EXPANDED
             else -> presentation
         }
-        // The newest activity keeps the pill; the next two detach left then right. Anything
-        // older stays queued and slides in when one of the three ends. A ping pushes every live
+        // The top activity keeps the pill and the next one becomes the second card. Anything
+        // beyond those two detaches into the circles left then right. A ping pushes every live
         // activity out to the circles for its dwell.
+        val second = if (t == null && o != null &&
+            (p == Presentation.COMPACT || p == Presentation.EXPANDED)) ranked.getOrNull(1) else null
         val detached = when {
-            p == Presentation.CIRCLE -> live.takeLast(IslandMotion.MAX_DETACHED).reversed()
+            p == Presentation.CIRCLE -> ranked.drop(2).take(IslandMotion.MAX_DETACHED).reversed()
             t == null && p == Presentation.COMPACT ->
-                live.dropLast(1).takeLast(IslandMotion.MAX_DETACHED).reversed()
+                ranked.drop(2).take(IslandMotion.MAX_DETACHED).reversed()
             else -> emptyList()
         }
         view.setDetached(detached)
+        if (view.secondary?.key != second?.key) view.setSecondary(second)
         // Calls stay visible even over fullscreen video; everything else steps aside. The
         // island also hides behind the keyguard instead of leaving a black pill on the lock screen.
         val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
@@ -552,6 +581,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     override fun onSwap(activity: LiveActivity) {
         val moved = ongoing.remove(activity.key) ?: return
         ongoing[activity.key] = moved
+        primaryOverride = null
         presentation = Presentation.COMPACT
         render()
     }
@@ -658,6 +688,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         render()
     }
 
+    /** Tap on the second card: that activity takes the pill and opens as its full card. */
+    override fun onSecondaryExpand(activity: LiveActivity) {
+        if (ongoing[activity.key] == null) return
+        primaryOverride = activity.key
+        timerPeek = false
+        presentation = Presentation.EXPANDED
+        render()
+    }
+
     /** Horizontal swipe: the next detached activity becomes the pill. */
     override fun onCycle() {
         if (ongoing.size < 2) return
@@ -666,6 +705,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         ongoing.clear()
         ongoing[primary.key] = primary.value
         entries.dropLast(1).forEach { ongoing[it.key] = it.value }
+        primaryOverride = null
         presentation = Presentation.COMPACT
         render()
     }
