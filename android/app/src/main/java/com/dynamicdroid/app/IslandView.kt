@@ -2473,6 +2473,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** A detached circle: tap swaps it into the pill, long-press opens its app. */
     private var circleDown: LiveActivity? = null
+    /** A touch that started on the second card: it only ever counts as a tap. */
+    private var cardDown = false
     private var circleLongFired = false
     private val circleLongPress = Runnable {
         val a = circleDown ?: return@Runnable
@@ -2501,6 +2503,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         postDelayed(circleLongPress, LONG_PRESS_MS)
                         return true
                     }
+                }
+                // The second card sits below the pill, outside the pill's gesture inset.
+                if (secondary != null && secondaryS.value > 0.5f && secondaryRect.contains(e.x, e.y)) {
+                    cardDown = true
+                    tracking = true
+                    dragging = false
+                    longFired = false
+                    downX = e.x
+                    downY = e.y
+                    callbacks?.onInteraction()
+                    return true
                 }
                 hit.set(rect)
                 // Gesture inset: the pill itself sits inside SystemUI's status-bar pull-down zone,
@@ -2534,6 +2547,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (cardDown) return true
                 if (!tracking) return false
                 val dx = e.x - downX
                 val dy = e.y - downY
@@ -2574,6 +2588,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         callbacks?.onSwap(circle)
                     }
                     circleLongFired = false
+                    return true
+                }
+                if (cardDown) {
+                    cardDown = false
+                    finishTouch()
+                    onTapUp(e.x, e.y)
                     return true
                 }
                 if (!tracking) return false
@@ -2630,6 +2650,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                cardDown = false
                 if (circleDown != null) {
                     circleDown = null
                     circleLongFired = false
