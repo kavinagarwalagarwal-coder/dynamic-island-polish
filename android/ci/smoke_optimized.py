@@ -114,6 +114,7 @@ def main():
     assert adb("shell", "pidof", PACKAGE).strip(), "Optimized app stopped on the Home page"
     adb("shell", "pm", "grant", "com.dynamicdroid.fixture", "android.permission.POST_NOTIFICATIONS")
     adb("shell", "appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", "allow")
+    adb("shell", "appops", "set", PACKAGE, "android:get_usage_stats", "allow")
     adb("shell", "cmd", "notification", "allow_listener", PACKAGE + "/" + CODE + ".IslandNotificationListener")
     adb("shell", "settings", "put", "secure", "enabled_accessibility_services", PACKAGE + "/" + CODE + ".IslandAccessibilityService")
     adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
