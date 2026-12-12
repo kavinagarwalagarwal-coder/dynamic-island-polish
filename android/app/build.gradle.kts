@@ -84,7 +84,7 @@ android {
             // Installable build: the permanent key when CI has it, else this machine's debug key.
             signingConfig = signingConfigs.getByName(if (sharedKeystore != null) "shared" else "debug")
             matchingFallbacks += listOf("release")
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
         }
     }
 

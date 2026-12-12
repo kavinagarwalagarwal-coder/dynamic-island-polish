@@ -606,9 +606,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (features.hideForMedia && (pkg in MEDIA_PACKAGES || previous in MEDIA_PACKAGES)) {
             render()
         }
-        val o = ongoing.values.lastOrNull() ?: return
-        android.util.Log.d("IslandHandoff", "foreground $previous -> $pkg source=${o.packageName} " +
+        val o = ongoing.values.lastOrNull()
+        android.util.Log.d("IslandHandoff", "foreground $previous -> $pkg source=${o?.packageName} " +
             "home=unknown unlocked=${getSystemService(PowerManager::class.java)?.isInteractive == true && getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false}")
+        if (o == null) return
         if (previous == o.packageName && pkg != o.packageName && transient == null) {
             // Swiped away from the app: fly it into the island.
             presentation = Presentation.COMPACT
