@@ -532,6 +532,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 handler.postDelayed(autoCollapse, delay)
             }
         }
+        if (absorb) android.util.Log.i("IslandHandoff", "Native return started")
         growWindow(view.windowSizeFor(a, p), absorb)
         view.show(a, p, absorb)
         syncKeyguardPolling()
@@ -606,6 +607,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             render()
         }
         val o = ongoing.values.lastOrNull() ?: return
+        android.util.Log.d("IslandHandoff", "foreground $previous -> $pkg source=${o.packageName} " +
+            "home=unknown unlocked=${getSystemService(PowerManager::class.java)?.isInteractive == true && getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false}")
         if (previous == o.packageName && pkg != o.packageName && transient == null) {
             // Swiped away from the app: fly it into the island.
             presentation = Presentation.COMPACT
