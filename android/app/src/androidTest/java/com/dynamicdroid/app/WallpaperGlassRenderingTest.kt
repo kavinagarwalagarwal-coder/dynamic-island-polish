@@ -87,7 +87,10 @@ class WallpaperGlassRenderingTest {
             val area = Rect()
             scenario.onActivity { activity ->
                 val view = find(activity.window.decorView)!!
-                assertTrue("Glass effect rebuilt on animation frames", glass(view).effectBuilds - motionEffects <= 2)
+                // The lens follows the morph at a bounded 32 ms refresh, so one second of
+                // motion may rebuild it ~30 times; a per-frame rebuild at 60 fps would be 60.
+                assertTrue("Glass effect rebuilt faster than the bounded lens refresh",
+                    glass(view).effectBuilds - motionEffects <= 34)
                 assertTrue("Wallpaper re-recorded on animation frames", glass(view).recordings - motionRecordings <= 2)
                 val location = IntArray(2); view.getLocationOnScreen(location)
                 val rect = IslandView::class.java.getDeclaredField("rect").apply { isAccessible = true }.get(view) as RectF

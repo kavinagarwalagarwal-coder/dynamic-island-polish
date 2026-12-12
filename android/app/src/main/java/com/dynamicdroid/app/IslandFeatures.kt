@@ -129,6 +129,8 @@ data class IslandFeatureSet(
         IslandMode.HOME -> homeCard
         IslandMode.LIVE -> liveUpdates
         IslandMode.RECORDING -> recording
+        // Merged ping and privacy modes have no switch in main's screen yet.
+        else -> true
     }
 
     fun safe() = copy(compactHeightDp = compactHeightDp.coerceIn(MIN_COMPACT_DP, MAX_COMPACT_DP))

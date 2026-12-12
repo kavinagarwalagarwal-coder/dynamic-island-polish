@@ -46,6 +46,11 @@ class Spring(
         velocity = 0f
     }
 
+    /** Carry a gesture's velocity into the spring so motion never stops dead on release. */
+    fun carry(velocityIn: Float) {
+        velocity = velocityIn
+    }
+
     /** Flick the spring without moving its target (used for liquid settle wobble). */
     fun fling(v: Float) { velocity += v }
 

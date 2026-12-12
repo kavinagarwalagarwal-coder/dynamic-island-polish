@@ -9,7 +9,7 @@ import android.os.SystemClock
 
 enum class IslandMode {
     MUSIC, CALL, TIMER, NAVIGATION, CHARGING, MESSAGE, VOLUME, DEVICE, DOWNLOAD, ALARM, RINGER,
-    /** A short system notice: Wi-Fi, low battery, unplugged, airplane mode, USB, alarm set, paid… */
+    /** A short system notice: Wi-Fi, low battery, unplugged, airplane mode, USB, alarm set, paid. */
     EVENT,
     /** The flashlight is on. */
     TORCH,
@@ -17,13 +17,39 @@ enum class IslandMode {
     SLEEP,
     /** Tapping the resting pill: the time, date and battery, with quick buttons. */
     HOME,
-    /**
-     * An app's live trip, order, score or flight (Android 16 Live Updates and similar ongoing
-     * notifications), and the hotspot: the Android side of the iPhone's Live Activities.
-     */
+    /** An app's live trip, order, score or flight, and the hotspot. */
     LIVE,
     /** Screen or voice recording in progress. */
     RECORDING,
+    // From the polished island branch: one-glyph pings, hardware keys and privacy dots.
+    FACE_ID, AIRPODS, AIRDROP, HOTSPOT, CONNECT, SILENT, UNLOCK, BRIGHTNESS,
+    CAMERA, MICROPHONE, LOW_BATTERY, FACE_FAIL, WATCH, CAR, STANDBY, CAST,
+    /** An app actively recording audio (Voice Memos analogue): a live activity, not a ping. */
+    VOICE_MEMO,
+}
+
+/** Presentation classification for the merged island, kept pure so the JVM harness can check it. */
+object IslandScenarios {
+    fun isPing(mode: IslandMode): Boolean = mode == IslandMode.FACE_ID ||
+        mode == IslandMode.AIRPODS || mode == IslandMode.AIRDROP ||
+        mode == IslandMode.HOTSPOT || mode == IslandMode.CONNECT || mode == IslandMode.SILENT ||
+        mode == IslandMode.UNLOCK || mode == IslandMode.CAMERA ||
+        mode == IslandMode.MICROPHONE || mode == IslandMode.LOW_BATTERY ||
+        mode == IslandMode.FACE_FAIL || mode == IslandMode.WATCH || mode == IslandMode.CAR ||
+        mode == IslandMode.STANDBY || mode == IslandMode.CAST
+
+    fun isBar(mode: IslandMode): Boolean =
+        mode == IslandMode.VOLUME || mode == IslandMode.BRIGHTNESS
+
+    fun isAlert(mode: IslandMode): Boolean = mode == IslandMode.RECORDING ||
+        mode == IslandMode.HOTSPOT || mode == IslandMode.AIRDROP || mode == IslandMode.FACE_ID ||
+        mode == IslandMode.FACE_FAIL || mode == IslandMode.LOW_BATTERY
+
+    fun isTransient(mode: IslandMode): Boolean = mode == IslandMode.MESSAGE ||
+        mode == IslandMode.CHARGING || isPing(mode) || isBar(mode)
+
+    fun isCapture(mode: IslandMode): Boolean =
+        mode == IslandMode.RECORDING || mode == IslandMode.VOICE_MEMO
 }
 
 /** The little picture an event island shows. */
@@ -33,7 +59,7 @@ enum class Glyph { WIFI, WIFI_OFF, BATTERY_LOW, UNPLUGGED, PLANE, USB, UNLOCK, B
 /** What the ringer switch or Do Not Disturb just changed to. */
 enum class RingerState { RING, VIBRATE, SILENT, DND_ON, DND_OFF }
 
-/** Incoming rings, Calling… while an outgoing call connects, Active once the call timer runs. */
+/** Incoming rings, Calling while an outgoing call connects, Active once the call timer runs. */
 enum class CallState { INCOMING, CALLING, ACTIVE }
 
 data class IslandAction(val label: String, val intent: PendingIntent)
@@ -85,14 +111,24 @@ data class LiveActivity(
     val alarmAt: Long? = null,
     /** A third line: a navigation step's ETA and distance, a live update's sub text. */
     val detail: String = "",
-    /** The few characters the small island shows for a live update ("5 min", "2–1"). */
+    /** The few characters the small island shows for a live update ("5 min", "2-1"). */
     val shortText: String? = null,
     /** A two-team match: drawn as a sports scoreboard, one team each side of the camera. */
     val scoreboard: Scoreboard? = null,
+    /** 0..1 fill for the volume/brightness bar and the recording level meter. */
+    val level: Float = 0f,
+    /** Battery charge for the charging card, straight from BatteryManager. */
+    val batteryPercent: Int? = null,
+    /** Platform time-to-full in minutes, null when the platform cannot estimate it. */
+    val chargeMinutes: Int? = null,
 ) {
+    val isPing: Boolean get() = IslandScenarios.isPing(mode)
+    val isBar: Boolean get() = IslandScenarios.isBar(mode)
+    val isAlert: Boolean get() = IslandScenarios.isAlert(mode)
+
     val isTransient: Boolean get() = mode == IslandMode.MESSAGE || mode == IslandMode.CHARGING ||
         mode == IslandMode.VOLUME || mode == IslandMode.DEVICE || mode == IslandMode.RINGER ||
-        mode == IslandMode.EVENT || mode == IslandMode.HOME
+        mode == IslandMode.EVENT || mode == IslandMode.HOME || isPing || isBar
 
     fun livePositionMs(now: Long = SystemClock.elapsedRealtime()): Long {
         val p = if (isPlaying) positionMs + ((now - positionUpdatedAt) * playbackSpeed).toLong() else positionMs
@@ -112,6 +148,18 @@ fun formatDuration(ms: Long): String {
     val s = total % 60
     return if (h > 0) "$h:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
     else "$m:${s.toString().padStart(2, '0')}"
+}
+
+/**
+ * The selected remote audio or cast route, as Android's MediaRouter reports it. Null means
+ * playback is local, which is every state the emulator can reach; the music card only draws
+ * a route row when a remote route genuinely exists.
+ */
+object MediaRoutes {
+    @Volatile var remoteAudio: String? = null
+    @Volatile var remoteDisplay: String? = null
+
+    val any: String? get() = remoteAudio ?: remoteDisplay
 }
 
 /**
@@ -136,7 +184,7 @@ object IslandBus {
     var listener: Listener? = null
         set(value) {
             field = value
-            value?.let { l -> ongoing.values.toList().forEach(l::onActivity) }
+            value?.let { l -> ongoing.values.lastOrNull()?.let(l::onActivity) }
         }
 
     /** Set by the overlay service; told when notification access connects or drops. */
@@ -147,18 +195,37 @@ object IslandBus {
     /** Set by the notification listener; returns true when a media session handled it. */
     var mediaControl: ((command: String, positionMs: Long?) -> Boolean)? = null
 
+    /**
+     * Debug probe: logs the overlay's own AccessibilityNodeInfo, the exact data TalkBack reads.
+     * uiautomator's dump does not include overlay windows on this image, so this is the check.
+     */
+    var probe: (() -> Unit)? = null
+
     fun post(activity: LiveActivity) = main.post {
-        if (!activity.isTransient) {
-            ongoing[activity.key] = activity
+        if (activity.key !in muted) {
+            if (!activity.isTransient) {
+                ongoing.remove(activity.key)
+                ongoing[activity.key] = activity
+            }
+            listener?.onActivity(activity)
+            if (activity.mode == IslandMode.MUSIC) MusicCenter.fromIsland(activity)
         }
-        listener?.onActivity(activity)
-        if (activity.mode == IslandMode.MUSIC) MusicCenter.fromIsland(activity)
     }
 
     fun remove(key: String) = main.post {
         ongoing.remove(key)
+        muted.remove(key)
         listener?.onRemoved(key)
         MusicCenter.removedFromIsland(key)
+    }
+
+    /** Swiped away on the island: ignore further updates until the notification is removed. */
+    private val muted = HashSet<String>()
+
+    fun forget(key: String) = main.post {
+        ongoing.remove(key)
+        muted.add(key)
+        listener?.onRemoved(key)
     }
 
     fun latestOngoing(): LiveActivity? = ongoing.values.lastOrNull()
