@@ -612,7 +612,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (previous == o.packageName && pkg != o.packageName && transient == null) {
             // Swiped away from the app: fly it into the island.
             presentation = Presentation.COMPACT
-            render(absorb = island?.activity == null &&
+            render(absorb = (island?.activity?.key != o.key) &&
                 getSystemService(PowerManager::class.java)?.isInteractive == true &&
                 getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false)
         } else if (pkg == o.packageName || previous == o.packageName) {
