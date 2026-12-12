@@ -979,7 +979,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (wallpaperSkin.style.enabled && wallpaperSkin.image != null && absorb < 0.06f) {
             wallpaperStage.set(0f, 0f, width / fit.scale, max(baseTop + dp(320f), rect.bottom))
             val renderer = if (LiveScreenFrames.isActive && liveScreenSkin.image != null) liveScreenSkin else wallpaperSkin
-            liquidGlass.draw(canvas, wallpaperStage, rect, r, bodyAlpha, renderer)
+            liquidGlass.draw(canvas, wallpaperStage, rect, r, bodyAlpha, renderer,
+                resizing = shapeSprings.any { !it.isAtRest } || !pressS.isAtRest ||
+                    !stretchS.isAtRest || !introS.isAtRest || !concealS.isAtRest)
         }
 
         val ea = expandedA.value.coerceIn(0f, 1f)

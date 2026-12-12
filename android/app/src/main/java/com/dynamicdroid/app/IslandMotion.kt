@@ -81,6 +81,8 @@ object IslandMotion {
     const val CONTENT_IN_MS = 150f
 
     /** Legacy neutral stiffness, still used between gestures and after the intro. */
+    const val DROP_K = 170f
+    const val DROP_DAMPING_RATIO = 0.64f
     const val SHAPE_K = 224f
     // Measured 3.3% overshoot at 0.76/0.80; iOS lands near 5%, so the shell is slightly
     // more energetic on the way out (frames: docs/motion-measurements.md).
@@ -92,6 +94,14 @@ object IslandMotion {
     // Content fades in on a softer spring and out faster.
     const val CONTENT_IN_K = 320f
     const val CONTENT_OUT_K = 640f
+
+    const val WATER_WOBBLE_K = 220f
+    const val WATER_WOBBLE_DAMPING = 0.38f
+
+    /** Speed-driven surface tension, not a second animation kicked after the island lands. */
+    fun waterWobble(widthSpeed: Float, heightSpeed: Float, width: Float, height: Float, strength: Float): Float =
+        ((heightSpeed / height.coerceAtLeast(1f) - widthSpeed / width.coerceAtLeast(1f)) * 0.008f * strength)
+            .coerceIn(-0.045f, 0.045f)
 
     fun dampingRatio(stiffness: Float, damping: Float): Float =
         damping / (2f * sqrt(stiffness))
