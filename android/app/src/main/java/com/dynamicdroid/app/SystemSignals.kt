@@ -55,6 +55,7 @@ class SystemSignals(
 
     private val lastVolumes = intArrayOf(-1, -1, -1)
     private var lastBrightness = -1
+    private var volumeReceiverRegistered = false
     private var lastRinger = -1
     private var micOn = false
     private var cameraOn = false
@@ -94,6 +95,17 @@ class SystemSignals(
         }
     }
 
+    // Fallback for devices where the settings ContentObserver is not notified on volume changes.
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != "android.media.VOLUME_CHANGED_ACTION") return
+            val stream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+            val value = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
+            if (stream < 0 || value < 0) return
+            notifyVolume(stream, value)
+        }
+    }
+
     private fun readVolume() {
         val am = audio ?: return
         // Volume keys may target the music, ring or system stream depending on what is active, so
@@ -119,6 +131,13 @@ class SystemSignals(
     }
 
     private fun readBrightness() {
+        // Under adaptive brightness the OS changes the level constantly; showing the bar for
+        // every step is noisy, so only show it for manual brightness changes.
+        val mode = runCatching {
+            Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+        }.getOrDefault(Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+        if (mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) return
         val v = runCatching {
             Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
         }.getOrDefault(-1)
@@ -128,6 +147,27 @@ class SystemSignals(
         lastBrightness = v
         val level = (v / 255f).coerceIn(0f, 1f)
         post(ping("brightness", IslandMode.BRIGHTNESS, "Brightness", "${Math.round(level * 100)}%", level))
+    }
+
+    /**
+     * Pushes a volume bar for an arbitrary stream. Used by the accessibility key handler and the
+     * VOLUME_CHANGED broadcast fallback so the island follows a key press even when the settings
+     * observer is not notified.
+     */
+    fun notifyVolume(stream: Int, value: Int? = null) {
+        val am = audio ?: return
+        if (!IslandFeatures.read(context).volume) return
+        val max = runCatching { am.getStreamMaxVolume(stream) }.getOrDefault(0).coerceAtLeast(1)
+        val v = value ?: runCatching { am.getStreamVolume(stream) }.getOrDefault(0)
+        val idx = when (stream) {
+            AudioManager.STREAM_MUSIC -> 0
+            AudioManager.STREAM_RING -> 1
+            AudioManager.STREAM_SYSTEM -> 2
+            else -> -1
+        }
+        if (idx >= 0) lastVolumes[idx] = v
+        val pct = Math.round(v * 100f / max)
+        post(ping("volume", IslandMode.VOLUME, "Volume", "$pct%", v / max.toFloat()))
     }
 
     // ------------------------------------------------------------ receivers
@@ -410,6 +450,16 @@ class SystemSignals(
         readBrightness()
         lastRinger = audio?.ringerMode ?: -1
         resolver.registerContentObserver(Settings.System.CONTENT_URI, true, settingsObserver)
+        if (!volumeReceiverRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    context, volumeReceiver,
+                    IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+                    ContextCompat.RECEIVER_EXPORTED,
+                )
+                volumeReceiverRegistered = true
+            }
+        }
         ContextCompat.registerReceiver(
             context, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
             ContextCompat.RECEIVER_EXPORTED,
@@ -440,6 +490,10 @@ class SystemSignals(
 
     fun stop() {
         resolver.unregisterContentObserver(settingsObserver)
+        if (volumeReceiverRegistered) {
+            runCatching { context.unregisterReceiver(volumeReceiver) }
+            volumeReceiverRegistered = false
+        }
         runCatching { context.unregisterReceiver(batteryReceiver) }
         runCatching { context.unregisterReceiver(ringerReceiver) }
         runCatching { context.unregisterReceiver(bluetoothReceiver) }

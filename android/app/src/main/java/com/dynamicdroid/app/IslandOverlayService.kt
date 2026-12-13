@@ -266,12 +266,28 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         attachWindow()
         IslandBus.listener = this
         signals = SystemSignals(this, ::onActivity) { key -> onRemoved(key) }.also { it.start() }
+        IslandAccessibilityService.onVolumeKey = { up -> handleVolumeKey(up) }
         // Settings are read on the hot paths (every render, dwell, activity); parse them once off
         // the main thread so nothing on the unlock path ever touches disk.
         Thread { IslandPreferences.warm(this) }.start()
     }
 
     private var signals: SystemSignals? = null
+
+    private fun handleVolumeKey(up: Boolean): Boolean {
+        if (!features.volume) return false
+        val am = getSystemService(AudioManager::class.java) ?: return false
+        val stream = when {
+            am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION ->
+                AudioManager.STREAM_VOICE_CALL
+            am.isMusicActive -> AudioManager.STREAM_MUSIC
+            else -> AudioManager.STREAM_RING
+        }
+        val direction = if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        am.adjustStreamVolume(stream, direction, 0)
+        signals?.notifyVolume(stream)
+        return true
+    }
     private var lastLocked = false
     private var keyguardPolling = false
 
@@ -849,6 +865,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (IslandBus.listener === this) IslandBus.listener = null
         IslandBus.probe = null
         IslandAccessibilityService.onChanged = null
+        IslandAccessibilityService.onVolumeKey = null
         watcher?.stop()
         handler.removeCallbacksAndMessages(null)
         detachWindow()
