@@ -530,6 +530,7 @@ private fun MainActivity.FeaturesPage(flow: Flow) {
     }
     SettingsCard(stringResource(R.string.cricket_scores), stringResource(R.string.cricket_scores_note), flow.next(),
         checked = f.cricketScores, onChecked = { setFeature("cricket_scores", it) }) {
+        toggle(R.string.feature_cricket_pill, "cricket_pill", f.cricketPill, R.string.feature_cricket_pill_note)
         if (f.cricketScores) {
             ActionButton(stringResource(R.string.cricket_refresh), enabled = !cricketLoading) { cricketRefresh++ }
             if (cricketLoading) Note(stringResource(R.string.cricket_loading), size = 13)
@@ -732,6 +733,7 @@ private fun MainActivity.MorePage(flow: Flow) {
         stringResource(R.string.guide_progress, SetupPlan.doneCount(state, sdk), SetupPlan.steps(sdk).size), flow.next(),
         startOpen = !SetupPlan.ready(state, sdk)) { SetupGuideCard() }
     SettingsCard(stringResource(R.string.more_behaviour), stringResource(R.string.feature_hide_media_note), flow.next()) {
+        toggle(R.string.feature_cricket_pill, "cricket_pill", f.cricketPill, R.string.feature_cricket_pill_note)
         toggle(R.string.feature_hide_media, "hide_for_media", f.hideForMedia)
         toggle(R.string.feature_landscape, "landscape_see_through", f.landscapeSeeThrough, R.string.feature_landscape_note)
         toggle(R.string.feature_lock, "lock_screen", f.lockScreen, R.string.feature_lock_note)

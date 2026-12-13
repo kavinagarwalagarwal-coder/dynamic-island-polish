@@ -259,7 +259,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         watcher = ForegroundWatcher(this, ::onForegroundChanged)
         devices = DeviceMonitor(this, ::onActivity).also { it.start() }
         events = SystemEvents(this, ::onActivity, ::onRemoved).also { it.start() }
-        if (features.autoCricket) {
+        if (features.autoCricket && features.cricketPill) {
             cricket = CricketScoreFeed(this, ::onActivity, ::onRemoved).also { it.start() }
         }
         IslandAccessibilityService.onChanged = { handler.post { reattach() } }
@@ -357,9 +357,11 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             island?.applyFeatures(features)
             devices?.stop(); devices?.start()
             events?.refresh()
+            // The cricket switch is absolute: off stops the download and clears the pill now.
             cricket?.stop()
             cricket = null
-            if (features.autoCricket) {
+            if (!features.cricketPill) IslandBus.remove(CricketScores.KEY)
+            else if (features.autoCricket) {
                 cricket = CricketScoreFeed(this, ::onActivity, ::onRemoved).also { it.start() }
             }
             render()
@@ -560,6 +562,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         // Behaviour switches: the four live-activitiy kinds can be muted per category.
         // System pings are not switchable, and every default keeps them all on.
         if (!IslandPreferences.readSettings(this).allows(activity.mode)) return
+        // A late score post from a stopped feed must never bring the cricket pill back.
+        if (!features.cricketPill && activity.key == CricketScores.KEY) return
         if (activity.mode == IslandMode.VOLUME && !features.volume) return
         if (activity.mode == IslandMode.BRIGHTNESS && !features.brightness) return
         if (activity.isTransient) {

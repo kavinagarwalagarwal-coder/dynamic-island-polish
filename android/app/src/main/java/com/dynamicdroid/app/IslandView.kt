@@ -381,10 +381,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val medium = NothingStyle.mono
-    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(16f) }
-    private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(14f) }
-    private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(11.5f) }
-    private val bigPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(26f) }
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(18f) }
+    private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(15f) }
+    private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(12f) }
+    private val bigPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(28f) }
     private val letterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
     }
@@ -762,32 +762,31 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 dp(
                     when {
                         visibleActions(a).size >= 2 -> IslandMotion.EXPANDED_CALL_HEIGHT_DP
-                        visibleActions(a).isNotEmpty() -> 108f
-                        else -> 88f
+                        visibleActions(a).isNotEmpty() -> 132f
+                        else -> 112f
                     },
                 ),
                 r,
                 screenCenter(),
             )
-            IslandMode.MESSAGE -> Spec(w, dp(if (visibleActions(a).isEmpty()) 84f else 128f), r, screenCenter())
+            IslandMode.MESSAGE -> Spec(w, dp(if (visibleActions(a).isEmpty()) 100f else 148f), r, screenCenter())
             IslandMode.CHARGING -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
-            // 84 dp is the peek (digits + ring only); with actions the island grows to a
-            // three-button card, still inside Apple's 84-160 band.
+            // The peek is digits + ring only; with actions the island grows to a three-button card.
             IslandMode.TIMER -> Spec(
                 w,
-                dp(if (visibleActions(a).isEmpty()) 84f else IslandMotion.EXPANDED_TALL_HEIGHT_DP),
+                dp(if (visibleActions(a).isEmpty()) 104f else IslandMotion.EXPANDED_TALL_HEIGHT_DP),
                 r,
                 screenCenter(),
             )
             // Capture cards carry a clock plus an optional stop button, so they need the taller band.
             IslandMode.RECORDING, IslandMode.VOICE_MEMO ->
-                Spec(w, dp(if (visibleActions(a).isEmpty()) 96f else 132f), r, screenCenter())
+                Spec(w, dp(if (visibleActions(a).isEmpty()) 112f else 152f), r, screenCenter())
             // System cards: two text rows and one bar; the scorecard and home card need more room.
-            IslandMode.LIVE -> Spec(w, dp(if (a.scoreboard != null) 120f else 104f), r, screenCenter())
-            IslandMode.HOME -> Spec(w, dp(104f), r, screenCenter())
-            IslandMode.DOWNLOAD -> Spec(w, dp(96f), r, screenCenter())
+            IslandMode.LIVE -> Spec(w, dp(if (a.scoreboard != null) 148f else 124f), r, screenCenter())
+            IslandMode.HOME -> Spec(w, dp(124f), r, screenCenter())
+            IslandMode.DOWNLOAD -> Spec(w, dp(120f), r, screenCenter())
             IslandMode.DEVICE, IslandMode.ALARM, IslandMode.RINGER, IslandMode.EVENT,
-            IslandMode.TORCH, IslandMode.SLEEP -> Spec(w, dp(88f), r, screenCenter())
+            IslandMode.TORCH, IslandMode.SLEEP -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
             else -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
         }
     }
@@ -1226,21 +1225,21 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val cx = rect.centerX()
         val top = rect.bottom + dp(8f) * s
         secondaryRect.set(cx - w / 2f, top, cx + w / 2f, top + h * s)
-        val r = min(dp(24f), h / 2f)
+        val r = min(dp(26f), h / 2f)
         shapePaint.color = baseColor
         shapePaint.alpha = bodyAlpha
         canvas.drawRoundRect(secondaryRect, r, r, shapePaint)
         if (s < 0.6f) return
         val alpha = (((s - 0.6f) / 0.4f) * 255).toInt().coerceAtMost(bodyAlpha)
-        val pad = dp(16f)
+        val pad = dp(18f)
         val l = secondaryRect.left + pad
         val rr = secondaryRect.right - pad
         val cy = secondaryRect.centerY()
-        drawModeIcon(canvas, a, l + dp(10f), cy, dp(11f), alpha)
-        val tx = l + dp(30f)
-        text(canvas, a.title, tx, cy - dp(2f), rr - tx, titlePaint, NothingStyle.foreground, alpha)
+        drawModeIcon(canvas, a, l + dp(11f), cy, dp(12f), alpha)
+        val tx = l + dp(34f)
+        text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, NothingStyle.foreground, alpha)
         val detail = a.subtitle.ifBlank { a.appLabel }
-        text(canvas, detail, tx, cy + dp(14f), rr - tx, smallPaint, GREY, alpha)
+        text(canvas, detail, tx, cy + dp(16f), rr - tx, smallPaint, GREY, alpha)
     }
 
     private class MinimalCircle(var activity: LiveActivity?, var cx: Float, var cy: Float, var radius: Float)
@@ -1601,51 +1600,51 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val top = rect.top + dp(14f)
+        val top = rect.top + dp(16f)
         when (a.mode) {
             IslandMode.DEVICE -> {
                 val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
-                val tx = l + dp(44f)
-                text(canvas, a.title, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
-                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(13f), it, alpha) }
+                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
+                val tx = l + dp(52f)
+                text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(15f), it, alpha) }
             }
             IslandMode.DOWNLOAD -> {
-                text(canvas, a.title, l, top + dp(20f), rr - l - dp(54f), titlePaint, Color.WHITE, alpha)
+                text(canvas, a.title, l, top + dp(26f), rr - l - dp(58f), titlePaint, Color.WHITE, alpha)
                 val p = a.progress ?: 0f
-                text(canvas, "${(p * 100).toInt()}%", rr, top + dp(20f), dp(50f), titlePaint, Color.WHITE, alpha, alignRight = true)
-                text(canvas, a.subtitle.ifBlank { a.appLabel }, l, top + dp(40f), rr - l, bodyPaint, GREY, alpha)
-                drawCardBar(canvas, l, rr, rect.bottom - dp(16f), p, alpha)
+                text(canvas, "${(p * 100).toInt()}%", rr, top + dp(26f), dp(54f), titlePaint, Color.WHITE, alpha, alignRight = true)
+                text(canvas, a.subtitle.ifBlank { a.appLabel }, l, top + dp(50f), rr - l, bodyPaint, GREY, alpha)
+                drawCardBar(canvas, l, rr, rect.bottom - dp(18f), p, alpha)
             }
             IslandMode.ALARM -> {
                 val time = a.title.substringBefore(" —").substringBefore(" –").ifBlank { a.subtitle }
-                text(canvas, "Alarm", l, top + dp(16f), dp(60f), smallPaint, GREY, alpha)
-                text(canvas, time, l, top + dp(42f), rr - l, bigPaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { "Ringing" }, l, top + dp(60f), rr - l, bodyPaint, GREY, alpha)
-                drawModeIcon(canvas, a, rr - dp(14f), top + dp(16f), dp(14f), alpha)
+                text(canvas, "Alarm", l, top + dp(18f), dp(60f), smallPaint, GREY, alpha)
+                text(canvas, time, l, top + dp(50f), rr - l, bigPaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { "Ringing" }, l, top + dp(72f), rr - l, bodyPaint, GREY, alpha)
+                drawModeIcon(canvas, a, rr - dp(16f), top + dp(18f), dp(16f), alpha)
             }
             IslandMode.RINGER -> {
                 val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
-                val tx = l + dp(44f)
-                text(canvas, a.title.ifBlank { ringerLabel(a) }, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, "Ringer", tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
+                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
+                val tx = l + dp(52f)
+                text(canvas, a.title.ifBlank { ringerLabel(a) }, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, "Ringer", tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
             }
             IslandMode.EVENT -> {
                 val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
-                val tx = l + dp(44f)
-                text(canvas, a.title, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
-                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(13f), it, alpha) }
+                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
+                val tx = l + dp(52f)
+                text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(15f), it, alpha) }
             }
             IslandMode.TORCH -> {
                 val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
-                val tx = l + dp(44f)
-                text(canvas, a.title.ifBlank { "Flashlight" }, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { "On" }, tx, cy + dp(18f), rr - tx - dp(52f), bodyPaint, GREY, alpha)
+                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
+                val tx = l + dp(52f)
+                text(canvas, a.title.ifBlank { "Flashlight" }, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { "On" }, tx, cy + dp(20f), rr - tx - dp(52f), bodyPaint, GREY, alpha)
                 a.progress?.let {
                     text(canvas, "${(it * 100).toInt()}%", rr, cy + dp(4f), dp(48f), smallPaint, GREY, alpha, alignRight = true)
                     drawCardBar(canvas, tx, rr, rect.bottom - dp(13f), it, alpha)
@@ -1653,32 +1652,32 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
             IslandMode.SLEEP -> {
                 val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(17f), cy, dp(19f), alpha)
-                val tx = l + dp(44f)
-                text(canvas, a.title, tx, cy - dp(1f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { "Sleep" }, tx, cy + dp(18f), rr - tx, bodyPaint, GREY, alpha)
+                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
+                val tx = l + dp(52f)
+                text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.subtitle.ifBlank { "Sleep" }, tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
             }
             IslandMode.HOME -> {
                 val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
                 val date = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date())
-                text(canvas, clock, l, top + dp(32f), dp(150f), bigPaint, Color.WHITE, alpha)
-                text(canvas, date, l, top + dp(54f), rr - l - dp(64f), smallPaint, GREY, alpha)
+                text(canvas, clock, l, top + dp(40f), dp(160f), bigPaint, Color.WHITE, alpha)
+                text(canvas, date, l, top + dp(66f), rr - l - dp(64f), smallPaint, GREY, alpha)
                 val pct = a.batteryPercent
                 if (pct != null) {
-                    text(canvas, "$pct%", rr, top + dp(24f), dp(60f), titlePaint, Color.WHITE, alpha, alignRight = true)
-                    text(canvas, if (a.subtitle.isNotBlank()) a.subtitle else "Battery", rr, top + dp(44f), dp(80f), smallPaint, GREY, alpha, alignRight = true)
+                    text(canvas, "$pct%", rr, top + dp(30f), dp(60f), titlePaint, Color.WHITE, alpha, alignRight = true)
+                    text(canvas, if (a.subtitle.isNotBlank()) a.subtitle else "Battery", rr, top + dp(54f), dp(80f), smallPaint, GREY, alpha, alignRight = true)
                 }
             }
             IslandMode.LIVE -> {
                 a.scoreboard?.let { drawScoreCard(canvas, a, it, alpha); return }
-                text(canvas, a.appLabel, l, top + dp(13f), rr - l - dp(56f), smallPaint, NothingStyle.foreground, alpha)
+                text(canvas, a.appLabel, l, top + dp(16f), rr - l - dp(56f), smallPaint, NothingStyle.foreground, alpha)
                 a.shortText?.takeIf { it.isNotBlank() }?.let {
-                    text(canvas, it, rr, top + dp(13f), dp(54f), smallPaint, GREY, alpha, alignRight = true)
+                    text(canvas, it, rr, top + dp(16f), dp(54f), smallPaint, GREY, alpha, alignRight = true)
                 }
-                text(canvas, a.title, l, top + dp(35f), rr - l, titlePaint, Color.WHITE, alpha)
+                text(canvas, a.title, l, top + dp(42f), rr - l, titlePaint, Color.WHITE, alpha)
                 val line = a.detail.ifBlank { a.subtitle }
-                if (line.isNotBlank()) text(canvas, line, l, top + dp(55f), rr - l, bodyPaint, GREY, alpha)
-                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(15f), it, alpha) }
+                if (line.isNotBlank()) text(canvas, line, l, top + dp(66f), rr - l, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(18f), it, alpha) }
             }
             else -> Unit
         }
@@ -1772,10 +1771,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val top = rect.top + dp(14f)
-        text(canvas, b.league.ifBlank { a.appLabel }, l, top + dp(10f), rr - l - dp(40f), smallPaint, GREY, alpha)
-        if (b.inPlay) text(canvas, "LIVE", rr, top + dp(10f), dp(36f), smallPaint, AppStyle.GREEN, alpha, alignRight = true)
-        val rowCy = rect.top + dp(46f)
+        val top = rect.top + dp(16f)
+        text(canvas, b.league.ifBlank { a.appLabel }, l, top + dp(12f), rr - l - dp(40f), smallPaint, GREY, alpha)
+        if (b.inPlay) text(canvas, "LIVE", rr, top + dp(12f), dp(36f), smallPaint, AppStyle.GREEN, alpha, alignRight = true)
+        val rowCy = rect.top + dp(58f)
         scoreTeam(canvas, b.home, l, rowCy, (rr - l) / 2f - dp(14f), alpha, alignRight = false)
         scoreTeam(canvas, b.away, rr, rowCy, (rr - l) / 2f - dp(14f), alpha, alignRight = true)
         val cx = rect.centerX()
@@ -1786,15 +1785,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             text(canvas, "vs", cx, rowCy + dp(5f), dp(30f), smallPaint, GREY, alpha, center = true)
         }
         if (b.summary.isNotBlank()) {
-            text(canvas, b.summary, l, rect.bottom - dp(12f), rr - l, smallPaint, NothingStyle.foreground, alpha)
+            text(canvas, b.summary, l, rect.bottom - dp(14f), rr - l, smallPaint, NothingStyle.foreground, alpha)
         }
     }
 
     private fun scoreTeam(canvas: Canvas, t: Scoreboard.Team, x: Float, cy: Float, room: Float, alpha: Int, alignRight: Boolean) {
         val dot = if (t.batting) " ●" else ""
-        text(canvas, t.code + dot, x, cy - dp(12f), room, smallPaint, GREY, alpha, alignRight = alignRight)
-        text(canvas, t.score.ifBlank { "–" }, x, cy + dp(9f), room, titlePaint, Color.WHITE, alpha, alignRight = alignRight)
-        t.overs?.let { text(canvas, it, x, cy + dp(24f), room, smallPaint, GREY, alpha, alignRight = alignRight) }
+        text(canvas, t.code + dot, x, cy - dp(14f), room, smallPaint, GREY, alpha, alignRight = alignRight)
+        text(canvas, t.score.ifBlank { "–" }, x, cy + dp(11f), room, titlePaint, Color.WHITE, alpha, alignRight = alignRight)
+        t.overs?.let { text(canvas, it, x, cy + dp(28f), room, smallPaint, GREY, alpha, alignRight = alignRight) }
     }
 
     private fun drawMusicExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
@@ -1807,9 +1806,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // At 640 dpi the whole screen is ~270 dp, so the gap cap leaves ~150 dp: the artwork
         // shrinks, the title drops to the small face, skips are dropped and only the elapsed
         // time is drawn — otherwise the card is artwork and a pause button with no title.
-        val narrow = rect.width() < dp(190f)
-        // Below ~170 dp even a 28 dp tile eats the name column, so the title takes the card.
-        val art = if (rect.width() < dp(170f)) 0f else if (narrow) dp(28f) else dp(44f)
+        val narrow = rect.width() < dp(200f)
+        // Below ~180 dp even a 32 dp tile eats the name column, so the title takes the card.
+        val art = if (rect.width() < dp(180f)) 0f else if (narrow) dp(32f) else dp(52f)
         val nameW: Float
         if (art > 0f) {
             if (usesDots(a)) {
@@ -1822,29 +1821,29 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 cardDots.drawRecord(canvas, fillPaint, acx, acy, art / 2f - dp(4f), a.isPlaying, alpha)
             } else drawArtwork(canvas, a, l, t, art, dp(IslandMotion.INNER_RADIUS_DP), alpha)
         }
-        val tx = l + art + if (art > 0f) dp(10f) else 0f
+        val tx = l + art + if (art > 0f) dp(16f) else 0f
         nameW = rr - tx
         if (narrow) {
-            text(canvas, a.title, tx, t + dp(15f), nameW, smallPaint, Color.WHITE, alpha)
-            text(canvas, a.subtitle, tx, t + dp(29f), nameW, smallPaint, GREY, alpha)
+            text(canvas, a.title, tx, t + dp(18f), nameW, smallPaint, Color.WHITE, alpha)
+            text(canvas, a.subtitle, tx, t + dp(36f), nameW, smallPaint, GREY, alpha)
         } else {
-            text(canvas, a.title, tx, t + dp(18f), nameW, titlePaint, Color.WHITE, alpha)
-            text(canvas, a.subtitle, tx, t + dp(37f), nameW, bodyPaint, GREY, alpha)
+            text(canvas, a.title, tx, t + dp(21f), nameW, titlePaint, Color.WHITE, alpha)
+            text(canvas, a.subtitle, tx, t + dp(46f), nameW, bodyPaint, GREY, alpha)
         }
         // AirPlay analogue: only when Android actually reports a remote route.
-        drawRouteRow(canvas, tx, t + if (narrow) dp(44f) else dp(56f), nameW, alpha)
+        drawRouteRow(canvas, tx, t + if (narrow) dp(54f) else dp(72f), nameW, alpha)
 
         // Controls above, time pair below them, hairline progress at the card's bottom edge.
-        val cy = rect.bottom - dp(62f)
+        val cy = rect.bottom - dp(74f)
         val cx = rect.centerX()
         if (!narrow) {
-            drawSkip(canvas, cx - dp(64f), cy, false, late)
-            drawSkip(canvas, cx + dp(64f), cy, true, late)
+            drawSkip(canvas, cx - dp(72f), cy, false, late)
+            drawSkip(canvas, cx + dp(72f), cy, true, late)
         }
         drawPlayPause(canvas, cx, cy, a.isPlaying, late)
 
         val pos = if (seeking) (a.durationMs * seekFraction).toLong() else a.livePositionMs()
-        barY = rect.bottom - dp(10f)
+        barY = rect.bottom - dp(12f)
         barLeft = l
         barRight = rr
         text(canvas, formatDuration(pos), l, barY - dp(7f), dp(70f), smallPaint, GREY, late)
@@ -1931,13 +1930,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         drawRecordDot(canvas, if (mirrored) rr - dp(7f) else l + dp(7f), t + dp(14f), dp(6.5f), alpha)
         // "Recording" rather than "Screen recording": at the gap cap the clock needs its column.
         val textX = if (mirrored) rr else l + dp(22f)
-        val textW = rr - dp(92f) - l
-        text(canvas, "Recording", if (mirrored) rr - dp(22f) else textX, t + dp(19f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+        val textW = rr - dp(96f) - l
+        text(canvas, "Recording", if (mirrored) rr - dp(22f) else textX, t + dp(22f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
         text(
-            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(22f), dp(88f),
+            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(27f), dp(92f),
             bigPaint, NothingStyle.foreground, alpha, alignRight = !mirrored,
         )
-        text(canvas, "Screen · ${a.appLabel}", if (mirrored) rr - dp(22f) else textX, t + dp(38f), textW, bodyPaint, GREY, alpha, alignRight = mirrored)
+        text(canvas, "Screen · ${a.appLabel}", if (mirrored) rr - dp(22f) else textX, t + dp(48f), textW, bodyPaint, GREY, alpha, alignRight = mirrored)
         drawStopButton(canvas, alpha)
     }
 
@@ -1950,10 +1949,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         drawRecordDot(canvas, if (mirrored) rr - dp(6f) else l + dp(6f), t + dp(13f), dp(5.5f), alpha)
         val tx = if (mirrored) rr - dp(20f) else l + dp(20f)
         val nameW = rr - l - dp(104f)
-        text(canvas, a.title.ifBlank { "Voice Memo" }, tx, t + dp(18f), nameW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
-        text(canvas, a.appLabel, tx, t + dp(36f), nameW, bodyPaint, GREY, alpha, alignRight = mirrored)
+        text(canvas, a.title.ifBlank { "Voice Memo" }, tx, t + dp(22f), nameW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+        text(canvas, a.appLabel, tx, t + dp(46f), nameW, bodyPaint, GREY, alpha, alignRight = mirrored)
         text(
-            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(30f), dp(84f),
+            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(34f), dp(92f),
             bigPaint, NothingStyle.foreground, alpha, alignRight = !mirrored,
         )
         drawLevelMeter(canvas, if (mirrored) rr - dp(24f) else l + dp(24f), rect.bottom - dp(16f), dp(16f), late)
@@ -1965,14 +1964,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val l = rect.left + pad
         val t = rect.top + pad
         val rr = rect.right - pad
-        val av = dp(44f)
+        val av = dp(52f)
         drawAvatar(canvas, a, l, t, av, alpha)
-        val tx = l + av + dp(12f)
-        text(canvas, "now", rr, t + dp(11f), dp(40f), smallPaint, GREY, alpha, alignRight = true)
-        text(canvas, a.appLabel, tx, t + dp(11f), rr - dp(40f) - tx, smallPaint, NothingStyle.foreground, alpha)
-        text(canvas, a.title, tx, t + dp(30f), rr - tx, titlePaint, Color.WHITE, alpha)
-        text(canvas, a.subtitle, tx, t + dp(48f), rr - tx, bodyPaint, GREY, alpha)
-        drawActions(canvas, a, l, rect.top + rect.height() - dp(48f), rr, late)
+        val tx = l + av + dp(16f)
+        text(canvas, "now", rr, t + dp(13f), dp(40f), smallPaint, GREY, alpha, alignRight = true)
+        text(canvas, a.appLabel, tx, t + dp(13f), rr - dp(40f) - tx, smallPaint, NothingStyle.foreground, alpha)
+        text(canvas, a.title, tx, t + dp(36f), rr - tx, titlePaint, Color.WHITE, alpha)
+        text(canvas, a.subtitle, tx, t + dp(60f), rr - tx, bodyPaint, GREY, alpha)
+        drawActions(canvas, a, l, rect.top + rect.height() - dp(52f), rr, late)
     }
 
     private fun drawCallExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
@@ -1990,18 +1989,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             else -> "${a.appLabel} · ${a.chronometerText()}"
         }
         if (decline != null && accept != null) {
-            // Two buttons do not fit beside the name at the capped width: stack them under it.
-            val av = dp(44f)
-            val top = rect.top + dp(16f)
+            // Two buttons do not fit beside the name: stack them under it.
+            val av = dp(56f)
+            val top = rect.top + dp(18f)
             drawAvatar(canvas, a, if (mirrored) rr - av else l, top, av, alpha)
-            val tx = if (mirrored) rr - av - dp(12f) else l + av + dp(12f)
-            val textW = rr - l - av - dp(12f)
-            text(canvas, sub, tx, top + dp(16f), textW, smallPaint, NothingStyle.muted, alpha, alignRight = mirrored)
-            text(canvas, a.title, tx, top + dp(36f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
-            val btn = dp(44f)
+            val tx = if (mirrored) rr - av - dp(16f) else l + av + dp(16f)
+            val textW = rr - l - av - dp(16f)
+            text(canvas, sub, tx, top + dp(20f), textW, smallPaint, NothingStyle.muted, alpha, alignRight = mirrored)
+            text(canvas, a.title, tx, top + dp(44f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+            val btn = dp(48f)
             val gap = dp(20f)
             val total = btn * 2 + gap
-            val by = rect.bottom - dp(18f) - btn / 2f
+            val by = rect.bottom - dp(20f) - btn / 2f
             val ax = rect.centerX() - total / 2f
             drawCallButton(canvas, ax, by - btn / 2, btn, AppStyle.GREEN, false, alpha)
             actionHits.add(hitRect(ax, by - btn / 2, ax + btn, by + btn / 2) to accept)
@@ -2010,10 +2009,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             actionHits.add(hitRect(dx, by - btn / 2, dx + btn, by + btn / 2) to decline)
             return
         }
-        val av = dp(48f)
+        val av = dp(56f)
         val cy = rect.centerY()
         drawAvatar(canvas, a, if (mirrored) rr - av else l, cy - av / 2, av, alpha)
-        val btn = dp(44f)
+        val btn = dp(48f)
         // Buttons stack from the trailing edge; in RTL the name sits to their left.
         var free = if (mirrored) l else rr
         if (decline != null) {
@@ -2028,30 +2027,30 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             actionHits.add(hitRect(x, cy - btn / 2, x + btn, cy + btn / 2) to accept)
             free = if (mirrored) x + btn + dp(12f) else x - dp(12f)
         }
-        val tx = if (mirrored) rr - av - dp(12f) else l + av + dp(12f)
+        val tx = if (mirrored) rr - av - dp(16f) else l + av + dp(16f)
         val maxW = if (mirrored) tx - free else free - tx
-        text(canvas, sub, tx, cy - dp(6f), maxW, smallPaint, NothingStyle.foreground, alpha, alignRight = mirrored)
-        text(canvas, a.title, tx, cy + dp(14f), maxW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+        text(canvas, sub, tx, cy - dp(8f), maxW, smallPaint, NothingStyle.foreground, alpha, alignRight = mirrored)
+        text(canvas, a.title, tx, cy + dp(18f), maxW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
     }
 
     private fun drawGenericExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
-        val pad = dp(20f)
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val s = dp(44f)
+        val s = dp(52f)
         val cy = rect.centerY()
         val img = a.artwork ?: a.appIcon
         if (img != null) drawImage(canvas, img, l, cy - s / 2, s, dp(IslandMotion.INNER_RADIUS_DP), alpha)
         else drawLetterTile(canvas, a, l, cy - s / 2, s, dp(IslandMotion.INNER_RADIUS_DP), alpha)
-        val tx = l + s + dp(14f)
+        val tx = l + s + dp(16f)
         val clock = a.chronometerText()
         if (clock != null) {
-            text(canvas, clock, rr, cy + dp(10f), dp(140f), bigPaint, NothingStyle.foreground, alpha, alignRight = true)
-            text(canvas, a.title, tx, cy - dp(3f), rr - dp(120f) - tx, titlePaint, Color.WHITE, alpha)
-            text(canvas, a.appLabel, tx, cy + dp(16f), rr - dp(120f) - tx, bodyPaint, GREY, alpha)
+            text(canvas, clock, rr, cy + dp(11f), dp(150f), bigPaint, NothingStyle.foreground, alpha, alignRight = true)
+            text(canvas, a.title, tx, cy - dp(4f), rr - dp(130f) - tx, titlePaint, Color.WHITE, alpha)
+            text(canvas, a.appLabel, tx, cy + dp(20f), rr - dp(130f) - tx, bodyPaint, GREY, alpha)
         } else {
-            text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
-            text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(16f), rr - tx, bodyPaint, GREY, alpha)
+            text(canvas, a.title, tx, cy - dp(4f), rr - tx, titlePaint, Color.WHITE, alpha)
+            text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
         }
     }
 
@@ -2062,29 +2061,29 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val rr = rect.right - pad
         val pct = (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull() ?: 50)
             .coerceIn(0, 100)
-        drawBolt(canvas, l + dp(9f), t + dp(14f), dp(18f), withAlpha(accentSoft, alpha))
-        text(canvas, "Charging", l + dp(26f), t + dp(20f), dp(150f), titlePaint, Color.WHITE, alpha)
+        drawBolt(canvas, l + dp(10f), t + dp(16f), dp(20f), withAlpha(accentSoft, alpha))
+        text(canvas, "Charging", l + dp(30f), t + dp(24f), dp(160f), titlePaint, Color.WHITE, alpha)
         // Percent, then the platform's time-to-full, then the battery itself with a green fill.
-        val bw = dp(38f)
-        val bh = dp(17f)
+        val bw = dp(40f)
+        val bh = dp(18f)
         val bl = rr - bw
         fillPaint.color = withAlpha(Color.WHITE, alpha * 55 / 255)
-        canvas.drawRoundRect(bl, t + dp(11f), rr, t + dp(11f) + bh, dp(5f), dp(5f), fillPaint)
+        canvas.drawRoundRect(bl, t + dp(14f), rr, t + dp(14f) + bh, dp(5f), dp(5f), fillPaint)
         fillPaint.color = withAlpha(AppStyle.GREEN, alpha)
         val inset = dp(2f)
         val fill = (bw - inset * 2) * pct / 100f
         if (fill > 0f) canvas.drawRoundRect(
-            bl + inset, t + dp(11f) + inset, bl + inset + fill, t + dp(11f) + bh - inset,
+            bl + inset, t + dp(14f) + inset, bl + inset + fill, t + dp(14f) + bh - inset,
             dp(3.5f), dp(3.5f), fillPaint,
         )
         text(
-            canvas, "$pct%", bl - dp(8f), t + dp(25f), dp(70f), titlePaint, Color.WHITE, alpha,
+            canvas, "$pct%", bl - dp(10f), t + dp(29f), dp(70f), titlePaint, Color.WHITE, alpha,
             alignRight = true,
         )
         val eta = a.chargeMinutes?.let {
             if (it >= 60) "${it / 60}h ${it % 60}m until full" else "${it}m until full"
         } ?: a.subtitle
-        text(canvas, eta, l + dp(26f), t + dp(40f), rr - l - dp(26f), bodyPaint, GREY, alpha)
+        text(canvas, eta, l + dp(30f), t + dp(46f), rr - l - dp(30f), bodyPaint, GREY, alpha)
     }
 
     // ---------------------------------------------------------------- timer
@@ -2101,10 +2100,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val label = if (a.pausedTimerMs != null) "Paused" else if (a.chronometerCountDown) "Timer" else a.appLabel
         val caption = if (a.title.isBlank() || a.title == label) label else "${a.title} · $label"
         val tall = visibleActions(a).isNotEmpty()
-        val captionY = if (tall) rect.top + dp(88f) else rect.bottom - dp(13f)
+        val captionY = if (tall) rect.top + dp(104f) else rect.bottom - dp(15f)
         text(canvas, caption, if (mirrored) rr else l, captionY, rr - l, smallPaint, GREY, alpha, alignRight = mirrored)
-        if (tall) drawActions(canvas, a, l, rect.top + dp(100f), rr, late)
-        else drawActions(canvas, a, l, rect.bottom - dp(52f), rr, late)
+        if (tall) drawActions(canvas, a, l, rect.top + dp(120f), rr, late)
+        else drawActions(canvas, a, l, rect.bottom - dp(54f), rr, late)
     }
 
     private fun drawTimerMorph(canvas: Canvas, a: LiveActivity, ea: Float, ca: Float, intro: Float) {
@@ -2117,12 +2116,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val m = ((heightS.value - compactHeight) / (expandedHeight - compactHeight)).coerceIn(0f, 1f)
         // The gap cap is a fraction of the screen, so on a 320 dp-wide screen (large display size)
         // the card is narrower than 247 dp: ring, digits and offsets shrink together.
-        val narrow = (rect.width() / dp(247f)).coerceIn(0.70f, 1f)
-        val eRing = dp(18f) * narrow
+        val narrow = (rect.width() / dp(340f)).coerceIn(0.70f, 1f)
+        val eRing = dp(20f) * narrow
         val ringR = lerp(dp(8.5f), eRing, m)
-        // Digits lead, the depleting arc trails — mirrored in RTL. With actions the card is 156 dp
+        // Digits lead, the depleting arc trails — mirrored in RTL. With actions the card is 190 dp
         // tall, so the digits and ring sit a little lower to leave the button row its space.
-        val tallShift = if (visibleActions(a).isNotEmpty()) dp(14f) else 0f
+        val tallShift = if (visibleActions(a).isNotEmpty()) dp(22f) else 0f
         val lead = if (mirrored) rect.right - compactSlot() / 2f else rect.left + compactSlot() / 2f
         val trail = if (mirrored) rect.left + compactSlot() / 2f else rect.right - compactSlot() / 2f
         val ringX = lerp(
@@ -2131,18 +2130,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             else rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - eRing,
             m,
         )
-        val ringY = lerp(rect.centerY(), rect.top + dp(42f) + tallShift, m)
+        val ringY = lerp(rect.centerY(), rect.top + dp(52f) + tallShift, m)
         drawRing(canvas, ringX, ringY, ringR, lerp(dp(2.6f), dp(4f), m), timerFraction(a), alpha)
 
         updateRoll(a)
-        digitPaint.textSize = lerp(dp(13.5f), dp(26f) * narrow, m)
+        digitPaint.textSize = lerp(dp(13.5f), dp(28f) * narrow, m)
         val digitX = lerp(
             lead,
             if (mirrored) rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - dp(70f) * narrow
             else rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + dp(70f) * narrow,
             m,
         )
-        val baseline = lerp(rect.centerY() + dp(4.8f), rect.top + dp(52f) + tallShift, m)
+        val baseline = lerp(rect.centerY() + dp(4.8f), rect.top + dp(64f) + tallShift, m)
         drawRolling(canvas, digitX, baseline, alpha, a.chronometerCountDown, center = true)
     }
 
@@ -2236,8 +2235,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawActions(canvas: Canvas, a: LiveActivity, l: Float, t: Float, r: Float, alpha: Int) {
         val actions = visibleActions(a)
         if (actions.isEmpty()) return
-        val gap = dp(8f)
-        val h = dp(36f)
+        val gap = dp(10f)
+        val h = dp(40f)
         val w = (r - l - gap * (actions.size - 1)) / actions.size
         actions.forEachIndexed { i, action ->
             val x = l + i * (w + gap)
@@ -2379,16 +2378,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun drawPlayPause(canvas: Canvas, cx: Float, cy: Float, playing: Boolean, alpha: Int) {
         fillPaint.color = withAlpha(Color.WHITE, alpha)
-        val s = dp(15f)
+        val s = dp(17f)
         if (playing) {
-            val bw = dp(6f)
-            canvas.drawRoundRect(cx - dp(9f), cy - s, cx - dp(9f) + bw, cy + s, dp(2f), dp(2f), fillPaint)
+            val bw = dp(7f)
+            canvas.drawRoundRect(cx - dp(10f), cy - s, cx - dp(10f) + bw, cy + s, dp(2f), dp(2f), fillPaint)
             canvas.drawRoundRect(cx + dp(3f), cy - s, cx + dp(3f) + bw, cy + s, dp(2f), dp(2f), fillPaint)
         } else {
             iconPath.reset()
-            iconPath.moveTo(cx - dp(9f), cy - s)
-            iconPath.lineTo(cx + dp(13f), cy)
-            iconPath.lineTo(cx - dp(9f), cy + s)
+            iconPath.moveTo(cx - dp(10f), cy - s)
+            iconPath.lineTo(cx + dp(14f), cy)
+            iconPath.lineTo(cx - dp(10f), cy + s)
             iconPath.close()
             canvas.drawPath(iconPath, fillPaint)
         }
@@ -2398,7 +2397,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawSkip(canvas: Canvas, cx: Float, cy: Float, forward: Boolean, alpha: Int) {
         fillPaint.color = withAlpha(Color.WHITE, alpha)
         val d = if (forward) 1f else -1f
-        val s = dp(10f)
+        val s = dp(12f)
         iconPath.reset()
         for (offset in floatArrayOf(-s, 0f)) {
             val base = cx + d * offset
@@ -2993,7 +2992,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         private const val DESC_THROTTLE_MS = 5_000L
 
         /** Pill plus second card never pass this band, measured from the camera down. */
-        private const val SECONDARY_BAND_DP = 247f
-        private const val SECONDARY_HEIGHT_DP = 64f
+        private const val SECONDARY_BAND_DP = 300f
+        private const val SECONDARY_HEIGHT_DP = 72f
     }
 }

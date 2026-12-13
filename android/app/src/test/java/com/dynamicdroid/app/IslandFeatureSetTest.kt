@@ -5,6 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IslandFeatureSetTest {
+    @Test fun cricketPillIsOnByDefaultAndCanBeTurnedOff() {
+        assertTrue(IslandFeatureSet().cricketPill)
+        assertFalse(IslandFeatureSet(cricketPill = false).cricketPill)
+    }
+
     @Test fun everyKindShowsByDefault() {
         val features = IslandFeatureSet()
         IslandMode.values().forEach {

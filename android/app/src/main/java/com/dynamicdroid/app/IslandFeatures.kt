@@ -74,6 +74,8 @@ data class IslandFeatureSet(
     val liveUpdates: Boolean = true,
     /** Live cricket scores fetched from the internet, shown without any cricket app. */
     val autoCricket: Boolean = true,
+    /** The cricket pill itself. Off means no pill and no score download at all. */
+    val cricketPill: Boolean = true,
     /** Screen and voice recording in progress. */
     val recording: Boolean = true,
     /** Live cricket scores fetched through Dynamic Droid's secure score proxy. */
@@ -198,6 +200,7 @@ object IslandFeatures {
             navigation = p.getBoolean("show_navigation", d.navigation),
             liveUpdates = p.getBoolean("show_live", d.liveUpdates),
             autoCricket = p.getBoolean("auto_cricket", d.autoCricket),
+            cricketPill = p.getBoolean("cricket_pill", d.cricketPill),
             recording = p.getBoolean("show_recording", d.recording),
             cricketScores = p.getBoolean("cricket_scores", d.cricketScores),
             cameraActivity = p.getBoolean("camera_activity", d.cameraActivity),

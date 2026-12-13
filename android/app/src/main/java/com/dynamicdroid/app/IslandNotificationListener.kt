@@ -1,7 +1,6 @@
 package com.dynamicdroid.app
 
 import android.app.Notification
-import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
@@ -21,8 +20,9 @@ import android.service.notification.StatusBarNotification
 import androidx.core.graphics.drawable.toBitmap
 
 /**
- * Turns notifications into island activities. Filters out the noise (silent, ongoing,
- * group summaries, repeat posts) that used to make the island flash in and out.
+ * Turns a small allowlist of real, ongoing notifications into island activities: calls, alarms,
+ * navigation, downloads, timers and live updates, plus an active media session. Everything else
+ * stays a normal notification and never reaches the island.
  */
 class IslandNotificationListener : NotificationListenerService() {
 
@@ -34,7 +34,6 @@ class IslandNotificationListener : NotificationListenerService() {
     private val main = Handler(Looper.getMainLooper())
     private var mediaNotification: StatusBarNotification? = null
     private var controller: MediaController? = null
-    private val lastMessageText = HashMap<String, String>()
 
     private var artKey: String? = null
     private var artBitmap: Bitmap? = null
@@ -89,31 +88,21 @@ class IslandNotificationListener : NotificationListenerService() {
                 extras.getInt(Notification.EXTRA_PROGRESS_MAX, 100).coerceAtLeast(1)
         } else null
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
-        val mode = when {
-            n.category == Notification.CATEGORY_CALL -> IslandMode.CALL
-            n.category == Notification.CATEGORY_ALARM -> IslandMode.ALARM
-            n.category == Notification.CATEGORY_NAVIGATION && sbn.isOngoing -> IslandMode.NAVIGATION
-            sbn.isOngoing && progress != null && progress < 1f &&
-                (n.category == Notification.CATEGORY_PROGRESS || sbn.isOngoing) -> IslandMode.DOWNLOAD
-            sbn.isOngoing && (chronometer || n.category == "stopwatch") -> IslandMode.TIMER
-            sbn.isOngoing && subText.isNotBlank() -> IslandMode.LIVE
-            sbn.isOngoing -> return // "app is running", silent services, etc.
-            else -> IslandMode.MESSAGE
-        }
+        // The allowlist is the only way in. A chat, email, promo or any other generic post is
+        // not an island activity and stays in the notification shade.
+        val mode = IslandNotificationRules.modeFor(
+            category = n.category,
+            ongoing = sbn.isOngoing,
+            progress = progress,
+            chronometer = chronometer,
+            subText = subText,
+        ) ?: return
 
         val title = (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
             ?: extras.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.takeIf { it.isNotBlank() }
             ?: AppStyle.label(this, sbn.packageName)
         val text = (extras.getCharSequence(Notification.EXTRA_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()
-
-        if (mode == IslandMode.MESSAGE) {
-            if (!isAlerting(sbn)) return
-            val signature = "$title|$text"
-            if (lastMessageText[sbn.key] == signature) return
-            lastMessageText[sbn.key] = signature
-            if (lastMessageText.size > 64) lastMessageText.keys.firstOrNull()?.let(lastMessageText::remove)
-        }
 
         val actions = n.actions.orEmpty()
             .filter { it.actionIntent != null && (mode == IslandMode.CALL || it.remoteInputs.isNullOrEmpty()) }
@@ -159,7 +148,6 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        lastMessageText.remove(sbn.key)
         IslandBus.remove(sbn.key)
         if (sbn.key == mediaNotification?.key) {
             mediaNotification = null
@@ -173,14 +161,6 @@ class IslandNotificationListener : NotificationListenerService() {
         IslandBus.mediaControl = null
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
-    }
-
-    // ---------------------------------------------------------------- filtering
-
-    private fun isAlerting(sbn: StatusBarNotification): Boolean {
-        val ranking = Ranking()
-        if (!currentRanking.getRanking(sbn.key, ranking)) return true
-        return ranking.importance >= NotificationManager.IMPORTANCE_DEFAULT && !ranking.isSuspended
     }
 
     // ---------------------------------------------------------------- media
@@ -303,4 +283,37 @@ class IslandNotificationListener : NotificationListenerService() {
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         }.getOrNull()
     }
+}
+
+/**
+ * The notification allowlist: the only notification-backed activities the island may show.
+ * A generic post (chat, email, promotion, a background service's "running" note) returns null and
+ * is never mirrored. Pure, so a unit test can prove the rule without a phone.
+ */
+internal object IslandNotificationRules {
+    private const val CALL = "call"
+    private const val ALARM = "alarm"
+    private const val NAVIGATION = "navigation"
+
+    fun modeFor(
+        category: String?,
+        ongoing: Boolean,
+        progress: Float?,
+        chronometer: Boolean,
+        subText: String,
+    ): IslandMode? = when {
+        category == CALL -> IslandMode.CALL
+        category == ALARM -> IslandMode.ALARM
+        // Turn-by-turn navigation is a real ongoing activity; a one-off navigation notice is not.
+        ongoing && category == NAVIGATION -> IslandMode.NAVIGATION
+        // A running download: determinate and not finished.
+        ongoing && progress != null && progress < 1f -> IslandMode.DOWNLOAD
+        // A running timer or stopwatch.
+        ongoing && chronometer -> IslandMode.TIMER
+        // Android's promoted Live Update: a true ongoing activity with its own status line.
+        ongoing && subText.isNotBlank() -> IslandMode.LIVE
+        else -> null
+    }
+
+    fun allows(mode: IslandMode?): Boolean = mode != null && mode != IslandMode.MESSAGE
 }

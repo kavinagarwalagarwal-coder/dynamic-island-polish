@@ -53,15 +53,23 @@ object IslandMotion {
     const val LANDSCAPE_HEADROOM_DP = 12f
 
     const val EXPANDED_RADIUS_DP = 44f
-    const val EXPANDED_MARGIN_DP = 20f
-    const val EXPANDED_MIN_HEIGHT_DP = 84f
+    /** Inner margin of every expanded card: room for the glyph, text and buttons. */
+    const val EXPANDED_MARGIN_DP = 22f
+    const val EXPANDED_MIN_HEIGHT_DP = 104f
 
     /** Timer card with a button row (+1 min / Pause / Stop): Apple grows the island for actions. */
-    const val EXPANDED_TALL_HEIGHT_DP = 156f
+    const val EXPANDED_TALL_HEIGHT_DP = 190f
 
     /** Call card with accept/decline beneath the name. */
-    const val EXPANDED_CALL_HEIGHT_DP = 140f
-    const val EXPANDED_MAX_HEIGHT_DP = 160f
+    const val EXPANDED_CALL_HEIGHT_DP = 168f
+    const val EXPANDED_MAX_HEIGHT_DP = 192f
+
+    /**
+     * Each side of an expanded card keeps only this margin. Compact and idle cards stay inside
+     * the clock/battery glyph zone (82 pt each side); an open card is tall and covers that row, so
+     * it may use nearly the whole screen like iOS does.
+     */
+    const val EXPANDED_SIDE_MARGIN_DP = 10f
     /** Concentric content corners: outer radius minus the content margin. */
     const val INNER_RADIUS_DP = EXPANDED_RADIUS_DP - EXPANDED_MARGIN_DP
 
@@ -138,8 +146,10 @@ object IslandMotion {
      * Apple's 371 points on phones, but never wider than the centre gap (which is wider in
      * landscape, so the card can reach its spec proportion without touching the glyphs).
      */
-    fun expandedWidth(screenWidth: Float, density: Float): Float =
-        min(EXPANDED_WIDTH_DP * density, maxIslandWidth(screenWidth, density))
+    fun expandedWidth(screenWidth: Float, density: Float): Float {
+        val room = (screenWidth - 2f * EXPANDED_SIDE_MARGIN_DP * density).coerceAtLeast(0f)
+        return min(EXPANDED_WIDTH_DP * density, room)
+    }
 
     /** Pill + detached-circle footprint for one, two and three concurrent activities. */
     data class IslandLayout(
