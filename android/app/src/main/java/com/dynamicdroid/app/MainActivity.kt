@@ -293,7 +293,7 @@ class MainActivity : AppCompatActivity() {
         override fun onOpen(activity: LiveActivity) = toast(getString(R.string.toast_opens, activity.appLabel))
         override fun onAction(activity: LiveActivity, action: IslandAction) {
             if (activity.mode != IslandMode.TIMER) { toast(action.label); return }
-            if (action.label == "Cancel") { demo = null; preview.setSecondary(null); preview.show(null, Presentation.IDLE); return }
+            if (action.label == "Cancel") { demo = null; preview.setStack(0); preview.show(null, Presentation.IDLE); return }
             val paused = activity.pausedTimerMs == null
             val ms = activity.clockMs() ?: 0L
             val next = activity.copy(pausedTimerMs = if (paused) ms else null,
@@ -312,10 +312,9 @@ class MainActivity : AppCompatActivity() {
                 showDemo(demoMusic(a.isPlaying, 0L), demoPresentation)
             }
         }
-        override fun onSecondaryExpand(activity: LiveActivity) {
-            val previous = demo
-            showDemo(activity, Presentation.EXPANDED)
-            preview.setSecondary(previous)
+        override fun onCycle() {
+            // The preview keeps one card: a tap on the pill opens it instead of cycling.
+            demo?.let { showDemo(it, Presentation.EXPANDED) }
         }
         override fun onExpandRequest() { demo?.let { showDemo(it, Presentation.EXPANDED) } }
         override fun onCollapseRequest() { demo?.let { showDemo(it, Presentation.COMPACT) } }
@@ -618,6 +617,14 @@ class MainActivity : AppCompatActivity() {
         applyFeaturesUpdate()
     }
 
+    /** The master switch: off stops the overlay service and leaves normal notifications alone. */
+    internal fun setIslandOn(on: Boolean) {
+        val settings = IslandPreferences.readSettings(this)
+        IslandPreferences.saveSettings(this, settings.copy(overlayOn = on))
+        if (on) startIsland() else stopService(Intent(this, IslandOverlayService::class.java))
+        tick++
+    }
+
     internal fun setDotBeat(on: Boolean) {
         DotPrefs.setBeat(this, on)
         if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -639,10 +646,10 @@ class MainActivity : AppCompatActivity() {
     internal fun appToIsland() {
         val a = demo?.takeIf { it.mode == IslandMode.MUSIC || it.mode == IslandMode.CALL } ?: demoMusic(true)
         demo = a; demoPresentation = Presentation.COMPACT
-        preview.setSecondary(null); preview.show(a, Presentation.COMPACT, absorb = true)
+        preview.setStack(0); preview.show(a, Presentation.COMPACT, absorb = true)
     }
 
-    internal fun showIdle() { demo = null; preview.setSecondary(null); preview.show(null, Presentation.IDLE) }
+    internal fun showIdle() { demo = null; preview.setStack(0); preview.show(null, Presentation.IDLE) }
 
     internal fun applyFeaturesUpdate() {
         features = IslandFeatures.read(this)
@@ -662,10 +669,17 @@ class MainActivity : AppCompatActivity() {
             .sortedBy { it.label.lowercase() }
     }.getOrDefault(emptyList())
 
-    internal fun chooseApps(allowed: Boolean) {
+    internal fun chooseApps(allowed: Boolean) = chooseAppList(allowed = allowed)
+    internal fun chooseBlockedApps() = chooseAppList(blocked = true)
+
+    private fun chooseAppList(allowed: Boolean = true, blocked: Boolean = false) {
         val apps = installedApps(); if (apps.isEmpty()) return
-        val stored = if (allowed) IslandCustomization.allowedApps(this) else IslandCustomization.hiddenWhenOpen(this)
-        val selected = if (allowed && !IslandCustomization.allowedFilterEnabled(this))
+        val stored = when {
+            blocked -> IslandCustomization.blockedApps(this)
+            allowed -> IslandCustomization.allowedApps(this)
+            else -> IslandCustomization.hiddenWhenOpen(this)
+        }
+        val selected = if (allowed && !blocked && !IslandCustomization.allowedFilterEnabled(this))
             apps.map { it.packageName }.toMutableSet() else stored.toMutableSet()
         val search = android.widget.EditText(this).apply {
             hint = getString(R.string.search_apps); setSingleLine(); textSize = 15f
@@ -712,19 +726,33 @@ class MainActivity : AppCompatActivity() {
             addView(list, LinearLayout.LayoutParams(-1, dp(280)).apply { topMargin = dp(8) })
         }
         val dialog = android.app.AlertDialog.Builder(this, R.style.IslandDialog)
-            .setTitle(if (allowed) getString(R.string.apps_allowed_title) else getString(R.string.apps_hidden_title))
+            .setTitle(getString(when {
+                blocked -> R.string.apps_blocked_title
+                allowed -> R.string.apps_allowed_title
+                else -> R.string.apps_hidden_title
+            }))
             .setView(picker)
             .setNegativeButton(getString(R.string.common_cancel), null)
-            .setNeutralButton(if (allowed) getString(R.string.apps_allow_all) else getString(R.string.apps_clear_rules)) { _, _ ->
-                if (allowed) IslandCustomization.setAllowedApps(this, emptySet(), filterEnabled = false)
-                else IslandCustomization.setHiddenWhenOpen(this, emptySet())
+            .setNeutralButton(getString(when {
+                blocked -> R.string.apps_clear_blocked
+                allowed -> R.string.apps_allow_all
+                else -> R.string.apps_clear_rules
+            })) { _, _ ->
+                when {
+                    blocked -> IslandCustomization.setBlockedApps(this, emptySet())
+                    allowed -> IslandCustomization.setAllowedApps(this, emptySet(), filterEnabled = false)
+                    else -> IslandCustomization.setHiddenWhenOpen(this, emptySet())
+                }
                 refreshCustomization()
             }
             .setPositiveButton(getString(R.string.common_save)) { _, _ ->
-                if (allowed) IslandCustomization.setAllowedApps(this,
-                    if (selected.size == apps.size) emptySet() else selected,
-                    filterEnabled = selected.size != apps.size)
-                else IslandCustomization.setHiddenWhenOpen(this, selected)
+                when {
+                    blocked -> IslandCustomization.setBlockedApps(this, selected)
+                    allowed -> IslandCustomization.setAllowedApps(this,
+                        if (selected.size == apps.size) emptySet() else selected,
+                        filterEnabled = selected.size != apps.size)
+                    else -> IslandCustomization.setHiddenWhenOpen(this, selected)
+                }
                 refreshCustomization()
             }.create()
         dialog.show()
@@ -836,7 +864,7 @@ class MainActivity : AppCompatActivity() {
             .onFailure { toast(getString(R.string.timer_failed)) }
         else {
             val label = timerLabel.trim().ifBlank { getString(R.string.demo_minutes, minutes) }
-            preview.setSecondary(null); showDemo(demoTimer(minutes).copy(title = label), Presentation.EXPANDED)
+            preview.setStack(0); showDemo(demoTimer(minutes).copy(title = label), Presentation.EXPANDED)
         }
     }
 

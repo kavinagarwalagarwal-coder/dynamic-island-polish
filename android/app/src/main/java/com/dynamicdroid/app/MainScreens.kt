@@ -203,36 +203,36 @@ private fun MainActivity.HomePage(flow: Flow) {
     // One scrolling row of everything the island can show.
     Column(flow.next()) {
         ScrollChips {
-            PillChip(stringResource(R.string.demo_music)) { preview.setSecondary(null); showDemo(demoMusic(true), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.mode_timer)) { preview.setSecondary(null); showDemo(demoTimer(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_call)) { preview.setSecondary(null); showDemo(demoCall(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_music)) { preview.setStack(0); showDemo(demoMusic(true), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.mode_timer)) { preview.setStack(0); showDemo(demoTimer(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_call)) { preview.setStack(0); showDemo(demoCall(), Presentation.EXPANDED) }
             PillChip(stringResource(R.string.demo_chat)) {
-                preview.setSecondary(null)
+                preview.setStack(0)
                 showDemo(demoMessage(), if (features.messagesMediumFirst) Presentation.COMPACT else Presentation.EXPANDED)
             }
-            PillChip(stringResource(R.string.demo_volume)) { preview.setSecondary(null); showDemo(demoVolume(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_volume)) { preview.setStack(0); showDemo(demoVolume(), Presentation.EXPANDED) }
             PillChip(stringResource(R.string.demo_ringer)) {
                 val states = listOf(RingerState.SILENT, RingerState.VIBRATE, RingerState.RING, RingerState.DND_ON)
-                preview.setSecondary(null)
+                preview.setStack(0)
                 showDemo(demoRinger(states[demoRingerStep++ % states.size]), Presentation.EXPANDED)
             }
-            PillChip(stringResource(R.string.demo_headphones)) { preview.setSecondary(null); showDemo(demoDevice(false), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.mode_home)) { preview.setSecondary(null); showDemo(demoHome(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_two_live)) { preview.setSecondary(demoTimer()); showDemo(demoMusic(true), Presentation.COMPACT) }
+            PillChip(stringResource(R.string.demo_headphones)) { preview.setStack(0); showDemo(demoDevice(false), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.mode_home)) { preview.setStack(0); showDemo(demoHome(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_two_live)) { preview.setStack(1); showDemo(demoMusic(true), Presentation.COMPACT) }
         }
         ScrollChips {
-            PillChip(stringResource(R.string.demo_live)) { preview.setSecondary(null); showDemo(demoLive(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_score)) { preview.setSecondary(null); showDemo(demoScore(), Presentation.COMPACT) }
-            PillChip(stringResource(R.string.demo_nav)) { preview.setSecondary(null); showDemo(demoNavigation(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.mode_recording)) { preview.setSecondary(null); showDemo(demoRecording(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_download)) { preview.setSecondary(null); showDemo(demoDownload(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_alarm)) { preview.setSecondary(null); showDemo(demoAlarm(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_calling)) { preview.setSecondary(null); showDemo(demoCalling(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_bt_lost)) { preview.setSecondary(null); showDemo(demoDevice(true), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.mode_torch)) { preview.setSecondary(null); showDemo(demoTorch(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.mode_sleep)) { preview.setSecondary(null); showDemo(demoSleep(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_event)) { preview.setSecondary(null); showDemo(demoEvent(), Presentation.EXPANDED) }
-            PillChip(stringResource(R.string.demo_fly_in)) { preview.setSecondary(null); preview.show(demoMusic(true), Presentation.COMPACT, absorb = true) }
+            PillChip(stringResource(R.string.demo_live)) { preview.setStack(0); showDemo(demoLive(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_score)) { preview.setStack(0); showDemo(demoScore(), Presentation.COMPACT) }
+            PillChip(stringResource(R.string.demo_nav)) { preview.setStack(0); showDemo(demoNavigation(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.mode_recording)) { preview.setStack(0); showDemo(demoRecording(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_download)) { preview.setStack(0); showDemo(demoDownload(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_alarm)) { preview.setStack(0); showDemo(demoAlarm(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_calling)) { preview.setStack(0); showDemo(demoCalling(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_bt_lost)) { preview.setStack(0); showDemo(demoDevice(true), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.mode_torch)) { preview.setStack(0); showDemo(demoTorch(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.mode_sleep)) { preview.setStack(0); showDemo(demoSleep(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_event)) { preview.setStack(0); showDemo(demoEvent(), Presentation.EXPANDED) }
+            PillChip(stringResource(R.string.demo_fly_in)) { preview.setStack(0); preview.show(demoMusic(true), Presentation.COMPACT, absorb = true) }
             PillChip(stringResource(R.string.demo_idle)) { showIdle() }
         }
     }
@@ -267,24 +267,119 @@ private fun Modifier.border1() = this.then(Modifier.border(1.dp, Fluid.line, Flu
 
 // -------------------------------------------------------------------- Islands
 
+/**
+ * The short settings page: a search field, five real switches, a live preview of the island and a
+ * test button. Everything else lives under Advanced, so the page stays calm and scannable.
+ */
 @Composable
 private fun MainActivity.IslandsPage(flow: Flow) {
     tick // re-read when permissions or the service change
-    Column(flow.next()) {
-        Heading(stringResource(R.string.setup_heading), top = 0.dp)
-        Note(stringResource(R.string.setup_steps), size = 15)
-        Note(stringResource(R.string.setup_fallback), size = 14)
+    val f = features
+    val settings = remember(tick) { IslandPreferences.readSettings(this@IslandsPage) }
+    val blocked = remember(tick) { IslandCustomization.blockedApps(this@IslandsPage) }
+    val cooldown = remember(tick) { IslandCustomization.cooldownEnabled(this@IslandsPage) }
+    val quiet = remember(tick) { IslandCustomization.quietEnabled(this@IslandsPage) }
+    var query by remember { mutableStateOf("") }
+    val q = query.trim()
+
+    OutlinedTextField(
+        value = query, onValueChange = { query = it },
+        placeholder = { Text(stringResource(R.string.settings_search), color = Fluid.muted) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        shape = Fluid.pill,
+        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Fluid.foreground, unfocusedTextColor = Fluid.foreground,
+            focusedBorderColor = Fluid.foreground, unfocusedBorderColor = Fluid.line, cursorColor = Fluid.aqua,
+            focusedContainerColor = Fluid.surface, unfocusedContainerColor = Fluid.surface),
+    )
+
+    // One row model for the quick switches and the deep ones, so search can look at them all.
+    data class Toggle(val title: Int, val checked: Boolean, val note: Int? = null, val apply: (Boolean) -> Unit)
+    fun toggle(title: Int, key: String, checked: Boolean, note: Int? = null) =
+        Toggle(title, checked, note) { setFeature(key, it) }
+    val rows = listOf(
+        Toggle(R.string.settings_island_on, settings.overlayOn, R.string.settings_island_on_note) { setIslandOn(it) },
+        toggle(R.string.feature_cricket_pill, "cricket_pill", f.cricketPill, R.string.feature_cricket_pill_note),
+        Toggle(R.string.settings_cooldown, cooldown, R.string.settings_cooldown_note) {
+            IslandCustomization.setCooldownEnabled(this@IslandsPage, it); refreshCustomization()
+        },
+        Toggle(R.string.settings_quiet, quiet) { saveQuiet(it) },
+        // Deep options: real, but folded away under Advanced.
+        toggle(R.string.feature_show_music, "show_music", f.music),
+        toggle(R.string.feature_show_calls, "show_calls", f.calls),
+        toggle(R.string.feature_show_timers, "show_timers", f.timers),
+        toggle(R.string.feature_downloads, "downloads", f.downloads),
+        toggle(R.string.feature_alarms, "alarms", f.alarms),
+        toggle(R.string.feature_show_navigation, "show_navigation", f.navigation),
+        toggle(R.string.feature_live, "show_live", f.liveUpdates, R.string.feature_live_note),
+        toggle(R.string.feature_recording, "show_recording", f.recording, R.string.feature_recording_note),
+        toggle(R.string.feature_volume, "volume", f.volume, R.string.feature_volume_note),
+        toggle(R.string.feature_ringer, "ringer", f.ringer, R.string.feature_ringer_note),
+        toggle(R.string.feature_torch, "show_torch", f.torch, R.string.feature_torch_note),
+        toggle(R.string.feature_sleep, "show_sleep", f.sleep, R.string.feature_sleep_note),
+        toggle(R.string.feature_home_card, "home_card", f.homeCard, R.string.feature_home_card_note),
+        toggle(R.string.feature_hide_media, "hide_for_media", f.hideForMedia, R.string.feature_hide_media_note),
+        toggle(R.string.feature_landscape, "landscape_see_through", f.landscapeSeeThrough, R.string.feature_landscape_note),
+        toggle(R.string.feature_lock, "lock_screen", f.lockScreen, R.string.feature_lock_note),
+        toggle(R.string.feature_burn_in, "burn_in", f.burnInCare, R.string.feature_burn_in_note),
+        toggle(R.string.haptic_tap, "haptic_tap", f.hapticTap),
+        toggle(R.string.haptic_hold, "haptic_hold", f.hapticHold),
+        toggle(R.string.haptic_swipe, "haptic_swipe", f.hapticSwipe),
+        toggle(R.string.haptic_dnd, "haptic_dnd_quiet", f.quietHapticsInDnd),
+    )
+    val quickCount = 4
+    val blockLabel = if (blocked.isEmpty()) stringResource(R.string.settings_block_list_none)
+    else stringResource(R.string.settings_block_list_count, blocked.size)
+
+    if (q.isNotEmpty()) {
+        val found = rows.filter { getString(it.title).contains(q, ignoreCase = true) }
+        val actions = listOf(
+            getString(R.string.settings_block_list) to blockLabel,
+            getString(R.string.fit_test) to getString(R.string.fit_test),
+        ).filter { it.first.contains(q, ignoreCase = true) }
+        SettingsCard(stringResource(R.string.settings_search), q, flow.next(), startOpen = true) {
+            if (found.isEmpty() && actions.isEmpty()) Note(stringResource(R.string.settings_search_empty, q))
+            found.forEach { row ->
+                SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
+            }
+            if (actions.any { it.first == getString(R.string.settings_block_list) }) {
+                ActionButton(blockLabel) { chooseBlockedApps() }
+            }
+            if (actions.any { it.first == getString(R.string.fit_test) }) {
+                ActionButton(stringResource(R.string.fit_test)) { testFit() }
+            }
+        }
+        return
     }
-    ActionButton(stringResource(R.string.play_tour), flow.next()) { showOnboarding() }
-    ActionButton(setupLabel("overlay"), flow.next()) { requestOverlay() }
-    ActionButton(setupLabel("notifications"), flow.next()) {
-        startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+
+    SettingsCard(stringResource(R.string.settings_filtering), null, flow.next(), startOpen = true) {
+        rows.take(quickCount).forEach { row ->
+            SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
+        }
+        ActionButton(blockLabel) { chooseBlockedApps() }
+        if (quiet) {
+            ChipRow {
+                Chip(stringResource(R.string.rules_quiet_from, minuteLabel(IslandCustomization.quietStart(this@IslandsPage)))) { chooseTime(true) }
+                Chip(stringResource(R.string.rules_quiet_until, minuteLabel(IslandCustomization.quietEnd(this@IslandsPage)))) { chooseTime(false) }
+            }
+            Note(stringResource(R.string.settings_quiet_note,
+                minuteLabel(IslandCustomization.quietStart(this@IslandsPage)),
+                minuteLabel(IslandCustomization.quietEnd(this@IslandsPage))), size = 13)
+        }
     }
-    ActionButton(setupLabel("a11y"), flow.next()) { openAccessibility() }
-    ActionButton(setupLabel("usage"), flow.next()) { startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
     Column(flow.next()) {
-        Heading(stringResource(R.string.setup_clock_heading))
-        Note(remember(tick) { TimerDiagnostics.read(this@IslandsPage) })
+        Heading(stringResource(R.string.settings_preview))
+        Note(stringResource(R.string.settings_preview_note), size = 13)
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(210.dp)
+            .background(Fluid.surface, Fluid.card).padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 6.dp)) {
+            HostedIsland(preview, Modifier.fillMaxSize())
+        }
+        ActionButton(stringResource(R.string.fit_test)) { testFit() }
+    }
+    SettingsCard(stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_note), flow.next()) {
+        rows.drop(quickCount).forEach { row ->
+            SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
+        }
     }
     // Errors the island recorded (it carries on after them); one tap copies the report.
     val errors = remember(tick) { CrashLog.read(this@IslandsPage) }

@@ -535,6 +535,26 @@
     <string name="live_none">None yet. Turn on the live or pinned score in your cricket app.</string>
     <string name="feature_pixel_scenes">Pixel scenes</string>
     <string name="feature_pixel_scenes_note">Volume is a car driving down a pixel street, a download is a rocket flying to a planet, and charging is a pixel battery with a spark running through it.</string>
+    <!-- Short settings page -->
+    <string name="settings_search">Search settings</string>
+    <string name="settings_search_empty">No setting matches “%1$s”</string>
+    <string name="settings_island_on">Island on</string>
+    <string name="settings_island_on_note">Off stops the island and hides it everywhere. Music, calls and timers stay in normal notifications.</string>
+    <string name="settings_filtering">FILTERING</string>
+    <string name="settings_block_list">Blocked apps</string>
+    <string name="settings_block_list_none">No apps blocked. Blocked apps never reach the island.</string>
+    <string name="settings_block_list_count">%1$d apps blocked. They never reach the island.</string>
+    <string name="settings_cooldown">60-second cooldown</string>
+    <string name="settings_cooldown_note">An app that just finished cannot pop back onto the island for a minute.</string>
+    <string name="settings_quiet">Quiet hours: calls only</string>
+    <string name="settings_quiet_note">From %1$s to %2$s the island shows calls and nothing else.</string>
+    <string name="settings_preview">PREVIEW</string>
+    <string name="settings_preview_note">The real island. Hold it to expand, tap it to cycle through activities.</string>
+    <string name="settings_advanced">Advanced</string>
+    <string name="settings_advanced_note">Everything else the island can show or do.</string>
+    <string name="apps_blocked_title">Apps kept off the island</string>
+    <string name="apps_clear_blocked">Clear block list</string>
+    <string name="cd_stack">; %1$d more waiting</string>
     <string name="nav_home">Home</string>
     <string name="nav_islands">Islands</string>
     <string name="nav_look">Look</string>

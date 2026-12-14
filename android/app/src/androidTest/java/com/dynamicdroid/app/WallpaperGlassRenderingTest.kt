@@ -69,7 +69,7 @@ class WallpaperGlassRenderingTest {
             scenario.onActivity { activity ->
                 val view = find(activity.window.decorView)!!
                 view.applyWallpaper(WallpaperStyle(enabled = true, strength = .65f), image)
-                view.setSecondary(timer); view.show(music, Presentation.COMPACT)
+                view.setStack(1); view.show(music, Presentation.COMPACT)
             }
             var motionEffects = 0
             var motionRecordings = 0
@@ -133,7 +133,7 @@ class WallpaperGlassRenderingTest {
             }
             scenario.onActivity { activity ->
                 val view = find(activity.window.decorView)!!
-                view.setSecondary(null)
+                view.setStack(0)
                 view.show(music.copy(isPlaying = false), Presentation.COMPACT)
             }
             android.os.SystemClock.sleep(1500)

@@ -121,6 +121,70 @@ object IslandCustomization {
 
     fun savedApps(context: Context) = p(context).getStringSet("styled_apps", emptySet())?.toSet().orEmpty()
     fun saveStyledApps(context: Context, apps: Set<String>) = storeSet(context, "styled_apps", apps)
+
+    /** Apps the user blocks: they never reach the island, whatever they post. */
+    fun blockedApps(context: Context): Set<String> = set(context, "blocked_apps")
+    fun setBlockedApps(context: Context, apps: Set<String>) = storeSet(context, "blocked_apps", apps)
+    fun isBlocked(context: Context, pkg: String) = pkg in set(context, "blocked_apps")
+
+    /** After a card ends, its app waits this long before it can take the island again. */
+    fun cooldownEnabled(context: Context) = p(context).getBoolean("cooldown_on", true)
+    fun setCooldownEnabled(context: Context, enabled: Boolean) =
+        p(context).edit().putBoolean("cooldown_on", enabled).apply()
+}
+
+/**
+ * The island's own filters, kept free of Android so a unit test can prove every rule:
+ *  - a blocked app never reaches the island;
+ *  - during quiet hours only calls show;
+ *  - an app that just ended its card waits out the cooldown before it can post again.
+ * Cooldown only applies to a new activity, never to updates of one already on screen.
+ */
+object IslandFilterRules {
+    const val COOLDOWN_MS = 60_000L
+
+    enum class Drop { NONE, BLOCKED, QUIET_HOURS, COOLDOWN }
+
+    fun reason(
+        mode: IslandMode,
+        packageName: String,
+        blocked: Set<String>,
+        quiet: Boolean,
+        cooldownMs: Long,
+        endedAt: Long?,
+        now: Long,
+        isNewKey: Boolean,
+    ): Drop = when {
+        packageName in blocked -> Drop.BLOCKED
+        quiet && mode != IslandMode.CALL -> Drop.QUIET_HOURS
+        isNewKey && cooldownMs > 0L && endedAt != null && now - endedAt < cooldownMs -> Drop.COOLDOWN
+        else -> Drop.NONE
+    }
+}
+
+/**
+ * Which activity holds the pill when several are live: a call, then music, a timer, a download,
+ * then everything else. Equal kinds keep the newest first. Pure, so the order is unit tested.
+ */
+object IslandStack {
+    fun rank(mode: IslandMode): Int = when (mode) {
+        IslandMode.CALL -> 0
+        IslandMode.MUSIC -> 1
+        IslandMode.TIMER -> 2
+        IslandMode.DOWNLOAD -> 3
+        else -> 4
+    }
+
+    /** Newest first inside one rank: [newestFirst] is in arrival order, oldest first. */
+    fun order(modes: List<IslandMode>): List<Int> = modes.indices
+        .sortedWith(compareBy({ rank(modes[it]) }, { -it }))
+
+    /** Index of the activity after [current] in the stack, wrapping at the end. */
+    fun next(order: List<Int>, current: Int): Int {
+        if (order.isEmpty()) return 0
+        val at = order.indexOf(current)
+        return if (at < 0) order.first() else order[(at + 1) % order.size]
+    }
 }
 
 /** Device-specific saved placement without changing the current live calibration until selected. */

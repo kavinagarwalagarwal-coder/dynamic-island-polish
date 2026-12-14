@@ -63,9 +63,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fun onSettled() {}
         /** Another app went fullscreen (video, photos, games) or came back out of it. */
         fun onFullscreenChanged(fullscreen: Boolean) {}
-        // MERGE-TODO: main's secondary-card, reply, volume and ringer gestures. This island
-        // has no second card or ringer row yet, so the defaults keep main's screens compiling.
-        fun onSecondaryExpand(activity: LiveActivity) {}
         fun onReply(activity: LiveActivity) {}
         fun onVolumeChange(fraction: Float) {}
         fun onRingerMode(state: RingerState) {}
@@ -86,9 +83,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     var detached: List<LiveActivity> = emptyList()
         private set
 
-    // Second activity card, drawn under the pill on the same spring family.
-    private val secondaryS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
-    private val secondaryRect = RectF()
+    // Activities waiting behind the pill: one small +N bubble attached to its right edge.
+    private val stackS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
+    private val stackRect = RectF()
 
     fun setDetached(next: List<LiveActivity>) {
         if (next.map { it.key } == detached.map { it.key }) { detached = next; return }
@@ -122,24 +119,25 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     ) == 0f || IslandPreferences.readSettings(context).reduceMotion
     private val reduceMotion: Boolean get() = motionOff
 
-    /** Re-reads Reduce motion after the settings screen changes it, then settles on the new rule. */
-    var secondary: LiveActivity? = null
+    /** Activities waiting behind the pill, drawn as a small +N bubble beside it. */
+    var stackCount = 0
         private set
 
-    fun setSecondary(next: LiveActivity?) {
-        if (next?.key == secondary?.key) {
-            secondary = next
-            invalidate()
-            return
-        }
-        secondary = next
-        secondaryS.target = if (next == null) 0f else 1f
-        if (reduceMotion) secondaryS.snap(secondaryS.target)
+    /** One card at a time: the rest of the stack is a count, never a second card. */
+    fun setStack(count: Int) {
+        val next = count.coerceIn(0, 99)
+        if (next == stackCount) return
+        stackCount = next
+        updateStackTarget()
+        if (reduceMotion) stackS.snap(stackS.target)
         settled = false
         kick()
         invalidate()
-        // The overlay window has to hold the card; show() re-applies the current shape.
-        show(activity, presentation)
+        refreshContentDescription()
+    }
+
+    private fun updateStackTarget() {
+        stackS.target = if (stackCount > 0 && presentation == Presentation.COMPACT) 1f else 0f
     }
 
     /** Main's optional feature set: idle pill, dot music, artwork backdrop, hide for media. */
@@ -366,12 +364,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var drawMs = 0f
     private var outgoing: LiveActivity? = null
     private var contentNode: RenderNode? = null
-    // Reduce Motion: the outgoing activity's content crossfades under the incoming one.
+    // A swapped activity (and Reduce Motion) crossfades the outgoing content under the incoming.
     private var prevActivity: LiveActivity? = null
     private var prevPresentation = Presentation.IDLE
+    private var swapFade = false
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
-        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, secondaryS,
+        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, stackS,
     )
     // Content trails the shell: out before the shape shrinks, in 150 ms after a 60 ms beat.
     private var contentShownAt = 0L
@@ -494,11 +493,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         activity = next
         presentation = p
-        // The second card is a companion to the main one: when the island goes idle there is
-        // nothing for it to sit under, so it leaves with the card.
-        if (next == null && secondary != null) {
-            secondary = null
-            secondaryS.target = 0f
+        // Nothing waits beside a resting or empty island.
+        if (next == null && stackCount != 0) {
+            stackCount = 0
+            stackS.target = 0f
         }
         refreshContentDescription()
         // Mid-intro: the widen stage picks up the latest state itself.
@@ -506,15 +504,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (introS.value < 0.001f && introS.target == 0f) return
         if (introHoldUntil == 0L && !sheenActive() && !isAbsorbing) restoreShapeSprings()
         val spec = specFor(p, next)
-        val growing = spec.w * spec.h >= widthS.value * heightS.value
-        applyShapeSprings(growing)
+        applyShapeSprings()
         minimalS.target = if ((p == Presentation.COMPACT || p == Presentation.CIRCLE) &&
             detached.isNotEmpty()) 1f else 0f
         if (previousPresentation != p) cycleS.snap(0f)
         if (p != Presentation.COMPACT) dragExpand = 0f
         if (previousPresentation != p || previousKey != next?.key || previousMode != next?.mode) {
             restartContentGate()
-            if (reduceMotion && previousActivity != null) {
+            // A different activity inside the same card cross-fades instead of cutting.
+            swapFade = !reduceMotion && previousActivity != null && next != null &&
+                previousKey != next.key && previousPresentation == p
+            if ((reduceMotion || swapFade) && previousActivity != null) {
                 prevActivity = previousActivity
                 prevPresentation = previousPresentation
             }
@@ -561,6 +561,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Content fades in slowly once the shape has room, and fades out fast so it never squashes. */
     private fun setContentTargets(p: Presentation) {
+        updateStackTarget()
         expandedA.target = if (p == Presentation.EXPANDED) 1f else 0f
         expandedA.stiffness = if (p == Presentation.EXPANDED) IslandMotion.CONTENT_IN_K else IslandMotion.CONTENT_OUT_K
         val compactish = p == Presentation.COMPACT || p == Presentation.CIRCLE || p == Presentation.BAR
@@ -626,27 +627,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         kick()
     }
 
-    private fun restoreShapeSprings() {
-        shapeSprings.forEach { it.stiffness = IslandMotion.SHAPE_K }
-        widthS.dampingRatio = IslandMotion.WIDTH_DAMPING_RATIO
-        heightS.dampingRatio = IslandMotion.HEIGHT_DAMPING_RATIO
-        radiusS.dampingRatio = IslandMotion.RADIUS_DAMPING_RATIO
-        centerS.dampingRatio = IslandMotion.CENTER_DAMPING_RATIO
-        topS.dampingRatio = 0.86f
-    }
+    private fun restoreShapeSprings() = applyShapeSprings()
 
-    /** Expand overshoots on a 0.45 s spring; collapse lands flat on a 0.35 s one. */
-    private fun applyShapeSprings(growing: Boolean) {
-        val k = IslandMotion.stiffnessFor(
-            if (growing) IslandMotion.EXPAND_RESPONSE_S else IslandMotion.COLLAPSE_RESPONSE_S
-        )
-        val ratio = if (growing) IslandMotion.EXPAND_DAMPING_RATIO else IslandMotion.COLLAPSE_DAMPING_RATIO
-        shapeSprings.forEach { it.stiffness = k }
-        widthS.dampingRatio = ratio
-        heightS.dampingRatio = ratio
-        radiusS.dampingRatio = ratio
-        centerS.dampingRatio = ratio
-        topS.dampingRatio = ratio
+    /**
+     * One spring for every shape change. Compact, expanded and collapse all run on the same
+     * response and bounce, so the card grows out of the cutout and falls back with the same feel
+     * instead of looking like two different objects.
+     */
+    private fun applyShapeSprings() {
+        val k = IslandMotion.stiffnessFor(IslandMotion.SHAPE_RESPONSE_S)
+        val ratio = IslandMotion.SHAPE_DAMPING_RATIO
+        shapeSprings.forEach { it.stiffness = k; it.dampingRatio = ratio }
     }
 
     private fun restartContentGate() {
@@ -681,10 +672,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // zone, so a pull-down that starts on (or just under) the pill must stay inside our
         // window for the whole drag instead of being handed to the system mid-gesture.
         val slack = if (activity == null) dp(14f) else dp(30f)
-        val second = if (secondary == null) 0f else dp(8f) + secondCardHeight(spec.h)
         return Pair(
             resources.displayMetrics.widthPixels,
-            ((baseTop + spec.h + second + slack) * fit.scale).toInt(),
+            ((baseTop + spec.h + slack) * fit.scale).toInt(),
         )
     }
 
@@ -960,8 +950,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
         shapePaint.color = baseColor
         val bodyAlpha = (255 * (1f - absorb * 0.3f) * min(1f, intro * 2.5f)).toInt()
-        // The second activity card lives under the pill, so it is drawn before the body.
-        drawSecondCard(canvas, bodyAlpha)
+        // The waiting-count bubble is drawn on top of the body, attached to the pill.
+        drawStack(canvas, bodyAlpha)
         shapePaint.alpha = bodyAlpha
         canvas.drawRoundRect(rect, r, r, shapePaint)
         if (features.artworkBackdrop) a?.artwork?.let { drawArtBackdrop(canvas, rect, r, it, bodyAlpha) }
@@ -994,8 +984,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             canvas.scale(sc, sc, rect.centerX(), rect.centerY())
         }
 
-        // Reduce Motion: real crossfade — outgoing content fades out under the incoming content.
-        if (reduceMotion && prevActivity != null && gate < 0.999f) {
+        // Crossfade: a swapped activity (or Reduce Motion) fades the old content out under the
+        // incoming content, so a card never looks like a slideshow.
+        if (prevActivity != null && gate < 0.999f) {
             canvas.saveLayerAlpha(
                 0f, 0f, width / fit.scale, height / fit.scale, ((1f - gate) * 255).toInt()
             )
@@ -1202,44 +1193,29 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     /**
-     * How tall the second card may be: pill plus card stay inside the 247 dp band, so a tall
-     * expanded card shortens the second one instead of pushing it out of the window.
+     * One card at a time. Any activity after the first becomes a small bubble beside the pill
+     * with its count ("+1", "+2"), never a second card. It grows out of the pill's right edge
+     * on the same spring family and shrinks back when the stack empties.
      */
-    private fun secondCardHeight(mainHeight: Float): Float {
-        if (secondary == null || activity == null) return 0f
-        val room = dp(SECONDARY_BAND_DP) - (baseTop + mainHeight + dp(8f))
-        return min(dp(SECONDARY_HEIGHT_DP), room).coerceAtLeast(0f)
-    }
-
-    /**
-     * Second live activity: its own rounded card under the pill, the same body colour, corner
-     * rule and type sizes as the expanded cards, sliding out from under the pill on a spring.
-     */
-    private fun drawSecondCard(canvas: Canvas, bodyAlpha: Int) {
-        val a = secondary ?: return
-        val s = secondaryS.value.coerceIn(0f, 1f)
+    private fun drawStack(canvas: Canvas, bodyAlpha: Int) {
+        if (stackCount < 1) return
+        val s = stackS.value.coerceIn(0f, 1f)
         if (s < 0.01f) return
-        val h = secondCardHeight(heightS.value + stretchS.value)
-        if (h < dp(34f)) return
-        val w = max(rect.width(), dp(190f)).coerceAtMost(expandedWidth())
-        val cx = rect.centerX()
-        val top = rect.bottom + dp(8f) * s
-        secondaryRect.set(cx - w / 2f, top, cx + w / 2f, top + h * s)
-        val r = min(dp(26f), h / 2f)
+        val r = dp(STACK_RADIUS_DP) * (0.55f + 0.45f * s)
+        // Never past the screen edge: on a narrow phone the bubble tucks into the pill instead.
+        val limit = width / fit.scale - dp(4f) - r
+        val cx = min(rect.right + dp(STACK_GAP_DP) + r, limit).coerceAtLeast(rect.left + r)
+        val cy = rect.centerY()
+        stackRect.set(cx - r, cy - r, cx + r, cy + r)
         shapePaint.color = baseColor
         shapePaint.alpha = bodyAlpha
-        canvas.drawRoundRect(secondaryRect, r, r, shapePaint)
-        if (s < 0.6f) return
-        val alpha = (((s - 0.6f) / 0.4f) * 255).toInt().coerceAtMost(bodyAlpha)
-        val pad = dp(18f)
-        val l = secondaryRect.left + pad
-        val rr = secondaryRect.right - pad
-        val cy = secondaryRect.centerY()
-        drawModeIcon(canvas, a, l + dp(11f), cy, dp(12f), alpha)
-        val tx = l + dp(34f)
-        text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, NothingStyle.foreground, alpha)
-        val detail = a.subtitle.ifBlank { a.appLabel }
-        text(canvas, detail, tx, cy + dp(16f), rr - tx, smallPaint, GREY, alpha)
+        canvas.drawCircle(cx, cy, r, shapePaint)
+        if (s < 0.45f) return
+        val alpha = (((s - 0.45f) / 0.55f) * 255).toInt().coerceAtMost(bodyAlpha)
+        val label = if (stackCount > 9) "9+" else "+$stackCount"
+        smallPaint.textAlign = Paint.Align.CENTER
+        text(canvas, label, cx, cy + dp(4.2f), r * 2f - dp(2f), smallPaint, NothingStyle.foreground, alpha, center = true)
+        smallPaint.textAlign = Paint.Align.LEFT
     }
 
     private class MinimalCircle(var activity: LiveActivity?, var cx: Float, var cy: Float, var radius: Float)
@@ -2474,8 +2450,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** A detached circle: tap swaps it into the pill, long-press opens its app. */
     private var circleDown: LiveActivity? = null
-    /** A touch that started on the second card: it only ever counts as a tap. */
-    private var cardDown = false
+    /** A touch that started on the +N bubble: it only ever counts as a tap. */
+    private var bubbleDown = false
     private var circleLongFired = false
     private val circleLongPress = Runnable {
         val a = circleDown ?: return@Runnable
@@ -2505,9 +2481,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         return true
                     }
                 }
-                // The second card sits below the pill, outside the pill's gesture inset.
-                if (secondary != null && secondaryS.value > 0.5f && secondaryRect.contains(e.x, e.y)) {
-                    cardDown = true
+                // The +N bubble sits beside the pill, outside its gesture inset: a tap cycles.
+                if (stackS.value > 0.5f && stackRect.contains(e.x, e.y)) {
+                    bubbleDown = true
                     tracking = true
                     dragging = false
                     longFired = false
@@ -2548,7 +2524,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (cardDown) return true
+                if (bubbleDown) return true
                 if (!tracking) return false
                 val dx = e.x - downX
                 val dy = e.y - downY
@@ -2591,8 +2567,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     circleLongFired = false
                     return true
                 }
-                if (cardDown) {
-                    cardDown = false
+                if (bubbleDown) {
+                    bubbleDown = false
                     finishTouch()
                     onTapUp(e.x, e.y)
                     return true
@@ -2651,7 +2627,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                cardDown = false
+                bubbleDown = false
                 if (circleDown != null) {
                     circleDown = null
                     circleLongFired = false
@@ -2736,6 +2712,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 c.cx + c.radius + pad, c.cy + c.radius + pad,
             )
         }
+        if (stackS.value > 0.01f) invalidateRect.union(stackRect)
         val s = fit.scale
         invalidate(
             (invalidateRect.left * s).toInt().coerceAtLeast(0),
@@ -2876,16 +2853,20 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun handleTap(x: Float, y: Float) {
         val a = activity
         if (a == null) { callbacks?.onHomeRequest(); return }
-        // The second card expands into the pill: the current activity moves into its slot.
-        val second = secondary
-        if (second != null && secondaryS.value > 0.5f && secondaryRect.contains(x, y)) {
-            callbacks?.onSecondaryExpand(second)
+        // Several activities are live: a tap on the pill (or its +N bubble) moves to the next one
+        // in priority order. With only one, a tap opens its app.
+        if (stackS.value > 0.5f && stackCount > 0 && stackRect.contains(x, y)) {
             feedback.tick()
+            callbacks?.onCycle()
             return
         }
         when (presentation) {
             Presentation.IDLE -> return
-            Presentation.COMPACT, Presentation.CIRCLE, Presentation.BAR -> callbacks?.onOpen(a)
+            Presentation.COMPACT -> if (stackCount > 0) {
+                feedback.tick()
+                callbacks?.onCycle()
+            } else callbacks?.onOpen(a)
+            Presentation.CIRCLE, Presentation.BAR -> callbacks?.onOpen(a)
             Presentation.EXPANDED -> {
                 actionHits.firstOrNull { it.first.contains(x, y) }?.let {
                     callbacks?.onAction(a, it.second)
@@ -2971,7 +2952,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 "Charging, ${a.batteryPercent ?: 50} percent$eta"
             }
             else -> "${a.appLabel}: ${a.title}" + (a.chronometerText()?.let { ", $it" } ?: "")
-        }
+        } + if (stackCount > 0) " " + String.format(context.getString(R.string.cd_stack), stackCount) else ""
         if (desc == contentDescription) return
         // Shape changes and new cards refresh immediately; only live clocks are throttled.
         val isClock = a?.clockMs() != null
@@ -2979,6 +2960,21 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         lastDescAt = now
         contentDescription = desc
     }
+
+    // ---------------------------------------------------------------- instrumented measurement
+
+    /**
+     * Steps every spring by a fixed frame without a display, so an instrumented test can measure
+     * the real draw cost of expand, collapse and swap at a fixed cadence.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun advanceForTest(dtSeconds: Float) {
+        for (s in springs) s.step(dtSeconds)
+        settled = springs.all { it.isAtRest }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal val settledForTest: Boolean get() = settled
 
     companion object {
         /** Set only by the debug receiver: logs every frame's shell geometry for measurement. */
@@ -2991,8 +2987,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         private const val ROLL_MS = 320L
         private const val DESC_THROTTLE_MS = 5_000L
 
-        /** Pill plus second card never pass this band, measured from the camera down. */
-        private const val SECONDARY_BAND_DP = 300f
-        private const val SECONDARY_HEIGHT_DP = 72f
+        /** The +N bubble that stands in for the rest of the stack beside the pill. */
+        private const val STACK_RADIUS_DP = 13f
+        private const val STACK_GAP_DP = 4f
     }
 }

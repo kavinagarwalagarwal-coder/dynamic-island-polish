@@ -107,7 +107,7 @@ class FeatureIslandRenderTest {
                 scenario.onActivity { activity ->
                     val view = findIsland(activity.window.decorView)!!
                     view.applyFeatures(IslandFeatureSet())
-                    view.setSecondary(null)
+                    view.setStack(0)
                     view.show(live, presentation)
                 }
                 SystemClock.sleep(1300)
@@ -122,7 +122,7 @@ class FeatureIslandRenderTest {
             scenario.onActivity { activity ->
                 val view = findIsland(activity.window.decorView)!!
                 view.applyFeatures(IslandFeatureSet(shortCompact = true, compactHeightDp = 32f, colouredBubbles = true))
-                view.setSecondary(timer)
+                view.setStack(1)
                 view.show(music, Presentation.COMPACT)
             }
             SystemClock.sleep(1500)
@@ -130,7 +130,7 @@ class FeatureIslandRenderTest {
             scenario.onActivity { activity ->
                 val view = findIsland(activity.window.decorView)!!
                 view.applyFeatures(IslandFeatureSet(outline = OutlineMode.ALWAYS, compactHeightDp = 40f))
-                view.setSecondary(timer)
+                view.setStack(1)
                 view.show(music, Presentation.COMPACT)
             }
             SystemClock.sleep(1500)
@@ -139,7 +139,7 @@ class FeatureIslandRenderTest {
             scenario.onActivity { activity ->
                 val view = findIsland(activity.window.decorView)!!
                 view.applyFeatures(IslandFeatureSet(edgeGlow = true))
-                view.setSecondary(null)
+                view.setStack(0)
                 view.show(music, Presentation.COMPACT)
             }
             SystemClock.sleep(1500)

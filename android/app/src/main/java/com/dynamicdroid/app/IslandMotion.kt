@@ -76,7 +76,16 @@ object IslandMotion {
     /** Status bar glyph zone on each side; the island never enters it. */
     const val GLYPH_SIDE_MARGIN_DP = 82f
 
-    // Shape spring, per direction. Expand overshoots ~5%; collapse lands flat.
+    /**
+     * One shape spring for compact, expanded and collapse. Every change runs on this same clock,
+     * so a card that opens and the pill it falls back to look like the same object. The response
+     * equals the old neutral SHAPE_K (224) and the bounce sits between the old expand and collapse.
+     */
+    const val SHAPE_RESPONSE_S = 0.42f
+    const val SHAPE_DAMPING_RATIO = 0.74f
+
+    // Per-direction tuning, kept for the spring regression tests; the island itself uses the one
+    // SHAPE_RESPONSE_S spring above for every shape change.
     const val EXPAND_RESPONSE_S = 0.45f
     // 0.68 gives the ~5% single bounce the device traces show at 0.72 as 3.2%.
     const val EXPAND_DAMPING_RATIO = 0.68f

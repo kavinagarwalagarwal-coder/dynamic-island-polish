@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.PowerManager
@@ -31,8 +32,9 @@ import kotlin.math.max
 /**
  * Hosts the island window and decides what it shows.
  *
- * - Up to three ongoing activities are live at once: the newest wraps the pill and the other
- *   two detach into minimal circles left and right. Older ones queue until a slot frees up.
+ * - Only one activity holds the pill at a time. Any others wait in a small +N bubble beside it,
+ *   and a tap on the pill cycles through them in priority order (call, music, timer, download,
+ *   then the rest). A long press still opens the current card.
  * - Transient ones (messages, charging) briefly expand on top, then hand back.
  * - The ongoing activity hides while its app is open and flies into the island when you leave it.
  * - The window only ever grows before an animation and shrinks after it settles, so it never
@@ -44,8 +46,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var params: WindowManager.LayoutParams? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    /** Ongoing activities in arrival order; the newest wraps the pill, older ones detach. */
+    /** Ongoing activities in arrival order; the ranked first one holds the pill. */
     private val ongoing = LinkedHashMap<String, LiveActivity>()
+    /** When each app's last card ended, for the 60-second cooldown. */
+    private val lastEnded = HashMap<String, Long>()
+    /** The key whose card just ended: the next render falls back instead of opening a new card. */
+    private var endedKey: String? = null
     private var transient: LiveActivity? = null
     /** Debug builds only: the demo card that should open as a full card. */
     private var demoExpandKey: String? = null
@@ -68,17 +74,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private val transientQueue = ArrayDeque<LiveActivity>()
     private val clearTransient = Runnable { popTransient() }
 
-    /**
-     * Order for the pill and the second card: a call, then music, a timer, a download, then
-     * everything else. The second card takes the next activity in this order.
-     */
-    private fun activityRank(mode: IslandMode): Int = when (mode) {
-        IslandMode.CALL -> 0
-        IslandMode.MUSIC -> 1
-        IslandMode.TIMER -> 2
-        IslandMode.DOWNLOAD -> 3
-        else -> 4
-    }
+    /** Order for the pill: a call, then music, a timer, a download, then everything else. */
+    private fun activityRank(mode: IslandMode): Int = IslandStack.rank(mode)
 
     private fun dwellFor(a: LiveActivity): Long = when {
         // Hardware bars clear quickly like iOS; everything else uses the settings' dwell,
@@ -481,7 +478,18 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             it.value.mode == IslandMode.TIMER && it.value.pausedTimerMs == null && it.value.clockMs() == 0L
         }?.let {
             ongoing.remove(it.key)
+            noteEnded(it.key, it.value)
             if (ongoing.isEmpty()) watcher?.stop()
+        }
+        // Clean end: the card that just ended falls back to the pill (or to idle). It never opens
+        // the next activity's card, so nothing flashes that the user did not ask for.
+        endedKey?.let { key ->
+            if (view.activity?.key == key) {
+                presentation = Presentation.COMPACT
+                handler.removeCallbacks(autoCollapse)
+                if (transient == null) timerPeek = false
+            }
+            endedKey = null
         }
         val t = transient
         val live = ongoing.values.filter { it.packageName != foregroundPkg }
@@ -509,21 +517,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             o.key == demoExpandKey -> Presentation.EXPANDED
             else -> presentation
         }
-        // The top activity keeps the pill and the next one becomes the second card. Anything
-        // beyond those two detaches into the circles left then right. A ping pushes every live
-        // activity out to the circles for its dwell. Auto-fetched cricket scores never become the
-        // second card: a second rounded island under the main one just clutters the screen.
-        val secondCandidate = if (t == null && o != null &&
-            (p == Presentation.COMPACT || p == Presentation.EXPANDED)) ranked.getOrNull(1) else null
-        val second = if (secondCandidate?.key == CricketScores.KEY) null else secondCandidate
-        val detached = when {
-            p == Presentation.CIRCLE -> ranked.drop(2).take(IslandMotion.MAX_DETACHED).reversed()
-            t == null && p == Presentation.COMPACT ->
-                ranked.drop(2).take(IslandMotion.MAX_DETACHED).reversed()
-            else -> emptyList()
-        }
-        view.setDetached(detached)
-        if (view.secondary?.key != second?.key) view.setSecondary(second)
+        // One card at a time: every activity after the first is a count on the pill, never a
+        // second card. A transient card covers the screen, so it shows no count for its dwell.
+        view.setStack(if (t == null && o != null) ranked.size - 1 else 0)
         // Calls stay visible even over fullscreen video; everything else steps aside. The
         // island also hides behind the keyguard instead of leaving a black pill on the lock screen.
         val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
@@ -566,6 +562,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (!features.cricketPill && activity.key == CricketScores.KEY) return
         if (activity.mode == IslandMode.VOLUME && !features.volume) return
         if (activity.mode == IslandMode.BRIGHTNESS && !features.brightness) return
+        // The user's own filter: block list, quiet hours and the 60-second cooldown.
+        if (filtered(activity)) return
         if (activity.isTransient) {
             when {
                 transient?.key == activity.key -> {
@@ -615,12 +613,38 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (transient?.key == key) {
             transient = null
             handler.removeCallbacks(clearTransient)
+            endedKey = key
         }
-        if (ongoing.remove(key) != null) {
+        ongoing.remove(key)?.let { removed ->
+            noteEnded(key, removed)
             presentation = Presentation.COMPACT
             if (ongoing.isEmpty()) watcher?.stop()
         }
         render()
+    }
+
+    /** Remember when a card ended: the cooldown and the clean-end fallback both read this. */
+    private fun noteEnded(key: String, activity: LiveActivity) {
+        endedKey = key
+        if (activity.packageName != packageName) lastEnded[activity.packageName] = SystemClock.elapsedRealtime()
+    }
+
+    /** True when the user's filters keep this activity off the island right now. */
+    private fun filtered(activity: LiveActivity): Boolean {
+        val reason = IslandFilterRules.reason(
+            mode = activity.mode,
+            packageName = activity.packageName,
+            blocked = IslandCustomization.blockedApps(this),
+            quiet = IslandCustomization.quietNow(this),
+            cooldownMs = if (IslandCustomization.cooldownEnabled(this)) IslandFilterRules.COOLDOWN_MS else 0L,
+            endedAt = lastEnded[activity.packageName],
+            now = SystemClock.elapsedRealtime(),
+            // Updates of the activity already on screen are never held back by the cooldown.
+            isNewKey = ongoing[activity.key] == null && transient?.key != activity.key,
+        )
+        if (reason == IslandFilterRules.Drop.NONE) return false
+        if (IslandView.traceMotion) android.util.Log.d("DDFilter", "$reason ${activity.key}")
+        return true
     }
 
     private fun onForegroundChanged(pkg: String) {
@@ -716,24 +740,17 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         render()
     }
 
-    /** Tap on the second card: that activity takes the pill and opens as its full card. */
-    override fun onSecondaryExpand(activity: LiveActivity) {
-        if (ongoing[activity.key] == null) return
-        primaryOverride = activity.key
-        timerPeek = false
-        presentation = Presentation.EXPANDED
-        render()
-    }
-
-    /** Horizontal swipe: the next detached activity becomes the pill. */
+    /** Tap on the pill: the next activity in priority order takes it. */
     override fun onCycle() {
-        if (ongoing.size < 2) return
-        val entries = ongoing.entries.toList()
-        val primary = entries.last()
-        ongoing.clear()
-        ongoing[primary.key] = primary.value
-        entries.dropLast(1).forEach { ongoing[it.key] = it.value }
-        primaryOverride = null
+        val live = ongoing.values.filter { it.packageName != foregroundPkg }
+        if (live.size < 2) return
+        val ranked = live.withIndex()
+            .sortedWith(compareBy({ activityRank(it.value.mode) }, { -it.index }))
+            .map { it.value }
+        val current = primaryOverride ?: ranked.first().key
+        val at = ranked.indexOfFirst { it.key == current }
+        primaryOverride = ranked[(if (at < 0) 0 else at + 1) % ranked.size].key
+        timerPeek = false
         presentation = Presentation.COMPACT
         render()
     }

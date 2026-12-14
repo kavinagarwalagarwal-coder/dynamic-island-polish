@@ -77,13 +77,8 @@ class OnboardingOverlay(
         override fun onSwitchActivity() {
             val next = waiting ?: return
             waiting = demo
-            island.setSecondary(waiting)
+            island.setStack(if (waiting == null) 0 else 1)
             show(next, Presentation.COMPACT)
-        }
-        override fun onSecondaryExpand(activity: LiveActivity) {
-            waiting = demo
-            island.setSecondary(waiting)
-            show(activity, Presentation.EXPANDED)
         }
         override fun onMedia(activity: LiveActivity, command: String, positionMs: Long?) {
             if (command == IslandBus.MEDIA_TOGGLE) demo?.let { show(it.copy(isPlaying = !it.isPlaying), island.presentation) }
@@ -288,7 +283,7 @@ class OnboardingOverlay(
         val music = host.demoMusic(true)
         bigLogo.visibility = if (index == steps.lastIndex) VISIBLE else GONE
         island.visibility = if (index == steps.lastIndex) INVISIBLE else VISIBLE
-        if (index != 4) { waiting = null; island.setSecondary(null) }
+        if (index != 4) {             waiting = null; island.setStack(0) }
         when (index) {
             0 -> {
                 show(null, Presentation.IDLE)
@@ -320,7 +315,7 @@ class OnboardingOverlay(
             }
             4 -> {
                 waiting = host.demoTimer()
-                island.setSecondary(waiting)
+                island.setStack(if (waiting == null) 0 else 1)
                 show(music, Presentation.COMPACT)
                 at(900L) { aimAtIsland(.32f, .5f) }
                 at(1_500L) { drag(dp(110f), 0f) }

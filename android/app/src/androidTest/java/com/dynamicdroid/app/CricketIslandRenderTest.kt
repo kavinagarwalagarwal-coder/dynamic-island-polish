@@ -63,7 +63,7 @@ class CricketIslandRenderTest {
                 scenario.onActivity {
                     val view = findIsland(it.window.decorView)!!
                     view.applyFeatures(IslandFeatureSet(look = look))
-                    view.setSecondary(null)
+                    view.setStack(0)
                     view.show(a, p)
                 }
                 SystemClock.sleep(2500)

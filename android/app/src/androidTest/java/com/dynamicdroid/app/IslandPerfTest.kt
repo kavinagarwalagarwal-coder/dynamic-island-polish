@@ -44,7 +44,7 @@ class IslandPerfTest {
         scenario.onActivity { activity ->
             val view = findIsland(activity.window.decorView)!!
             view.applyFeatures(IslandFeatures.read(activity).copy(dotMusic = dots))
-            view.applyFit(IslandFit(alignCamera = false)); view.setSecondary(null)
+            view.applyFit(IslandFit(alignCamera = false)); view.setStack(0)
             view.show(music, Presentation.COMPACT)
         }
         SystemClock.sleep(1200)
