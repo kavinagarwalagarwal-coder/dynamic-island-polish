@@ -141,6 +141,15 @@ class MainActivity : AppCompatActivity() {
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = false
+        // Edge-to-edge with the real navigation bar and gesture area: the page surface runs under
+        // it and the bar icons follow the phone's light or dark setting.
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            .isAppearanceLightNavigationBars =
+                (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
         buildPreviews()
         // Home shows the next setup step first when something is missing, so it's always the start.
         page = "Home"
@@ -725,7 +734,7 @@ class MainActivity : AppCompatActivity() {
             addView(search, row(dp(50)))
             addView(list, LinearLayout.LayoutParams(-1, dp(280)).apply { topMargin = dp(8) })
         }
-        val dialog = android.app.AlertDialog.Builder(this, R.style.IslandDialog)
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle(getString(when {
                 blocked -> R.string.apps_blocked_title
                 allowed -> R.string.apps_allowed_title
@@ -766,7 +775,7 @@ class MainActivity : AppCompatActivity() {
                 IslandBus.MEDIA_NEXT to getString(R.string.media_next), IslandBus.MEDIA_SEEK to getString(R.string.media_seek))
             val current = IslandCustomization.mediaSelection(this, activity.packageName) ?: options.map { it.first }.toSet()
             val selected = current.toMutableSet()
-            android.app.AlertDialog.Builder(this, R.style.IslandDialog).setTitle(getString(R.string.music_controls_title, activity.appLabel))
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.music_controls_title, activity.appLabel))
                 .setMultiChoiceItems(options.map { it.second }.toTypedArray(), BooleanArray(options.size) { options[it].first in selected }) { _, index, checked ->
                     if (checked) selected += options[index].first else selected -= options[index].first
                 }.setNeutralButton(getString(R.string.common_use_defaults)) { _, _ ->
@@ -780,7 +789,7 @@ class MainActivity : AppCompatActivity() {
         if (actions.isEmpty()) { toast(getString(R.string.no_quick_actions)); return }
         val current = IslandCustomization.actionSelection(this, activity.packageName)
         val selected = (current ?: actions.take(3).map { it.label }.toSet()).toMutableSet()
-        android.app.AlertDialog.Builder(this, R.style.IslandDialog).setTitle(getString(R.string.quick_actions_title, activity.appLabel))
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.quick_actions_title, activity.appLabel))
             .setMultiChoiceItems(actions.map { it.label }.toTypedArray(), BooleanArray(actions.size) { actions[it].label in selected }) { _, index, checked ->
                 val label = actions[index].label
                 if (checked && selected.size >= 3) { toast(getString(R.string.quick_actions_max)); return@setMultiChoiceItems }
@@ -796,7 +805,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun chooseAppStyle() {
         val apps = installedApps(); if (apps.isEmpty()) return
-        android.app.AlertDialog.Builder(this, R.style.IslandDialog).setTitle(getString(R.string.style_choose_app))
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.style_choose_app))
             .setItems(apps.map { it.label }.toTypedArray()) { _, index -> editAppStyle(apps[index]) }.show()
     }
 
@@ -826,7 +835,7 @@ class MainActivity : AppCompatActivity() {
             text = getString(R.string.style_color, accentName(IslandCustomization.accentChoice(this@MainActivity, app.packageName)))
             isAllCaps = false; background = controlBackground(); setTextColor(NothingStyle.foreground)
             setOnClickListener {
-                android.app.AlertDialog.Builder(this@MainActivity, R.style.IslandDialog).setTitle(getString(R.string.style_color_title, app.label))
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity).setTitle(getString(R.string.style_color_title, app.label))
                     .setSingleChoiceItems(IslandCustomization.accents.indices.map { accentName(it) }.toTypedArray(),
                         IslandCustomization.accentChoice(this@MainActivity, app.packageName)) { dialog, choice ->
                         IslandCustomization.setAccentChoice(this@MainActivity, app.packageName, choice)
@@ -835,7 +844,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         column.addView(accentButton, row(-2).apply { topMargin = dp(8) })
-        android.app.AlertDialog.Builder(this, R.style.IslandDialog).setTitle(app.label).setView(column)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(app.label).setView(column)
             .setNeutralButton(getString(R.string.common_use_defaults)) { _, _ ->
                 IslandCustomization.setPreferredExpanded(this, app.packageName, null)
                 IslandCustomization.setMotionSpeed(this, app.packageName, 1f)
@@ -885,7 +894,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun saveProfile() {
         val input = android.widget.EditText(this).apply { hint = getString(R.string.profile_hint); setSingleLine() }
-        android.app.AlertDialog.Builder(this, R.style.IslandDialog).setTitle(getString(R.string.profile_save_title)).setView(input)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.profile_save_title)).setView(input)
             .setNegativeButton(getString(R.string.common_cancel), null).setPositiveButton(getString(R.string.common_save)) { _, _ ->
                 val name = input.text.toString().trim().ifBlank { "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}" }
                 IslandProfileStore.save(this, name, fit); refreshCustomization(); toast(getString(R.string.profile_saved))
@@ -894,7 +903,7 @@ class MainActivity : AppCompatActivity() {
     internal fun loadProfile() {
         val names = IslandProfileStore.names(this).sorted()
         if (names.isEmpty()) { toast(getString(R.string.profile_need_save)); return }
-        android.app.AlertDialog.Builder(this, R.style.IslandDialog).setTitle(getString(R.string.profile_load_title)).setItems(names.toTypedArray()) { _, index ->
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.profile_load_title)).setItems(names.toTypedArray()) { _, index ->
             IslandProfileStore.load(this, names[index])?.let { next ->
                 fit = next
                 updateFit(); toast(getString(R.string.profile_loaded, names[index]))
@@ -903,7 +912,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun manageProfiles(names: List<String>) {
         if (names.isEmpty()) return
-        android.app.AlertDialog.Builder(this, R.style.IslandDialog).setTitle(getString(R.string.profile_remove_title)).setItems(names.toTypedArray()) { _, index ->
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.profile_remove_title)).setItems(names.toTypedArray()) { _, index ->
             IslandProfileStore.remove(this, names[index]); toast(getString(R.string.profile_removed))
         }.setNegativeButton(getString(R.string.common_done), null).show()
     }
@@ -942,7 +951,7 @@ class MainActivity : AppCompatActivity() {
         7 -> R.string.accent_pink; else -> R.string.accent_default
     })
     internal fun explainPopupGrant() {
-        android.app.AlertDialog.Builder(this, R.style.IslandDialog)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.popups_grant_title))
             .setMessage(getString(R.string.popups_grant_body, HeadsUpControl.grantCommand(this)))
             .setNegativeButton(getString(R.string.common_done), null)

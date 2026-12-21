@@ -127,3 +127,50 @@ In `docs/images/polish/`: `compact.png`, `one-card-plus-one.png`, `three-activit
 - The accessibility overlay path, the status band and the wallpaper slice need a real launcher and a real wallpaper.
 - Haptics and the long-press feel need a finger.
 - The live multi-activity overlay did not show on the AVD in this run. The render tests and the preview show the same views, but a phone should confirm the service path.
+
+## 7. Built into the phone (2026-12-21)
+
+### Island
+
+- The shell is pure `#000000` in both themes. No shadow, outline, lighter rim or gradient at rest.
+- The top edge is flush with the screen top. The height comes from the phone: `status_bar_height`, the status bar inset and the top cutout bottom, whichever is largest. The compact pill and the idle pill fill that band.
+- The corner radius is half the compact height for every shape: compact, idle, bar and expanded.
+- Width follows the screen. The compact pill keeps clear of the rounded corners and the side glyph clusters. The expanded card keeps a clear side margin. The pill centres on the camera cutout x, not the screen x.
+- Text uses the system sans-serif: 16 sp medium titles, 14 sp body, 12 sp labels and 28 sp digits with tabular figures. Accents are white and grey. A selected theme changes accents only.
+- Wallpaper glass is an expanded-only highlight. At rest the pill is pure black, with no translucency. The rim is fainter and skipped when not highlighted.
+
+### Companion app
+
+- Material 3 dynamic colour: Material You colours from the wallpaper on Android 12+, and the baseline scheme on older phones. The system font is used throughout.
+- Standard parts: `ListItem` rows with Material `Switch`, filled tonal buttons, filter chips, sliders, radio buttons, segmented buttons and a full-width `NavigationBar` with icons. Dialogs use `MaterialAlertDialogBuilder`.
+- Edge-to-edge: a solid black status bar strip of the exact inset height, with white icons in light and dark. The navigation bar is transparent and its icons follow the theme. The page scrolls under the app bar.
+- The Islands page stays short: island on/off, cricket pill, block list, cooldown, quiet hours, live preview, test button, search field and Advanced. The preview and the test button use the same `IslandView` as the overlay. They sit on a dynamic-colour gradient so the black pill reads.
+
+### Measured on the Pixel 35 AVD (API 35, 1080x2400, 420 dpi)
+
+- Status band 136 px (`status_bar_height`), status bar inset 136 px, cutout bounding rect (480, 0)-(625, 136).
+- Compact pill: x 259-845, y 0-135. Centre x 552.5 = cutout centre. Flush top. Capsule corners.
+- Expanded music card: x 58-1021, y 0-462. 58 px (22 dp) side margin. Flush top. Capsule corners.
+- Narrow profile (`wm size 720x1600`, same density): pill x 225-511 (centre 368 = cutout centre 368), y 0-135.
+- Wide profile (`wm size 1440x3200`, same density): cutout (640, 0)-(833, 181). Pill x 414-1058 (centre 736 = cutout centre 736), y 0-180 (height = cutout bottom 181 px).
+- The app status bar strip is `#000000` in both themes (pixel check at y = 5..130). The page surface follows the theme.
+
+### Tests
+
+- `:app:testStandardDebugUnitTest`: 91 tests pass.
+- Instrumentation on the Pixel 35 AVD: `PolishRenderTest`, `WallpaperGlassRenderingTest`, `IslandFrameTimingTest`, `CardSizeRenderTest`, `FeatureIslandRenderTest` and `DeviceCompatibilityTest` pass. `DeviceCompatibilityTest` now samples until the overlay window has regrown, because it used to read the window height one layout pass early.
+- Both flavours build: `:app:assembleStandardDebug`, `:app:assembleAndroid17Debug`, `:app:assembleStandardPerformance` and `:app:assembleAndroid17Performance`.
+- The full instrumentation suite runs in CI on an API 36 emulator with hardware acceleration. The local software-rendered AVD is slow on the glass, dot-music and perf tests.
+
+### Screenshots
+
+In `docs/images/polish/`: `compact.png`, `one-card-plus-one.png`, `three-activity-stack.png`, `expanded-music.png`, `expanded-timer.png` (rendered from `IslandView`), `settings.png`, `settings-light.png`, `settings-dark.png`, `preview-light.png`, `preview-dark.png` (live app), `island-home-compact.png`, `island-home-expanded.png` (live overlay over the home screen wallpaper), `narrow-profile-compact.png` and `wide-profile-compact.png`.
+
+### Needs a real phone
+
+- Real cutout: shape, size and position differ by phone. The AVD cutout is a centred circle. A left or right hole, a wider pill or a teardrop needs a check that the pill still centres on the camera and stays inside the band.
+- Real Material You palette: the AVD follows its own wallpaper. A phone with a different wallpaper shows the real colours.
+- System status bar over the overlay: the system clock and icons draw above the overlay window. The compact pill sits around the camera and leaves them clear. The expanded card spans the band, so the system clock and icons show over its top corners (see `island-home-expanded.png`). A phone check should confirm that this reads well, or the card top can be inset below the band.
+- Glass and frame times on a real GPU: the AVD uses a software renderer. Real timings need a phone.
+- Haptics, long-press feel, real notifications, real foreground app detection and the accessibility overlay path need a phone.
+- The narrow and wide profiles were checked for the compact pill only. The expanded card on a real foldable or tablet needs a look.

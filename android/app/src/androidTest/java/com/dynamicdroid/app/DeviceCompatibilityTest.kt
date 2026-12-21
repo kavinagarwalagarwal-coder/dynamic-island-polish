@@ -29,9 +29,9 @@ class DeviceCompatibilityTest {
     }
 
     /**
-     * The merged island pins itself under the cutout at its own baseTop, and the system status
-     * bar stays native. So status_bar_height is the wrong baseline: check the island against the
-     * top it configured for itself and against the window that holds it.
+     * The island is cut into the screen: its baseTop sits flush with the top edge (baseTop = 0),
+     * and the system status bar stays native. So status_bar_height is the wrong baseline: check
+     * the island against the top it configured for itself and against the window that holds it.
      */
     private fun clipReason(view: IslandView): String? {
         val baseTop = IslandView::class.java.getDeclaredField("baseTop")
@@ -43,7 +43,7 @@ class DeviceCompatibilityTest {
         val windowTop = location[1]
         val windowBottom = location[1] + view.height
         return when {
-            baseTop <= 0f -> "configured baseTop sits at the screen edge (baseTop=$baseTop)"
+            baseTop < 0f -> "configured baseTop sits above the screen edge (baseTop=$baseTop)"
             top < windowTop -> "island starts above its window (top=$top windowTop=$windowTop)"
             bottom > windowBottom -> "island is taller than its window (bottom=$bottom windowBottom=$windowBottom)"
             else -> null
@@ -72,7 +72,9 @@ class DeviceCompatibilityTest {
                 val deadline = SystemClock.uptimeMillis() + 8000L
                 var checked = false
                 var clip: String? = null
-                while (!checked && SystemClock.uptimeMillis() < deadline) {
+                // The window is regrown on the layout pass after the card appears, so keep
+                // sampling until the island fits (or the deadline shows it never did).
+                while ((!checked || clip != null) && SystemClock.uptimeMillis() < deadline) {
                     instrumentation.runOnMainSync {
                         val service = IslandBus.listener as? IslandOverlayService
                         val view = service?.let { IslandOverlayService::class.java.getDeclaredField("island").apply { isAccessible = true }.get(it) as? IslandView }
@@ -81,7 +83,7 @@ class DeviceCompatibilityTest {
                             clip = clipReason(view)
                         }
                     }
-                    if (!checked) SystemClock.sleep(100)
+                    if (!checked || clip != null) SystemClock.sleep(100)
                 }
                 assertTrue("Placement test island never appeared", checked)
                 assertNull("Island is clipped by its own window: $clip", clip)

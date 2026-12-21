@@ -69,16 +69,28 @@ class WallpaperGlassRenderingTest {
             scenario.onActivity { activity ->
                 val view = find(activity.window.decorView)!!
                 view.applyWallpaper(WallpaperStyle(enabled = true, strength = .65f), image)
-                view.setStack(1); view.show(music, Presentation.COMPACT)
+                // Glass is expanded-only: the resting pill stays pure black.
+                view.setStack(1); view.show(music, Presentation.EXPANDED)
             }
-            var motionEffects = 0
-            var motionRecordings = 0
             android.os.SystemClock.sleep(1000)
+            var settledEffects = 0
             scenario.onActivity { activity ->
                 val view = find(activity.window.decorView)!!
                 val glass = IslandView::class.java.getDeclaredField("liquidGlass").apply { isAccessible = true }.get(view) as WallpaperLiquidGlass
                 assertTrue("AGSL shader did not compile", glass.hasRuntimeShader)
                 assertTrue("Lens never executed on GPU", glass.wasHardwareRendered)
+                settledEffects = glass.effectBuilds
+            }
+            // Fold back to the black pill: no glass work while it rests, then open again
+            // to measure one bounded morph.
+            scenario.onActivity { find(it.window.decorView)!!.show(music, Presentation.COMPACT) }
+            android.os.SystemClock.sleep(1000)
+            var motionEffects = 0
+            var motionRecordings = 0
+            scenario.onActivity { activity ->
+                val view = find(activity.window.decorView)!!
+                val glass = IslandView::class.java.getDeclaredField("liquidGlass").apply { isAccessible = true }.get(view) as WallpaperLiquidGlass
+                assertEquals("Resting pill kept rebuilding glass", settledEffects, glass.effectBuilds)
                 motionEffects = glass.effectBuilds
                 motionRecordings = glass.recordings
                 view.show(music, Presentation.EXPANDED)

@@ -45,13 +45,13 @@ class WallpaperLiquidGlass(private val context: Context) {
      * settled shape is applied immediately.
      */
     fun draw(canvas: Canvas, stage: RectF, rect: RectF, radius: Float, alpha: Int, renderer: WallpaperSkinRenderer,
-             resizing: Boolean = false) {
+             resizing: Boolean = false, highlight: Boolean = true) {
         if (!renderer.enabled || alpha <= 0 || rect.width() <= 0f || rect.height() <= 0f || stage.isEmpty) return
         if (renderer.style.glass && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT >= 33 && !failed) {
             try {
                 val current = backend ?: Backend().also { backend = it }
                 WallpaperRecovery.markRendering(context)
-                current.draw(canvas, stage, rect, radius, alpha, renderer, resizing)
+                current.draw(canvas, stage, rect, radius, alpha, renderer, resizing, highlight)
                 wasHardwareRendered = true
                 return
             } catch (_: RuntimeException) {
@@ -76,7 +76,8 @@ class WallpaperLiquidGlass(private val context: Context) {
         // Gradient is defined over a unit square once and stretched with a local matrix, so the
         // rim never allocates while the shape animates.
         private val rimMatrix = Matrix()
-        private val rimGradient = LinearGradient(0f, 0f, 1f, 1f, intArrayOf(0x38FFFFFF, 0x05FFFFFF, 0x18FFFFFF),
+        // Subtle glass highlight only: a faint rim, shown only while the card is expanded.
+        private val rimGradient = LinearGradient(0f, 0f, 1f, 1f, intArrayOf(0x1CFFFFFF, 0x03FFFFFF, 0x0CFFFFFF),
             floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 1f; this.shader = rimGradient
@@ -102,7 +103,7 @@ class WallpaperLiquidGlass(private val context: Context) {
         }
 
         fun draw(canvas: Canvas, stage: RectF, rect: RectF, radius: Float, alpha: Int, renderer: WallpaperSkinRenderer,
-                 resizing: Boolean) {
+                 resizing: Boolean, highlight: Boolean) {
             val width = ceil(stage.width()).toInt().coerceAtLeast(1)
             val height = ceil(stage.height()).toInt().coerceAtLeast(1)
             val resized = width != stageWidth || height != stageHeight
@@ -153,7 +154,8 @@ class WallpaperLiquidGlass(private val context: Context) {
                 node.alpha = alpha / 255f
                 canvas.drawRenderNode(node)
             } finally { canvas.restoreToCount(save) }
-            // Thin highlight just inside the clip; it fades with the body instead of flashing white.
+            // Subtle highlight just inside the clip when requested; it fades with the body.
+            if (!highlight) return
             val inset = rim.strokeWidth / 2f
             rimMatrix.setScale(rect.width(), rect.height()); rimMatrix.postTranslate(rect.left, rect.top)
             rimGradient.setLocalMatrix(rimMatrix)

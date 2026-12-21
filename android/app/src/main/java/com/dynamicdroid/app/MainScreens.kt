@@ -21,11 +21,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.WindowInsets
@@ -44,6 +46,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -77,34 +84,35 @@ internal val PAGE_ORDER = listOf("Home", "Islands", "Look", "More")
 private val StatusBand = 54.dp
 
 /**
- * The whole app: a slim header, the current page, and a floating bar to move between four pages.
- * Settings live in cards that fold open, so each page starts short and calm.
+ * The whole app in the phone's Material 3 look: a solid black status bar strip, a slim app bar, the
+ * current page edge-to-edge under it, and the standard Material bottom bar over the system gesture
+ * area. Settings live in grouped sections that fold open, so each page starts short and calm.
  */
 @Composable
 internal fun MainActivity.MainScreen() {
-    val reduce = Motion.reduced(this)
-    Box(Modifier.fillMaxSize().background(Fluid.backdrop)) {
-        // The page owns the window so scrolled content passes behind the solid band above it.
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 20.dp)) {
+    DynamicDroidTheme {
+        val reduce = Motion.reduced(this)
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // The page owns the window so scrolled content passes under the app bar and the bar.
             AnimatedContent(
                 targetState = page,
                 transitionSpec = {
                     val forward = PAGE_ORDER.indexOf(targetState) >= PAGE_ORDER.indexOf(initialState)
                     if (reduce) fadeIn(tween(120)) togetherWith fadeOut(tween(80))
                     else (fadeIn(spring(dampingRatio = 0.9f, stiffness = 360f)) +
-                        slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 360f)) { w -> (if (forward) w else -w) / 8 } +
-                        scaleIn(spring(dampingRatio = 0.88f, stiffness = 360f), initialScale = 0.985f)) togetherWith
+                        slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 360f)) { w -> (if (forward) w else -w) / 8 }) togetherWith
                         (fadeOut(spring(dampingRatio = 1f, stiffness = 460f)) +
-                            slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 400f)) { w -> (if (forward) -w else w) / 8 } +
-                            scaleOut(spring(dampingRatio = 0.9f, stiffness = 400f), targetScale = 0.99f))
+                            slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 400f)) { w -> (if (forward) -w else w) / 8 })
                 },
                 label = "page",
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxSize(),
             ) { name ->
-                // Room at the bottom so the last card scrolls clear of the floating bar.
+                // Room at top for the app bar and at the bottom for the Material bar.
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(top = StatusBand + 6.dp, bottom = 96.dp)) {
+                    .padding(start = 16.dp, end = 16.dp,
+                        top = statusTop + StatusBand + 6.dp, bottom = 80.dp + navBottom + 12.dp)) {
                     val flow = Flow(visit, entered && !reduce)
                     when (name) {
                         "Home" -> HomePage(flow)
@@ -114,17 +122,16 @@ internal fun MainActivity.MainScreen() {
                     }
                 }
             }
+            // Top block: the status bar area stays solid black in both themes (white icons), then
+            // the app bar sits on the page surface. Content scrolls underneath it.
+            Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
+                Box(Modifier.fillMaxWidth().height(statusTop).background(Color.Black))
+                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = 16.dp)) { Header() }
+            }
+            NavBar(PAGE_ORDER.map { it to navLabel(it) }, page,
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()) { selectPage(it) }
         }
-        // Solid black status bar and app bar in both themes: no wallpaper shows through and
-        // nothing is tinted or blurred. Content scrolls underneath this block.
-        Column(
-            Modifier.fillMaxWidth().background(Color.Black)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 20.dp),
-        ) { Header() }
-        NavBar(PAGE_ORDER.map { it to navLabel(it) }, page,
-            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) { selectPage(it) }
     }
 }
 
@@ -137,18 +144,19 @@ internal class Flow(private val key: Any, private val enabled: Boolean) {
 @Composable
 private fun MainActivity.Header() {
     val ready = remember(tick) { readinessText().second }
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(StatusBand), verticalAlignment = Alignment.CenterVertically) {
         AndroidView(
             factory = { ctx -> LogoMarkView(ctx).also { headerLogo = it } },
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(28.dp),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Text(stringResource(R.string.app_name), Modifier.weight(1f).semantics { heading() },
-            style = TextStyle(fontFamily = Fluid.body, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Fluid.foreground))
+            style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1)
         // A small dot: green when the island is running, red (and tappable) when setup is unfinished.
         val dot by animateColorAsState(if (ready) Fluid.good else Fluid.red, Fluid.liquid(), label = "readyDot")
         val label = stringResource(if (ready) R.string.home_ready else R.string.home_setup)
-        Box(Modifier.size(44.dp).clickable(role = Role.Button) { selectPage(if (ready) "Home" else "More") }
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { selectPage(if (ready) "Home" else "More") }
             .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(10.dp).background(dot, CircleShape))
         }
@@ -198,7 +206,12 @@ private fun MainActivity.HomePage(flow: Flow) {
     }
     Box(
         flow.next().fillMaxWidth().padding(top = 12.dp).height(250.dp)
-            .background(Fluid.surface, Fluid.card).padding(start = 6.dp, end = 6.dp, top = 16.dp, bottom = 8.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.surfaceContainerHighest,
+            )))
+            .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 6.dp),
     ) { HostedIsland(preview, Modifier.fillMaxSize()) }
     // One scrolling row of everything the island can show.
     Column(flow.next()) {
@@ -262,6 +275,7 @@ private fun MainActivity.HomePage(flow: Flow) {
     ActionButton(stringResource(R.string.play_tour), flow.next().padding(top = 8.dp)) { showOnboarding() }
 }
 
+@Composable
 private fun Modifier.border1() = this.then(Modifier.border(1.dp, Fluid.line, Fluid.card))
 
 
@@ -282,15 +296,14 @@ private fun MainActivity.IslandsPage(flow: Flow) {
     var query by remember { mutableStateOf("") }
     val q = query.trim()
 
+    // Settings-style search: standard Material search field with a leading magnifier.
     OutlinedTextField(
         value = query, onValueChange = { query = it },
-        placeholder = { Text(stringResource(R.string.settings_search), color = Fluid.muted) },
+        placeholder = { Text(stringResource(R.string.settings_search)) },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        shape = Fluid.pill,
-        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Fluid.foreground, unfocusedTextColor = Fluid.foreground,
-            focusedBorderColor = Fluid.foreground, unfocusedBorderColor = Fluid.line, cursorColor = Fluid.aqua,
-            focusedContainerColor = Fluid.surface, unfocusedContainerColor = Fluid.surface),
+        shape = RoundedCornerShape(28.dp),
     )
 
     // One row model for the quick switches and the deep ones, so search can look at them all.
@@ -370,8 +383,15 @@ private fun MainActivity.IslandsPage(flow: Flow) {
     Column(flow.next()) {
         Heading(stringResource(R.string.settings_preview))
         Note(stringResource(R.string.settings_preview_note), size = 13)
-        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(210.dp)
-            .background(Fluid.surface, Fluid.card).padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 6.dp)) {
+        // The live sample is the same IslandView the overlay draws: black capsule, system type,
+        // and the phone's Material You colours behind it so the shape reads like it does at home.
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(220.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.surfaceContainerHighest,
+            )))
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
             HostedIsland(preview, Modifier.fillMaxSize())
         }
         ActionButton(stringResource(R.string.fit_test)) { testFit() }

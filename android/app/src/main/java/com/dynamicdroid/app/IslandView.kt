@@ -22,6 +22,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.RoundedCorner
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -257,10 +258,47 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         invalidate()
     }
 
-    private var baseTop = dp(8f)
+    private var baseTop = 0f
     private var fit = IslandFit()
     private var cameraX: Float? = null
-    private var cameraTop: Float? = null
+    // System geometry read from the window resources and insets: the top band the status icons
+    // live in, the camera cutout and the rounded screen corners. The island follows these
+    // instead of hard-coded offsets, so it sits cut into the screen on every phone.
+    private var statusBarInset = 0f
+    private var cutoutBottom = 0f
+    private var cutoutWidth = 0f
+    private var cornerRadius = 0f
+    private val statusBarRes = systemDimen("status_bar_height")
+    private val statusBarSidePadding = systemDimen("status_bar_padding_start").let { if (it > 0f) it else dp(16f) }
+
+    private fun systemDimen(name: String): Float {
+        val id = resources.getIdentifier(name, "dimen", "android")
+        return if (id != 0) resources.getDimensionPixelSize(id).toFloat() else 0f
+    }
+
+    /** Height of the status band the system centres its icons in: cutout or status bar. */
+    private fun bandHeight(): Float {
+        val band = max(statusBarRes, max(statusBarInset, cutoutBottom))
+        return (if (band > 0f) band else dp(IslandMotion.COMPACT_HEIGHT_DP)) / fit.scale
+    }
+
+    /** One capsule radius for every size: half the compact pill height. */
+    private fun capsuleRadius() = bandHeight() / 2f
+
+    /** Widest compact pill: clear of the rounded corners and the status bar's glyph clusters. */
+    private fun maxWidth(): Float {
+        val dm = resources.displayMetrics
+        val side = max(dp(IslandMotion.GLYPH_SIDE_MARGIN_DP), max(cornerRadius, 0f) + dp(8f))
+        return (dm.widthPixels - 2f * side) / fit.scale
+    }
+
+    /** Expanded card keeps a clear margin from the screen corners, never a floating window. */
+    private fun expandedMaxWidth(): Float {
+        val dm = resources.displayMetrics
+        val side = max(dp(IslandMotion.EXPANDED_SIDE_MARGIN_DP + 2f),
+            max(cornerRadius, 0f) + dp(4f))
+        return (dm.widthPixels - 2f * side) / fit.scale
+    }
 
     fun applyFit(next: IslandFit) {
         fit = next.safe()
@@ -273,16 +311,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // wallpaper's colours when enabled, and the pill body itself becomes a very dark
     // version of the wallpaper's main colour instead of plain black.
     private var accent = NothingStyle.red
-    private var accentSoft = NothingStyle.muted
-    private var waveColor = NothingStyle.foreground
-    private var baseColor = NothingStyle.background
+    private var accentSoft = 0xFFB3B3B3.toInt()
+    private var waveColor = 0xFFFFFFFF.toInt()
+    // The shell is always the screen's off-pixel black (#000000), in both themes and looks.
+    private val baseColor = Color.BLACK
 
     fun applyTheme(theme: IslandTheme) {
         val t = theme.safe()
         accent = if (t.enabled) t.accent else NothingStyle.red
-        accentSoft = if (t.enabled) t.secondary else NothingStyle.muted
-        waveColor = if (t.enabled) t.accent else NothingStyle.foreground
-        baseColor = if (t.enabled) t.base else NothingStyle.background
+        accentSoft = if (t.enabled) t.secondary else 0xFFB3B3B3.toInt()
+        waveColor = if (t.enabled) t.accent else 0xFFFFFFFF.toInt()
         invalidate()
     }
 
@@ -312,11 +350,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun updateAnchor() {
-        val dm = resources.displayMetrics
-        var physicalTop = if (anchorToCutout && fit.alignCamera) cameraTop ?: dp(8f) else dp(8f)
-        // Landscape: iOS sits further down the status row instead of hugging the top edge.
-        if (dm.widthPixels > dm.heightPixels) physicalTop += dp(IslandMotion.LANDSCAPE_HEADROOM_DP)
-        baseTop = max(0f, physicalTop + dp(fit.offsetY)) / fit.scale
+        // Cut into the screen: flush with the top edge, filling the status bar band.
+        baseTop = max(0f, dp(fit.offsetY)) / fit.scale
         if (!isAbsorbing) topS.target = baseTop
     }
 
@@ -379,16 +414,20 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val medium = NothingStyle.mono
-    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(18f) }
-    private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(15f) }
-    private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(12f) }
-    private val bigPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = dp(28f) }
+    // System type, at the sizes the status bar and notification shade use: 16 sp medium titles,
+    // 14 sp body, 12 sp labels and the 28 sp clock.
+    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
+    private fun sp(v: Float) = v * resources.displayMetrics.scaledDensity
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(16f) }
+    private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = regular; textSize = sp(14f) }
+    private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(12f) }
+    private val bigPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(28f) }
     private val letterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
     }
     // Timer digits: tabular figures so the numbers don't wobble as they tick.
-    private val digitPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; fontFeatureSettings = "tnum" }
+    private val digitPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; fontFeatureSettings = "tnum"; textSize = sp(14f) }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val arcRect = RectF()
 
@@ -686,7 +725,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Idle pill hugs the sensor; compact and expanded stay between the corner glyphs. */
     private fun idleWidth() =
-        IslandMotion.idleWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
+        min(IslandMotion.idleWidth(resources.displayMetrics.widthPixels.toFloat(), density, cutoutWidth) / fit.scale, maxWidth())
 
     /** Apple's 52.33 pt leading/trailing slot, one per end of the compact pill. */
     private fun compactSlot() =
@@ -698,13 +737,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // Landscape with little vertical room: limited width, per Apple's height rule.
         val constrained = dm.widthPixels > dm.heightPixels &&
             dm.heightPixels / density < IslandMotion.HEIGHT_CONSTRAINED_DP
-        return IslandMotion.islandLayout(
+        val l = IslandMotion.islandLayout(
             dm.widthPixels.toFloat(), density, detached.size, fit.pillWidth, constrained
         )
+        return if (l.limited) l else l.copy(pillWidth = min(l.pillWidth, maxWidth() * fit.scale))
     }
 
     private fun expandedWidth() =
-        IslandMotion.expandedWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale
+        min(IslandMotion.expandedWidth(resources.displayMetrics.widthPixels.toFloat(), density) / fit.scale,
+            expandedMaxWidth())
 
     private fun screenCenter() = resources.displayMetrics.widthPixels / 2f / fit.scale
 
@@ -717,9 +758,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun visibleActions(a: LiveActivity) = a.actions.take(3)
 
     private fun specFor(p: Presentation, a: LiveActivity?): Spec {
+        val band = bandHeight()
         if (p == Presentation.IDLE || a == null) {
-            val h = dp(IslandMotion.IDLE_HEIGHT_DP)
-            return Spec(idleWidth(), h, h / 2f, screenCenter())
+            return Spec(idleWidth(), band, band / 2f, cameraCenter())
         }
         if (p == Presentation.CIRCLE) {
             val l = layout()
@@ -729,22 +770,21 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (p == Presentation.BAR) {
             val l = layout()
             val w = if (l.limited) l.circleSize / fit.scale
-            else IslandMotion.compactWidth(
+            else min(IslandMotion.compactWidth(
                 resources.displayMetrics.widthPixels.toFloat(), density, fit.pillWidth
-            ) / fit.scale
-            val h = dp(IslandMotion.COMPACT_HEIGHT_DP)
-            return Spec(w, h, h / 2f, cameraCenter())
+            ) / fit.scale, maxWidth())
+            return Spec(w, band, band / 2f, cameraCenter())
         }
         if (p == Presentation.COMPACT) {
             val l = layout()
             // Detached activities contract the pill; a cramped row falls back to a 28 pt circle.
-            val w = l.pillWidth / fit.scale
-            val h = if (l.limited) l.circleSize / fit.scale else dp(IslandMotion.COMPACT_HEIGHT_DP)
+            val w = min(l.pillWidth / fit.scale, maxWidth())
+            val h = if (l.limited) l.circleSize / fit.scale else band
             return Spec(w, h, h / 2f, cameraCenter())
         }
-        // One 44 pt radius for every expanded card, heights inside Apple's 84-160 band.
+        // The expanded card keeps the collapsed capsule's radius and grows with the spring.
         val w = expandedWidth()
-        val r = dp(IslandMotion.EXPANDED_RADIUS_DP)
+        val r = capsuleRadius()
         return when (a.mode) {
             IslandMode.MUSIC -> Spec(w, dp(IslandMotion.EXPANDED_MAX_HEIGHT_DP), r, screenCenter())
             IslandMode.CALL -> Spec(
@@ -885,16 +925,28 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val top = insets.getInsets(WindowInsets.Type.statusBars()).top
+            if (top > 0) statusBarInset = top.toFloat()
+        }
         if (anchorToCutout && Build.VERSION.SDK_INT >= 28) {
             val dm = resources.displayMetrics
             val cut = insets.displayCutout?.boundingRects
+                ?.filter { it.top <= dp(2f) && it.bottom > it.top && it.bottom < dp(120f) }
                 ?.minByOrNull { abs(it.exactCenterX() - dm.widthPixels / 2f) }
-            if (cut != null && cut.top < dp(80f)) {
-                cameraTop = max(dp(4f), cut.exactCenterY() - dp(17f))
+            if (cut != null) {
+                cutoutBottom = cut.bottom.toFloat()
+                cutoutWidth = cut.width().toFloat()
                 cameraX = cut.exactCenterX()
-                updateAnchor()
-                kick()
             }
+            if (Build.VERSION.SDK_INT >= 31) {
+                val tl = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
+                val tr = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0
+                cornerRadius = max(tl, tr).toFloat()
+            }
+            updateAnchor()
+            show(activity, presentation)
+            kick()
         }
         // Videos, photos and games hide the system status bar; overlays see that in their insets.
         if (anchorToCutout && Build.VERSION.SDK_INT >= 30) {
@@ -948,7 +1000,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val r = min(radiusS.value * press, h / 2f)
         val absorb = absorbS.value.coerceIn(0f, 1f)
 
-        shapePaint.color = baseColor
+        shapePaint.color = Color.BLACK
         val bodyAlpha = (255 * (1f - absorb * 0.3f) * min(1f, intro * 2.5f)).toInt()
         // The waiting-count bubble is drawn on top of the body, attached to the pill.
         drawStack(canvas, bodyAlpha)
@@ -964,16 +1016,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         clip.addRoundRect(rect, r, r, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(clip)
-        // The wallpaper skin lives inside the island only; the status bar stays the system's.
-        if (wallpaperSkin.style.enabled && wallpaperSkin.image != null && absorb < 0.06f) {
+        val ea = expandedA.value.coerceIn(0f, 1f)
+        // Glass is an expanded-only highlight: at rest the pill is pure black, no gradient or
+        // translucency. The skin is the user's own wallpaper, refracted subtly inside the card.
+        if (presentation == Presentation.EXPANDED && ea > 0.05f &&
+            wallpaperSkin.style.enabled && wallpaperSkin.image != null && absorb < 0.06f) {
             wallpaperStage.set(0f, 0f, width / fit.scale, max(baseTop + dp(320f), rect.bottom))
             val renderer = if (LiveScreenFrames.isActive && liveScreenSkin.image != null) liveScreenSkin else wallpaperSkin
             liquidGlass.draw(canvas, wallpaperStage, rect, r, bodyAlpha, renderer,
                 resizing = shapeSprings.any { !it.isAtRest } || !pressS.isAtRest ||
-                    !stretchS.isAtRest || !introS.isAtRest || !concealS.isAtRest)
+                    !stretchS.isAtRest || !introS.isAtRest || !concealS.isAtRest,
+                highlight = true)
         }
 
-        val ea = expandedA.value.coerceIn(0f, 1f)
         val ca = compactA.value.coerceIn(0f, 1f)
         val gate = contentGateAlpha()
         // Content lands into the shell: scale up from 0.92 with a short blur that clears.
@@ -1079,7 +1134,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Soft wash of the app's colour (WhatsApp green, Spotify green, YouTube red...). */
     private fun drawGlow(canvas: Canvas, a: LiveActivity, ea: Float) {
-        val color = NothingStyle.foreground
+        val color = Color.WHITE
         val radius = max(expandedWidth() * 0.75f, 1f)
         var shader = glowShader
         if (shader == null || glowColor != color || glowRadius != radius) {
@@ -1104,13 +1159,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var sheenShader: LinearGradient? = null
 
     private fun drawSheen(canvas: Canvas, r: Float) {
+        // The glass highlight only appears while expanded, and it stays subtle.
+        if (presentation != Presentation.EXPANDED) return
         if (sheenStart == 0L) return
         val t = (SystemClock.uptimeMillis() - sheenStart).toFloat() / SHEEN_MS
         if (t < 0f || t > 1f) return
         val band = dp(60f)
         val shader = sheenShader ?: LinearGradient(
             0f, 0f, band, 0f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(46, 255, 255, 255), Color.TRANSPARENT),
+            intArrayOf(Color.TRANSPARENT, Color.argb(22, 255, 255, 255), Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP
         ).also { sheenShader = it }
         val eased = 1f - (1f - t) * (1f - t) * (1f - t)
@@ -1145,7 +1202,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             smallPaint.textAlign = Paint.Align.CENTER
             text(
                 canvas, a.chronometerText() ?: "0:00", lead, cy + dp(4.5f), slot - dp(4f),
-                smallPaint, NothingStyle.foreground, alpha, center = true,
+                smallPaint, Color.WHITE, alpha, center = true,
             )
             drawLevelMeter(canvas, trail, cy, dp(12f), alpha)
             smallPaint.textAlign = Paint.Align.LEFT
@@ -1156,7 +1213,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             smallPaint.textAlign = Paint.Align.CENTER
             text(
                 canvas, a.chronometerText() ?: "0:00", trail, cy + dp(4.5f), slot - dp(4f),
-                smallPaint, NothingStyle.foreground, alpha, center = true,
+                smallPaint, Color.WHITE, alpha, center = true,
             )
             smallPaint.textAlign = Paint.Align.LEFT
             return
@@ -1175,18 +1232,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             } else drawWave(canvas, trail - dp(11f), cy, dp(22f), dp(14f), waveColor, a.isPlaying, alpha)
             IslandMode.CALL -> {
                 val t = a.chronometerText()
-                if (t != null) text(canvas, t, trail, cy + dp(4.5f), maxW, smallPaint, NothingStyle.muted, alpha, center = true)
-                else drawWave(canvas, trail - dp(10f), cy, dp(20f), dp(12f), NothingStyle.muted, true, alpha)
+                if (t != null) text(canvas, t, trail, cy + dp(4.5f), maxW, smallPaint, GREY, alpha, center = true)
+                else drawWave(canvas, trail - dp(10f), cy, dp(20f), dp(12f), GREY, true, alpha)
             }
             IslandMode.NAVIGATION -> {
                 // Turn-by-turn: arrow leading, the next distance/ETA trailing (the slot is only
                 // 52 pt, so the secondary "· total" detail stays out of it).
                 val label = a.subtitle.substringBefore(" ·").ifEmpty { a.title }
-                text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, NothingStyle.foreground, alpha, center = true)
+                text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, Color.WHITE, alpha, center = true)
             }
             else -> {
                 val label = a.chronometerText() ?: a.title
-                text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, NothingStyle.foreground, alpha, center = true)
+                text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, Color.WHITE, alpha, center = true)
             }
         }
         smallPaint.textAlign = Paint.Align.LEFT
@@ -1203,18 +1260,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (s < 0.01f) return
         val r = dp(STACK_RADIUS_DP) * (0.55f + 0.45f * s)
         // Never past the screen edge: on a narrow phone the bubble tucks into the pill instead.
-        val limit = width / fit.scale - dp(4f) - r
+        val edge = max(dp(4f), cornerRadius) / fit.scale
+        val limit = width / fit.scale - edge - r
         val cx = min(rect.right + dp(STACK_GAP_DP) + r, limit).coerceAtLeast(rect.left + r)
         val cy = rect.centerY()
         stackRect.set(cx - r, cy - r, cx + r, cy + r)
-        shapePaint.color = baseColor
+        shapePaint.color = Color.BLACK
         shapePaint.alpha = bodyAlpha
         canvas.drawCircle(cx, cy, r, shapePaint)
         if (s < 0.45f) return
         val alpha = (((s - 0.45f) / 0.55f) * 255).toInt().coerceAtMost(bodyAlpha)
         val label = if (stackCount > 9) "9+" else "+$stackCount"
         smallPaint.textAlign = Paint.Align.CENTER
-        text(canvas, label, cx, cy + dp(4.2f), r * 2f - dp(2f), smallPaint, NothingStyle.foreground, alpha, center = true)
+        text(canvas, label, cx, cy + dp(4.2f), r * 2f - dp(2f), smallPaint, Color.WHITE, alpha, center = true)
         smallPaint.textAlign = Paint.Align.LEFT
     }
 
@@ -1259,7 +1317,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 )
                 continue
             }
-            fillPaint.color = baseColor
+            fillPaint.color = Color.BLACK
             fillPaint.alpha = alpha
             canvas.drawCircle(c.cx, c.cy, c.radius, fillPaint)
             fillPaint.alpha = 255
@@ -1286,12 +1344,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         when (a.mode) {
             IslandMode.MUSIC -> drawArtwork(canvas, a, cx - s / 2, cy - s / 2, s, dp(6f), alpha)
             IslandMode.CALL -> {
-                fillPaint.color = withAlpha(NothingStyle.muted, alpha)
+                fillPaint.color = withAlpha(GREY, alpha)
                 canvas.drawCircle(cx, cy, s / 2, fillPaint)
                 drawPhone(canvas, cx, cy, s * 0.58f, alpha, false)
             }
             IslandMode.CHARGING -> drawBolt(canvas, cx, cy, s * 0.64f, withAlpha(accentSoft, alpha))
-            IslandMode.NAVIGATION -> drawTurnArrow(canvas, cx, cy, s * 0.72f, withAlpha(NothingStyle.foreground, alpha))
+            IslandMode.NAVIGATION -> drawTurnArrow(canvas, cx, cy, s * 0.72f, withAlpha(Color.WHITE, alpha))
             IslandMode.FACE_ID, IslandMode.FACE_FAIL, IslandMode.AIRPODS, IslandMode.WATCH,
             IslandMode.AIRDROP, IslandMode.RECORDING, IslandMode.HOTSPOT, IslandMode.CONNECT,
             IslandMode.SILENT, IslandMode.UNLOCK, IslandMode.VOLUME, IslandMode.BRIGHTNESS,
@@ -1331,7 +1389,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     /** One-glyph system pings: Face ID, AirPods, AirDrop, recording, hotspot, connect, silent, unlock. */
     private fun drawScenarioGlyph(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, s: Float, alpha: Int) {
         val r = s / 2f
-        val white = withAlpha(NothingStyle.foreground, alpha)
+        val white = withAlpha(Color.WHITE, alpha)
         val red = withAlpha(0xFFFF453A.toInt(), alpha)
         fillPaint.color = white
         fillPaint.alpha = 255
@@ -1511,7 +1569,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
             else -> canvas.drawCircle(cx, cy, r * 0.5f, fillPaint)
         }
-        fillPaint.color = NothingStyle.foreground
+        fillPaint.color = Color.WHITE
     }
 
     /** Volume / brightness: leading glyph, thin level bar across the trailing area. */
@@ -1523,12 +1581,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val right = rect.right - dp(16f)
         val h = dp(4f)
         val rr = h / 2f
-        fillPaint.color = withAlpha(NothingStyle.foreground, (alpha * 0.22f).toInt())
+        fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.22f).toInt())
         canvas.drawRoundRect(left, cy - rr, right, cy + rr, rr, rr, fillPaint)
         val fill = (right - left) * a.level.coerceIn(0f, 1f)
-        fillPaint.color = withAlpha(NothingStyle.foreground, alpha)
+        fillPaint.color = withAlpha(Color.WHITE, alpha)
         canvas.drawRoundRect(left, cy - rr, left + max(fill, h), cy + rr, rr, rr, fillPaint)
-        fillPaint.color = NothingStyle.foreground
+        fillPaint.color = Color.WHITE
     }
 
     /** Reduce Motion crossfade: the outgoing presentation's content, drawn under the new one. */
@@ -1558,7 +1616,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (traceMotion) android.util.Log.d(
             "DDSwap", "fly ${a.key} t=${outgoingS.value} w=$w h=$h cx=$cx to=${target?.cx} view=${System.identityHashCode(this)}",
         )
-        fillPaint.color = baseColor
+        fillPaint.color = Color.BLACK
         fillPaint.alpha = alpha
         canvas.drawRoundRect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f, rr, rr, fillPaint)
         fillPaint.alpha = 255
@@ -1646,7 +1704,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
             IslandMode.LIVE -> {
                 a.scoreboard?.let { drawScoreCard(canvas, a, it, alpha); return }
-                text(canvas, a.appLabel, l, top + dp(16f), rr - l - dp(56f), smallPaint, NothingStyle.foreground, alpha)
+                text(canvas, a.appLabel, l, top + dp(16f), rr - l - dp(56f), smallPaint, Color.WHITE, alpha)
                 a.shortText?.takeIf { it.isNotBlank() }?.let {
                     text(canvas, it, rr, top + dp(16f), dp(54f), smallPaint, GREY, alpha, alignRight = true)
                 }
@@ -1761,7 +1819,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             text(canvas, "vs", cx, rowCy + dp(5f), dp(30f), smallPaint, GREY, alpha, center = true)
         }
         if (b.summary.isNotBlank()) {
-            text(canvas, b.summary, l, rect.bottom - dp(14f), rr - l, smallPaint, NothingStyle.foreground, alpha)
+            text(canvas, b.summary, l, rect.bottom - dp(14f), rr - l, smallPaint, Color.WHITE, alpha)
         }
     }
 
@@ -1845,14 +1903,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawRouteRow(canvas: Canvas, x: Float, y: Float, maxW: Float, alpha: Int) {
         val name = MediaRoutes.any ?: return
         if (maxW < dp(40f)) return
-        fillPaint.color = withAlpha(NothingStyle.muted, alpha)
+        fillPaint.color = withAlpha(GREY, alpha)
         canvas.drawRoundRect(x, y - dp(4f), x + dp(8f), y + dp(1f), dp(1.5f), dp(1.5f), fillPaint)
         canvas.drawRoundRect(
             x + dp(2f), y + dp(1f), x + dp(6f), y + dp(6f), dp(1f), dp(1f), fillPaint,
         )
         val label = if (MediaRoutes.remoteDisplay != null && MediaRoutes.remoteAudio == null)
             "Cast · ${MediaRoutes.remoteDisplay}" else name
-        text(canvas, label, x + dp(14f), y + dp(2f), maxW - dp(14f), smallPaint, NothingStyle.muted, alpha)
+        text(canvas, label, x + dp(14f), y + dp(2f), maxW - dp(14f), smallPaint, GREY, alpha)
     }
 
     /** Screen recording: the red capture dot, shared by the pill and the card. */
@@ -1876,7 +1934,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val level = 0.3f + 0.7f * abs(sin(phase * Math.PI.toFloat()))
             val bh = h * level
             val x = cx - total / 2f + i * (bw + gap)
-            fillPaint.color = withAlpha(NothingStyle.foreground, alpha)
+            fillPaint.color = withAlpha(Color.WHITE, alpha)
             canvas.drawRoundRect(x, cy - bh / 2, x + bw, cy + bh / 2, bw / 2, bw / 2, fillPaint)
         }
     }
@@ -1910,7 +1968,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         text(canvas, "Recording", if (mirrored) rr - dp(22f) else textX, t + dp(22f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
         text(
             canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(27f), dp(92f),
-            bigPaint, NothingStyle.foreground, alpha, alignRight = !mirrored,
+            bigPaint, Color.WHITE, alpha, alignRight = !mirrored,
         )
         text(canvas, "Screen · ${a.appLabel}", if (mirrored) rr - dp(22f) else textX, t + dp(48f), textW, bodyPaint, GREY, alpha, alignRight = mirrored)
         drawStopButton(canvas, alpha)
@@ -1929,7 +1987,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         text(canvas, a.appLabel, tx, t + dp(46f), nameW, bodyPaint, GREY, alpha, alignRight = mirrored)
         text(
             canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(34f), dp(92f),
-            bigPaint, NothingStyle.foreground, alpha, alignRight = !mirrored,
+            bigPaint, Color.WHITE, alpha, alignRight = !mirrored,
         )
         drawLevelMeter(canvas, if (mirrored) rr - dp(24f) else l + dp(24f), rect.bottom - dp(16f), dp(16f), late)
         drawStopButton(canvas, alpha)
@@ -1944,7 +2002,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         drawAvatar(canvas, a, l, t, av, alpha)
         val tx = l + av + dp(16f)
         text(canvas, "now", rr, t + dp(13f), dp(40f), smallPaint, GREY, alpha, alignRight = true)
-        text(canvas, a.appLabel, tx, t + dp(13f), rr - dp(40f) - tx, smallPaint, NothingStyle.foreground, alpha)
+        text(canvas, a.appLabel, tx, t + dp(13f), rr - dp(40f) - tx, smallPaint, Color.WHITE, alpha)
         text(canvas, a.title, tx, t + dp(36f), rr - tx, titlePaint, Color.WHITE, alpha)
         text(canvas, a.subtitle, tx, t + dp(60f), rr - tx, bodyPaint, GREY, alpha)
         drawActions(canvas, a, l, rect.top + rect.height() - dp(52f), rr, late)
@@ -1971,7 +2029,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             drawAvatar(canvas, a, if (mirrored) rr - av else l, top, av, alpha)
             val tx = if (mirrored) rr - av - dp(16f) else l + av + dp(16f)
             val textW = rr - l - av - dp(16f)
-            text(canvas, sub, tx, top + dp(20f), textW, smallPaint, NothingStyle.muted, alpha, alignRight = mirrored)
+            text(canvas, sub, tx, top + dp(20f), textW, smallPaint, GREY, alpha, alignRight = mirrored)
             text(canvas, a.title, tx, top + dp(44f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
             val btn = dp(48f)
             val gap = dp(20f)
@@ -2005,7 +2063,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         val tx = if (mirrored) rr - av - dp(16f) else l + av + dp(16f)
         val maxW = if (mirrored) tx - free else free - tx
-        text(canvas, sub, tx, cy - dp(8f), maxW, smallPaint, NothingStyle.foreground, alpha, alignRight = mirrored)
+        text(canvas, sub, tx, cy - dp(8f), maxW, smallPaint, Color.WHITE, alpha, alignRight = mirrored)
         text(canvas, a.title, tx, cy + dp(18f), maxW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
     }
 
@@ -2021,7 +2079,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val tx = l + s + dp(16f)
         val clock = a.chronometerText()
         if (clock != null) {
-            text(canvas, clock, rr, cy + dp(11f), dp(150f), bigPaint, NothingStyle.foreground, alpha, alignRight = true)
+            text(canvas, clock, rr, cy + dp(11f), dp(150f), bigPaint, Color.WHITE, alpha, alignRight = true)
             text(canvas, a.title, tx, cy - dp(4f), rr - dp(130f) - tx, titlePaint, Color.WHITE, alpha)
             text(canvas, a.appLabel, tx, cy + dp(20f), rr - dp(130f) - tx, bodyPaint, GREY, alpha)
         } else {
@@ -2088,7 +2146,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (alpha < 3) return
         // 0 = compact layout, 1 = expanded layout
         val expandedHeight = specFor(Presentation.EXPANDED, a).h
-        val compactHeight = dp(IslandMotion.COMPACT_HEIGHT_DP)
+        val compactHeight = bandHeight()
         val m = ((heightS.value - compactHeight) / (expandedHeight - compactHeight)).coerceIn(0f, 1f)
         // The gap cap is a fraction of the screen, so on a 320 dp-wide screen (large display size)
         // the card is narrower than 247 dp: ring, digits and offsets shrink together.
@@ -2216,7 +2274,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val w = (r - l - gap * (actions.size - 1)) / actions.size
         actions.forEachIndexed { i, action ->
             val x = l + i * (w + gap)
-            fillPaint.color = withAlpha(NothingStyle.foreground, alpha * 60 / 255)
+            fillPaint.color = withAlpha(Color.WHITE, alpha * 60 / 255)
             canvas.drawRoundRect(x, t, x + w, t + h, h / 2, h / 2, fillPaint)
             // Narrow cards (large display size) shrink the type, then drop to the first word, so a
             // three-button row never turns into three unlabelled circles.
@@ -2233,7 +2291,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val glyph = if (smallPaint.measureText(label) > room) actionGlyph(canvas, action.label, x + w / 2, t + h / 2, alpha) else false
             if (!glyph) {
                 smallPaint.textAlign = Paint.Align.CENTER
-                text(canvas, label, x + w / 2, t + h / 2 + dp(4.5f), room, smallPaint, lighten(NothingStyle.foreground), alpha, center = true)
+                text(canvas, label, x + w / 2, t + h / 2 + dp(4.5f), room, smallPaint, lighten(Color.WHITE), alpha, center = true)
                 smallPaint.textAlign = Paint.Align.LEFT
             }
             actionHits.add(hitRect(x, t, x + w, t + h) to action)
@@ -2246,7 +2304,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      */
     private fun actionGlyph(canvas: Canvas, label: String, cx: Float, cy: Float, alpha: Int): Boolean {
         val g = dp(9f)
-        fillPaint.color = withAlpha(lighten(NothingStyle.foreground), alpha)
+        fillPaint.color = withAlpha(lighten(Color.WHITE), alpha)
         val l = label.lowercase()
         return when {
             l.contains("pause") -> {
@@ -2284,8 +2342,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         var shader = artShader
         if (shader == null || key != artShaderKey) {
             shader = LinearGradient(
-                l, t, l + size, t + size, NothingStyle.foreground,
-                ColorUtils.blendARGB(NothingStyle.foreground, Color.BLACK, 0.6f), Shader.TileMode.CLAMP,
+                l, t, l + size, t + size, Color.WHITE,
+                ColorUtils.blendARGB(Color.WHITE, Color.BLACK, 0.6f), Shader.TileMode.CLAMP,
             )
             artShader = shader
             artShaderKey = key
@@ -2317,7 +2375,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun drawLetterTile(canvas: Canvas, a: LiveActivity, l: Float, t: Float, size: Float, radius: Float, alpha: Int) {
-        fillPaint.color = withAlpha(NothingStyle.foreground, alpha)
+        fillPaint.color = withAlpha(Color.WHITE, alpha)
         canvas.drawRoundRect(l, t, l + size, t + size, radius, radius, fillPaint)
         letterPaint.textSize = size * 0.46f
         letterPaint.color = withAlpha(Color.WHITE, alpha)
@@ -2980,7 +3038,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         /** Set only by the debug receiver: logs every frame's shell geometry for measurement. */
         var traceMotion = false
 
-        private val GREY = NothingStyle.muted
+        /** Secondary text: the system's white at 70%, like the shade's supporting line. */
+        private val GREY = 0xB3FFFFFF.toInt()
         private const val LONG_PRESS_MS = 350L
         private const val SHEEN_MS = 800L
         private const val INTRO_HOLD_MS = 190L
