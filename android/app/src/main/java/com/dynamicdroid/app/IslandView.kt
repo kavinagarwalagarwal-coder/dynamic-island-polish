@@ -53,6 +53,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fun onSwap(activity: LiveActivity) {}
         /** Horizontal swipe: cycle which live activity holds the pill. */
         fun onCycle() {}
+        /** Long press on the pill or tap on the +N bubble: show the stacked activities. */
+        fun onStackRequest() {}
+        /** Picked one activity from the stack list. */
+        fun onPickStack(activity: LiveActivity) {}
         fun onAction(activity: LiveActivity, action: IslandAction) {}
         fun onMedia(activity: LiveActivity, command: String, positionMs: Long? = null) {}
         fun onExpandRequest() {}
@@ -87,6 +91,26 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // Activities waiting behind the pill: one small +N bubble attached to its right edge.
     private val stackS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
     private val stackRect = RectF()
+
+    /** Open stack list: rows of the stacked activities to pick from, or null when closed. */
+    private var stackList: List<LiveActivity>? = null
+    private val stackHits = ArrayList<Pair<RectF, LiveActivity>>()
+    private val mediaHits = ArrayList<Pair<RectF, String>>()
+    private var pressedAction: IslandAction? = null
+    private var pressedMedia: String? = null
+    private var pressedRow: LiveActivity? = null
+
+    fun setStackList(items: List<LiveActivity>?) {
+        if (items?.map { it.key } == stackList?.map { it.key }) return
+        stackList = items
+        // No live activity yet: keep the list until show() brings the card in.
+        if (activity == null) { invalidate(); return }
+        if (items != null && presentation != Presentation.EXPANDED) {
+            presentation = Presentation.EXPANDED
+        }
+        show(activity, presentation)
+        invalidate()
+    }
 
     fun setDetached(next: List<LiveActivity>) {
         if (next.map { it.key } == detached.map { it.key }) { detached = next; return }
@@ -422,6 +446,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(16f) }
     private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = regular; textSize = sp(14f) }
     private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(12f) }
+    // Compact pill type matches the status bar: 13 sp medium value, 13 sp regular label, one baseline.
+    private val statusPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(13f) }
+    private val statusNumberPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = medium; fontFeatureSettings = "tnum"; textSize = sp(13f)
+    }
+    private val statusLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = regular; textSize = sp(13f) }
     private val bigPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(28f) }
     private val letterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
@@ -474,11 +504,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var downY = 0f
     private val longPress = Runnable {
         if (tracking && !dragging && presentation == Presentation.COMPACT) {
-            if (traceMotion) android.util.Log.d("DDEvent", "long-press expand")
+            if (traceMotion) android.util.Log.d("DDEvent", "long-press stack")
             longFired = true
             feedback.firm()
             pressS.target = 1f
-            callbacks?.onExpandRequest()
+            // Long press opens the stack list; with no stack it opens the card.
+            if (stackCount > 0) callbacks?.onStackRequest() else callbacks?.onExpandRequest()
         }
     }
 
@@ -536,6 +567,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (next == null && stackCount != 0) {
             stackCount = 0
             stackS.target = 0f
+        }
+        if (next == null) {
+            stackList = null
+            pressedAction = null; pressedMedia = null; pressedRow = null
         }
         refreshContentDescription()
         // Mid-intro: the widen stage picks up the latest state itself.
@@ -783,41 +818,54 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             return Spec(w, h, h / 2f, cameraCenter())
         }
         // The expanded card keeps the collapsed capsule's radius and grows with the spring.
+        // It stays flush with the top edge; every card's height is the status band plus its
+        // content, and the content is drawn below the band so the system clock and icons never
+        // overlap text or controls.
         val w = expandedWidth()
         val r = capsuleRadius()
+        stackList?.takeIf { p == Presentation.EXPANDED }?.let { items ->
+            return Spec(w, band + dp(52f + 56f * items.size), r, screenCenter())
+        }
         return when (a.mode) {
-            IslandMode.MUSIC -> Spec(w, dp(IslandMotion.EXPANDED_MAX_HEIGHT_DP), r, screenCenter())
+            IslandMode.MUSIC -> Spec(w, band + dp(176f), r, screenCenter())
             IslandMode.CALL -> Spec(
                 w,
-                dp(
+                band + dp(
                     when {
-                        visibleActions(a).size >= 2 -> IslandMotion.EXPANDED_CALL_HEIGHT_DP
-                        visibleActions(a).isNotEmpty() -> 132f
-                        else -> 112f
+                        visibleActions(a).size >= 2 -> 152f
+                        visibleActions(a).isNotEmpty() -> 120f
+                        else -> 108f
                     },
                 ),
                 r,
                 screenCenter(),
             )
-            IslandMode.MESSAGE -> Spec(w, dp(if (visibleActions(a).isEmpty()) 100f else 148f), r, screenCenter())
-            IslandMode.CHARGING -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
+            IslandMode.MESSAGE -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 100f else 148f), r, screenCenter())
+            IslandMode.CHARGING -> Spec(w, band + dp(112f), r, screenCenter())
             // The peek is digits + ring only; with actions the island grows to a three-button card.
             IslandMode.TIMER -> Spec(
                 w,
-                dp(if (visibleActions(a).isEmpty()) 104f else IslandMotion.EXPANDED_TALL_HEIGHT_DP),
+                band + dp(if (visibleActions(a).isEmpty()) 112f else 190f),
                 r,
                 screenCenter(),
             )
             // Capture cards carry a clock plus an optional stop button, so they need the taller band.
             IslandMode.RECORDING, IslandMode.VOICE_MEMO ->
-                Spec(w, dp(if (visibleActions(a).isEmpty()) 112f else 152f), r, screenCenter())
+                Spec(w, band + dp(if (visibleActions(a).isEmpty()) 112f else 160f), r, screenCenter())
             // System cards: two text rows and one bar; the scorecard and home card need more room.
-            IslandMode.LIVE -> Spec(w, dp(if (a.scoreboard != null) 148f else 124f), r, screenCenter())
-            IslandMode.HOME -> Spec(w, dp(124f), r, screenCenter())
-            IslandMode.DOWNLOAD -> Spec(w, dp(120f), r, screenCenter())
-            IslandMode.DEVICE, IslandMode.ALARM, IslandMode.RINGER, IslandMode.EVENT,
-            IslandMode.TORCH, IslandMode.SLEEP -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
-            else -> Spec(w, dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
+            IslandMode.LIVE -> Spec(w, band + dp(when {
+                a.scoreboard != null -> 148f
+                visibleActions(a).isNotEmpty() -> 168f
+                else -> 124f
+            }), r, screenCenter())
+            IslandMode.HOME -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 112f else 176f), r, screenCenter())
+            IslandMode.DOWNLOAD -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 104f else 168f), r, screenCenter())
+            IslandMode.NAVIGATION -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 112f else 168f), r, screenCenter())
+            IslandMode.ALARM -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 112f else 168f), r, screenCenter())
+            IslandMode.DEVICE, IslandMode.RINGER, IslandMode.EVENT,
+            IslandMode.TORCH, IslandMode.SLEEP, IslandMode.HOTSPOT ->
+                Spec(w, band + dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
+            else -> Spec(w, band + dp(IslandMotion.EXPANDED_MIN_HEIGHT_DP), r, screenCenter())
         }
     }
 
@@ -1055,6 +1103,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         @Suppress("NAME_SHADOWING")
         val liveTimer = isLiveTimer(a)
         actionHits.clear()
+        mediaHits.clear()
+        stackHits.clear()
         hitPoolIndex = 0
         if (presentation == Presentation.CIRCLE) {
             drawScenarioGlyph(canvas, a, rect.centerX(), rect.centerY(), dp(18f), (255 * intro * gate).toInt())
@@ -1066,22 +1116,34 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             // Content rises and scales in slightly as the shape opens, like iOS.
             val lift = (1f - ea) * dp(10f)
             val sc = 0.94f + 0.06f * ea
+            val band = bandHeight()
+            val cardTop = rect.top
             canvas.save()
             canvas.translate(0f, -lift)
-            canvas.scale(sc, sc, rect.centerX(), rect.top)
-            if (alpha > 2) when (a.mode) {
-                // Secondary elements (progress, buttons) trail the header by a beat.
-                IslandMode.MUSIC -> drawMusicExpanded(canvas, a, alpha, stagger(ea, 0.3f))
-                IslandMode.MESSAGE -> drawMessageExpanded(canvas, a, alpha, stagger(ea, 0.22f))
-                IslandMode.CALL -> drawCallExpanded(canvas, a, alpha)
-                IslandMode.CHARGING -> drawChargingExpanded(canvas, a, alpha)
-                IslandMode.TIMER -> if (liveTimer) drawTimerExpanded(canvas, a, alpha, stagger(ea, 0.22f)) else drawGenericExpanded(canvas, a, alpha)
-                IslandMode.RECORDING -> drawRecordingExpanded(canvas, a, alpha)
-                IslandMode.VOICE_MEMO -> drawVoiceMemoExpanded(canvas, a, alpha, stagger(ea, 0.22f))
-                IslandMode.DEVICE, IslandMode.DOWNLOAD, IslandMode.ALARM, IslandMode.RINGER,
-                IslandMode.EVENT, IslandMode.TORCH, IslandMode.SLEEP, IslandMode.HOME,
-                IslandMode.LIVE -> drawExtraExpanded(canvas, a, alpha, stagger(ea, 0.22f))
-                else -> drawGenericExpanded(canvas, a, alpha)
+            canvas.scale(sc, sc, rect.centerX(), cardTop + band)
+            if (alpha > 2) {
+                // Every expanded card draws its content below the status band in one grid:
+                // header row, body row, control row. rect.top moves to the content top for the
+                // draw, so all text. offsets and hit rects are in view coordinates.
+                rect.top = cardTop + band
+                if (stackList != null) {
+                    drawStackList(canvas, alpha)
+                } else when (a.mode) {
+                    // Secondary elements (progress, buttons) trail the header by a beat.
+                    IslandMode.MUSIC -> drawMusicExpanded(canvas, a, alpha, stagger(ea, 0.3f))
+                    IslandMode.MESSAGE -> drawMessageExpanded(canvas, a, alpha, stagger(ea, 0.22f))
+                    IslandMode.CALL -> drawCallExpanded(canvas, a, alpha)
+                    IslandMode.CHARGING -> drawChargingExpanded(canvas, a, alpha)
+                    IslandMode.TIMER -> if (liveTimer) drawTimerExpanded(canvas, a, alpha, stagger(ea, 0.22f)) else drawGenericExpanded(canvas, a, alpha)
+                    IslandMode.RECORDING -> drawRecordingExpanded(canvas, a, alpha)
+                    IslandMode.VOICE_MEMO -> drawVoiceMemoExpanded(canvas, a, alpha, stagger(ea, 0.22f))
+                    IslandMode.DEVICE, IslandMode.DOWNLOAD, IslandMode.ALARM, IslandMode.RINGER,
+                    IslandMode.EVENT, IslandMode.TORCH, IslandMode.SLEEP, IslandMode.HOME,
+                    IslandMode.LIVE, IslandMode.NAVIGATION, IslandMode.HOTSPOT ->
+                        drawExtraExpanded(canvas, a, alpha, stagger(ea, 0.22f))
+                    else -> drawGenericExpanded(canvas, a, alpha)
+                }
+                rect.top = cardTop
             }
             canvas.restore()
         } else {
@@ -1108,8 +1170,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             canvas.save()
             canvas.translate(cycleShift, 0f)
         }
-        if (entering && Build.VERSION.SDK_INT >= 31) {
+        if (entering && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
             // Blur lives on a RenderNode: blurs the incoming content, not the shell.
+            // Software canvases (test bitmaps, fallback hosts) skip the blur.
             val node = contentNode ?: RenderNode("island-content").also { contentNode = it }
             // Quantise to 0.25 dp so the effect is rebuilt a handful of times, not every frame.
             val blur = max(0.25f, ((1f - gate) * dp(4f) * 4f).toInt() / 4f)
@@ -1180,89 +1243,132 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     /**
-     * Compact is two separate views around the sensor, like iOS: one glyph in the
-     * leading slot and one live value in the trailing slot. Nothing sits in the
-     * middle and nothing is pinned to the pill's outer edge.
+     * Compact reads like the phone's own status row: one leading glyph, a short label, and one
+     * trailing value, on one baseline with status-bar type (13 sp). The camera hole stays clear:
+     * the label never crosses into it.
      */
     private fun drawCompact(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val cy = rect.centerY()
         if (layout().limited) {
-            // Limited width: Apple renders compact as a 28 pt circle carrying one glyph.
+            // Limited width: a 28 pt circle carrying one glyph.
             drawCompactGlyph(canvas, a, rect.centerX(), cy, dp(16f), alpha)
             return
         }
-        val slot = compactSlot()
-        // Slots follow reading order: in RTL the leading slot is the right one, so digits and
-        // meters swap sides instead of staying pinned to the left.
-        val lead = if (mirrored) rect.right - slot / 2f else rect.left + slot / 2f
-        val trail = if (mirrored) rect.left + slot / 2f else rect.right - slot / 2f
-        // Capture activities put the clock in a slot rather than a glyph: Voice Memos leads with
-        // elapsed and trails with the meter; screen recording leads with the red dot.
-        if (a.mode == IslandMode.VOICE_MEMO) {
-            smallPaint.textAlign = Paint.Align.CENTER
-            text(
-                canvas, a.chronometerText() ?: "0:00", lead, cy + dp(4.5f), slot - dp(4f),
-                smallPaint, Color.WHITE, alpha, center = true,
-            )
-            drawLevelMeter(canvas, trail, cy, dp(12f), alpha)
-            smallPaint.textAlign = Paint.Align.LEFT
-            return
+        // A live timer draws its digits and ring through drawTimerMorph.
+        if (a.mode == IslandMode.TIMER && a.clockMs() != null) return
+        val pad = max(dp(12f), rect.height() * 0.30f)
+        val glyph = dp(18f)
+        val gap = dp(6f)
+        val baseline = cy + dp(4.6f)
+        val leadX = if (mirrored) rect.right - pad - glyph / 2f else rect.left + pad + glyph / 2f
+        if (a.mode == IslandMode.MUSIC && usesDots(a)) {
+            advanceDots(a)
+            compactDots.drawRecord(canvas, fillPaint, leadX, cy, dp(9f), a.isPlaying, alpha)
+        } else drawCompactGlyph(canvas, a, leadX, cy, glyph, alpha)
+        val value = compactValue(a)
+        val wave = value == null && compactWave(a)
+        val waveW = if (wave) dp(22f) else 0f
+        val trailEdge = if (mirrored) rect.left + pad else rect.right - pad
+        var trailW = waveW
+        if (value != null) {
+            val vp = if (compactNumber(a)) statusNumberPaint else statusPaint
+            vp.textAlign = Paint.Align.LEFT
+            trailW = vp.measureText(value)
+            val vx = if (mirrored) trailEdge else trailEdge - trailW
+            text(canvas, value, vx, baseline, trailW + dp(2f), vp,
+                if (compactBright(a)) Color.WHITE else GREY, alpha)
+        } else if (wave) {
+            val wc = if (a.mode == IslandMode.MUSIC) waveColor else GREY
+            val wcx = if (mirrored) trailEdge + waveW / 2f else trailEdge - waveW / 2f
+            drawWave(canvas, wcx - waveW / 2f, cy, waveW, dp(13f), wc, compactWaveActive(a), alpha)
         }
-        if (a.mode == IslandMode.RECORDING) {
-            drawRecordDot(canvas, lead, cy, dp(6f), alpha)
-            smallPaint.textAlign = Paint.Align.CENTER
-            text(
-                canvas, a.chronometerText() ?: "0:00", trail, cy + dp(4.5f), slot - dp(4f),
-                smallPaint, Color.WHITE, alpha, center = true,
-            )
-            smallPaint.textAlign = Paint.Align.LEFT
-            return
-        }
-        // A live timer draws its digits and ring through drawTimerMorph; adding the generic glyph
-        // and label here would stack two texts in the same slot.
-        val timerOwnsSlots = a.mode == IslandMode.TIMER && a.clockMs() != null
-        if (!timerOwnsSlots) drawCompactGlyph(canvas, a, lead, cy, dp(22f), alpha)
-        val maxW = slot - dp(8f)
-        smallPaint.textAlign = Paint.Align.CENTER
-        when (a.mode) {
-            IslandMode.TIMER -> Unit
-            IslandMode.MUSIC -> if (usesDots(a)) {
-                advanceDots(a)
-                compactDots.drawRecord(canvas, fillPaint, trail, cy, dp(10f), a.isPlaying, alpha)
-            } else drawWave(canvas, trail - dp(11f), cy, dp(22f), dp(14f), waveColor, a.isPlaying, alpha)
-            IslandMode.CALL -> {
-                val t = a.chronometerText()
-                if (t != null) text(canvas, t, trail, cy + dp(4.5f), maxW, smallPaint, GREY, alpha, center = true)
-                else drawWave(canvas, trail - dp(10f), cy, dp(20f), dp(12f), GREY, true, alpha)
+        val trailStart = if (mirrored) trailEdge + trailW + gap else trailEdge - trailW - gap
+        val holeL = if (cutoutWidth > 0f) rect.centerX() - cutoutWidth / 2f - dp(6f) else rect.right
+        val holeR = if (cutoutWidth > 0f) rect.centerX() + cutoutWidth / 2f + dp(6f) else rect.left
+        val label = compactLabel(a)
+        if (label.isNotEmpty()) {
+            val labelLeft: Float
+            val labelRight: Float
+            if (mirrored) {
+                labelRight = leadX - glyph / 2f - gap
+                labelLeft = max(trailStart, holeR)
+            } else {
+                labelLeft = leadX + glyph / 2f + gap
+                labelRight = min(trailStart, holeL)
             }
-            IslandMode.NAVIGATION -> {
-                // Turn-by-turn: arrow leading, the next distance/ETA trailing (the slot is only
-                // 52 pt, so the secondary "· total" detail stays out of it).
-                val label = a.subtitle.substringBefore(" ·").ifEmpty { a.title }
-                text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, Color.WHITE, alpha, center = true)
-            }
-            else -> {
-                val label = a.chronometerText() ?: a.title
-                text(canvas, label, trail, cy + dp(4.5f), maxW, smallPaint, Color.WHITE, alpha, center = true)
+            if (labelRight - labelLeft > dp(18f)) {
+                statusLabelPaint.textAlign = if (mirrored) Paint.Align.RIGHT else Paint.Align.LEFT
+                text(canvas, label, if (mirrored) labelRight else labelLeft, baseline,
+                    labelRight - labelLeft, statusLabelPaint, GREY, alpha, alignRight = mirrored)
+                statusLabelPaint.textAlign = Paint.Align.LEFT
             }
         }
-        smallPaint.textAlign = Paint.Align.LEFT
+    }
+
+    private fun compactLabel(a: LiveActivity): String = when (a.mode) {
+        IslandMode.MUSIC, IslandMode.CALL, IslandMode.NAVIGATION, IslandMode.DOWNLOAD,
+        IslandMode.LIVE, IslandMode.HOME -> a.title
+        IslandMode.CHARGING -> "Charging"
+        IslandMode.RECORDING -> "Recording"
+        IslandMode.VOICE_MEMO -> a.title.ifBlank { "Recording" }
+        IslandMode.TIMER -> a.title
+        else -> a.title.ifBlank { a.appLabel }
+    }
+
+    private fun compactValue(a: LiveActivity): String? = when (a.mode) {
+        IslandMode.MUSIC -> {
+            val d = a.durationMs
+            if (d > 0L) formatDuration((d - a.livePositionMs()).coerceAtLeast(0L)) else null
+        }
+        IslandMode.CALL -> a.chronometerText()
+        IslandMode.TIMER -> a.chronometerText()
+        IslandMode.DOWNLOAD -> a.progress?.let { "${(it * 100f + 0.5f).toInt()}%" }
+        IslandMode.CHARGING -> (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull())?.let { "$it%" }
+        IslandMode.RECORDING, IslandMode.VOICE_MEMO -> a.chronometerText()
+        IslandMode.NAVIGATION -> a.subtitle.substringBefore(" · ").ifBlank { a.chronometerText() }
+        IslandMode.HOME -> a.batteryPercent?.let { "$it%" }
+        IslandMode.LIVE -> a.shortText ?: a.chronometerText()
+        IslandMode.EVENT, IslandMode.TORCH -> a.progress?.let { "${(it * 100f + 0.5f).toInt()}%" } ?: a.chronometerText()
+        else -> a.chronometerText()
+    }
+
+    private fun compactWave(a: LiveActivity) = when (a.mode) {
+        IslandMode.MUSIC, IslandMode.CALL, IslandMode.VOICE_MEMO -> true
+        else -> false
+    }
+
+    private fun compactWaveActive(a: LiveActivity) = when (a.mode) {
+        IslandMode.MUSIC -> a.isPlaying
+        else -> true
+    }
+
+    private fun compactNumber(a: LiveActivity) = when (a.mode) {
+        IslandMode.MUSIC, IslandMode.CALL, IslandMode.TIMER, IslandMode.DOWNLOAD,
+        IslandMode.CHARGING, IslandMode.RECORDING, IslandMode.VOICE_MEMO,
+        IslandMode.HOME, IslandMode.EVENT, IslandMode.TORCH, IslandMode.LIVE -> true
+        else -> false
+    }
+
+    private fun compactBright(a: LiveActivity) = when (a.mode) {
+        IslandMode.CALL, IslandMode.MUSIC, IslandMode.HOME, IslandMode.LIVE -> false
+        else -> true
     }
 
     /**
-     * One card at a time. Any activity after the first becomes a small bubble beside the pill
-     * with its count ("+1", "+2"), never a second card. It grows out of the pill's right edge
-     * on the same spring family and shrinks back when the stack empties.
+     * One card at a time. Any activity after the first becomes a +N bubble on the pill's edge,
+     * with the capsule's own radius, so the two read as one shape. It grows out of the pill's
+     * right edge on the same spring family and shrinks back when the stack empties.
      */
     private fun drawStack(canvas: Canvas, bodyAlpha: Int) {
         if (stackCount < 1) return
         val s = stackS.value.coerceIn(0f, 1f)
         if (s < 0.01f) return
-        val r = dp(STACK_RADIUS_DP) * (0.55f + 0.45f * s)
-        // Never past the screen edge: on a narrow phone the bubble tucks into the pill instead.
+        // Same radius as the capsule (half the pill height), never a floating dot.
+        val r = max(1f, rect.height() / 2f) * (0.55f + 0.45f * s)
+        // Sits on the capsule's edge and overlaps it so the outline stays one shape.
         val edge = max(dp(4f), cornerRadius) / fit.scale
         val limit = width / fit.scale - edge - r
-        val cx = min(rect.right + dp(STACK_GAP_DP) + r, limit).coerceAtLeast(rect.left + r)
+        val cx = min(rect.right + r * 0.45f, limit).coerceAtLeast(rect.right - r * 0.4f)
         val cy = rect.centerY()
         stackRect.set(cx - r, cy - r, cx + r, cy + r)
         shapePaint.color = Color.BLACK
@@ -1271,9 +1377,46 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (s < 0.45f) return
         val alpha = (((s - 0.45f) / 0.55f) * 255).toInt().coerceAtMost(bodyAlpha)
         val label = if (stackCount > 9) "9+" else "+$stackCount"
-        smallPaint.textAlign = Paint.Align.CENTER
-        text(canvas, label, cx, cy + dp(4.2f), r * 2f - dp(2f), smallPaint, Color.WHITE, alpha, center = true)
-        smallPaint.textAlign = Paint.Align.LEFT
+        statusNumberPaint.textAlign = Paint.Align.CENTER
+        text(canvas, label, cx, cy + dp(4.6f), r * 2f - dp(4f), statusNumberPaint, Color.WHITE, alpha, center = true)
+        statusNumberPaint.textAlign = Paint.Align.LEFT
+    }
+
+    /** The stacked activities: one row each (icon, title, app), current one marked. */
+    private fun drawStackList(canvas: Canvas, alpha: Int) {
+        val items = stackList ?: return
+        val pad = dp(16f)
+        val l = rect.left + pad
+        val rr = rect.right - pad
+        val top = rect.top + pad
+        val headY = top + dp(16f)
+        text(canvas, "Activities", l + dp(4f), headY, rr - l - dp(60f), titlePaint, Color.WHITE, alpha)
+        text(canvas, "${items.size}", rr - dp(4f), headY, dp(36f), smallPaint, GREY, alpha, alignRight = true)
+        var y = top + dp(32f)
+        val rowH = dp(56f)
+        for (item in items) {
+            val pressed = pressedRow?.key == item.key
+            if (pressed) {
+                fillPaint.color = withAlpha(Color.WHITE, alpha * 28 / 255)
+                canvas.drawRoundRect(l, y, rr, y + rowH, dp(16f), dp(16f), fillPaint)
+            }
+            val iconSize = dp(32f)
+            val iy = y + (rowH - iconSize) / 2f
+            val img = item.artwork ?: item.appIcon
+            if (img != null) drawImage(canvas, img, l + dp(8f), iy, iconSize, iconSize * 0.24f, alpha)
+            else drawLetterTile(canvas, item, l + dp(8f), iy, iconSize, iconSize * 0.24f, alpha)
+            val tx = l + dp(8f) + iconSize + dp(12f)
+            val current = item.key == activity?.key
+            text(canvas, item.title.ifBlank { item.appLabel }, tx, y + rowH / 2f - dp(1f),
+                rr - tx - dp(18f), titlePaint, Color.WHITE, alpha)
+            text(canvas, item.appLabel, tx, y + rowH / 2f + dp(16f), rr - tx - dp(18f), smallPaint, GREY, alpha)
+            if (current) {
+                fillPaint.color = withAlpha(accent, alpha)
+                canvas.drawCircle(rr - dp(16f), y + rowH / 2f, dp(4.5f), fillPaint)
+            }
+            stackHits.add(RectF(l, y, rr, y + rowH) to item)
+            y += rowH
+        }
     }
 
     private class MinimalCircle(var activity: LiveActivity?, var cx: Float, var cy: Float, var radius: Float)
@@ -1342,6 +1485,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     /** One glyph for compact content, shared by the pill, the limited circle and a swap. */
     private fun drawCompactGlyph(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, s: Float, alpha: Int) {
         when (a.mode) {
+            IslandMode.DOWNLOAD -> drawDownloadGlyph(canvas, cx, cy, s * 0.72f, withAlpha(Color.WHITE, alpha))
+            IslandMode.RECORDING -> drawRecordDot(canvas, cx, cy, s * 0.28f, alpha)
             IslandMode.MUSIC -> drawArtwork(canvas, a, cx - s / 2, cy - s / 2, s, dp(6f), alpha)
             IslandMode.CALL -> {
                 fillPaint.color = withAlpha(GREY, alpha)
@@ -1628,90 +1773,95 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
 
     // ---------------------------------------------------------------- system cards
-    // One shared skeleton (leading glyph, two text rows, one hairline bar) so every mode reads
-    // like the other cards: same 20 dp margin, same 16/14/11.5 sp faces, same 84-120 dp band.
+    // One grid for every expanded card: 16 dp side padding, a header row (40 dp icon, 16 sp title,
+    // 12 sp status), a body row and a 48 dp control row. Nothing carries its own margin.
+    private fun drawHeaderRow(
+        canvas: Canvas, a: LiveActivity, title: String, status: String, alpha: Int,
+        late: Int = alpha, icon: Boolean = true,
+    ) {
+        val l = rect.left + dp(16f)
+        val rr = rect.right - dp(16f)
+        val cy = rect.top + dp(36f)
+        if (icon) drawModeIcon(canvas, a, l + dp(18f), cy, dp(20f), alpha)
+        val tx = l + (if (icon) dp(46f) else 0f)
+        val statusW = if (status.isNotBlank()) min(dp(110f), smallPaint.measureText(status) + dp(4f)) else 0f
+        text(canvas, title, tx, cy + dp(5f), rr - tx - statusW - dp(8f), titlePaint, Color.WHITE, alpha)
+        if (status.isNotBlank()) text(canvas, status, rr, cy + dp(4f), statusW, smallPaint, GREY, late, alignRight = true)
+    }
+
     private fun drawExtraExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val top = rect.top + dp(16f)
+        val top = rect.top
+        val actions = visibleActions(a)
+        val actionY = rect.bottom - dp(16f) - dp(48f)
         when (a.mode) {
-            IslandMode.DEVICE -> {
-                val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
-                val tx = l + dp(52f)
-                text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
-                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(15f), it, alpha) }
-            }
             IslandMode.DOWNLOAD -> {
-                text(canvas, a.title, l, top + dp(26f), rr - l - dp(58f), titlePaint, Color.WHITE, alpha)
-                val p = a.progress ?: 0f
-                text(canvas, "${(p * 100).toInt()}%", rr, top + dp(26f), dp(54f), titlePaint, Color.WHITE, alpha, alignRight = true)
-                text(canvas, a.subtitle.ifBlank { a.appLabel }, l, top + dp(50f), rr - l, bodyPaint, GREY, alpha)
-                drawCardBar(canvas, l, rr, rect.bottom - dp(18f), p, alpha)
+                val p = (a.progress ?: 0f).coerceIn(0f, 1f)
+                drawHeaderRow(canvas, a, a.title, "${(p * 100).toInt()}%", alpha, late)
+                text(canvas, a.subtitle.ifBlank { a.appLabel }, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
+                if (actions.isNotEmpty()) {
+                    drawCardBar(canvas, l, rr, top + dp(96f), p, late)
+                    drawActions(canvas, a, l, actionY, rr, late)
+                } else drawCardBar(canvas, l, rr, rect.bottom - dp(16f), p, late)
+            }
+            IslandMode.NAVIGATION -> {
+                drawHeaderRow(canvas, a, a.title, a.subtitle.substringBefore(" · "), alpha, late, icon = false)
+                drawTurnArrow(canvas, l + dp(18f), top + dp(36f), dp(20f), withAlpha(Color.WHITE, alpha))
+                val line = a.detail.ifBlank { a.subtitle }
+                if (line.isNotBlank()) text(canvas, line, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
+                if (actions.isNotEmpty()) drawActions(canvas, a, l, actionY, rr, late)
+            }
+            IslandMode.DEVICE -> {
+                drawHeaderRow(canvas, a, a.title, a.subtitle.ifBlank { a.appLabel }, alpha, late)
+                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(16f), it, late) }
             }
             IslandMode.ALARM -> {
                 val time = a.title.substringBefore(" —").substringBefore(" –").ifBlank { a.subtitle }
-                text(canvas, "Alarm", l, top + dp(18f), dp(60f), smallPaint, GREY, alpha)
-                text(canvas, time, l, top + dp(50f), rr - l, bigPaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { "Ringing" }, l, top + dp(72f), rr - l, bodyPaint, GREY, alpha)
-                drawModeIcon(canvas, a, rr - dp(16f), top + dp(18f), dp(16f), alpha)
+                drawHeaderRow(canvas, a, "Alarm", a.subtitle.ifBlank { "Ringing" }, alpha, late)
+                text(canvas, time, l, top + dp(86f), rr - l, bigPaint, Color.WHITE, alpha)
+                if (actions.isNotEmpty()) drawActions(canvas, a, l, actionY, rr, late)
             }
-            IslandMode.RINGER -> {
-                val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
-                val tx = l + dp(52f)
-                text(canvas, a.title.ifBlank { ringerLabel(a) }, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, "Ringer", tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
-            }
+            IslandMode.RINGER -> drawHeaderRow(canvas, a, a.title.ifBlank { ringerLabel(a) }, "Ringer", alpha, late)
             IslandMode.EVENT -> {
-                val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
-                val tx = l + dp(52f)
-                text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { a.appLabel }, tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
-                a.progress?.let { drawCardBar(canvas, tx, rr, rect.bottom - dp(15f), it, alpha) }
+                drawHeaderRow(canvas, a, a.title, a.appLabel, alpha, late)
+                if (a.subtitle.isNotBlank()) text(canvas, a.subtitle, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(16f), it, late) }
             }
             IslandMode.TORCH -> {
-                val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
-                val tx = l + dp(52f)
-                text(canvas, a.title.ifBlank { "Flashlight" }, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { "On" }, tx, cy + dp(20f), rr - tx - dp(52f), bodyPaint, GREY, alpha)
-                a.progress?.let {
-                    text(canvas, "${(it * 100).toInt()}%", rr, cy + dp(4f), dp(48f), smallPaint, GREY, alpha, alignRight = true)
-                    drawCardBar(canvas, tx, rr, rect.bottom - dp(13f), it, alpha)
-                }
+                drawHeaderRow(canvas, a, a.title.ifBlank { "Flashlight" },
+                    a.progress?.let { "${(it * 100).toInt()}%" }.orEmpty(), alpha, late)
+                text(canvas, a.subtitle.ifBlank { "On" }, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
+                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(16f), it, late) }
             }
             IslandMode.SLEEP -> {
-                val cy = rect.centerY()
-                drawModeIcon(canvas, a, l + dp(18f), cy, dp(22f), alpha)
-                val tx = l + dp(52f)
-                text(canvas, a.title, tx, cy - dp(3f), rr - tx, titlePaint, Color.WHITE, alpha)
-                text(canvas, a.subtitle.ifBlank { "Sleep" }, tx, cy + dp(20f), rr - tx, bodyPaint, GREY, alpha)
+                drawHeaderRow(canvas, a, a.title, a.appLabel, alpha, late)
+                text(canvas, a.subtitle.ifBlank { "Sleep" }, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
+            }
+            IslandMode.HOTSPOT -> {
+                drawHeaderRow(canvas, a, a.title.ifBlank { "Hotspot" }, a.subtitle.ifBlank { "On" }, alpha, late, icon = false)
+                drawScenarioGlyph(canvas, a, l + dp(18f), top + dp(36f), dp(22f), alpha)
+                text(canvas, a.appLabel.ifBlank { "Tethering" }, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
+                if (actions.isNotEmpty()) drawActions(canvas, a, l, actionY, rr, late)
             }
             IslandMode.HOME -> {
                 val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
                 val date = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date())
-                text(canvas, clock, l, top + dp(40f), dp(160f), bigPaint, Color.WHITE, alpha)
-                text(canvas, date, l, top + dp(66f), rr - l - dp(64f), smallPaint, GREY, alpha)
-                val pct = a.batteryPercent
-                if (pct != null) {
-                    text(canvas, "$pct%", rr, top + dp(30f), dp(60f), titlePaint, Color.WHITE, alpha, alignRight = true)
-                    text(canvas, if (a.subtitle.isNotBlank()) a.subtitle else "Battery", rr, top + dp(54f), dp(80f), smallPaint, GREY, alpha, alignRight = true)
-                }
+                drawHeaderRow(canvas, a, "Home", a.batteryPercent?.let { "$it%" }.orEmpty(), alpha, late)
+                text(canvas, clock, l, top + dp(82f), dp(180f), bigPaint, Color.WHITE, alpha)
+                text(canvas, date, l, top + dp(102f), rr - l - dp(70f), bodyPaint, GREY, alpha)
+                if (a.batteryPercent != null) text(canvas, a.subtitle.ifBlank { "Battery" }, rr,
+                    top + dp(82f), dp(70f), smallPaint, GREY, alpha, alignRight = true)
+                if (actions.isNotEmpty()) drawActions(canvas, a, l, actionY, rr, late)
             }
             IslandMode.LIVE -> {
                 a.scoreboard?.let { drawScoreCard(canvas, a, it, alpha); return }
-                text(canvas, a.appLabel, l, top + dp(16f), rr - l - dp(56f), smallPaint, Color.WHITE, alpha)
-                a.shortText?.takeIf { it.isNotBlank() }?.let {
-                    text(canvas, it, rr, top + dp(16f), dp(54f), smallPaint, GREY, alpha, alignRight = true)
-                }
-                text(canvas, a.title, l, top + dp(42f), rr - l, titlePaint, Color.WHITE, alpha)
+                drawHeaderRow(canvas, a, a.title, a.shortText.orEmpty(), alpha, late, icon = false)
                 val line = a.detail.ifBlank { a.subtitle }
-                if (line.isNotBlank()) text(canvas, line, l, top + dp(66f), rr - l, bodyPaint, GREY, alpha)
-                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(18f), it, alpha) }
+                if (line.isNotBlank()) text(canvas, line, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
+                if (actions.isNotEmpty()) drawActions(canvas, a, l, actionY, rr, late)
+                a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(16f), it, late) }
             }
             else -> Unit
         }
@@ -1830,20 +1980,24 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         t.overs?.let { text(canvas, it, x, cy + dp(28f), room, smallPaint, GREY, alpha, alignRight = alignRight) }
     }
 
+    /** A 48 dp transport target with a quiet round background and press feedback. */
+    private fun drawTransport(canvas: Canvas, cx: Float, cy: Float, command: String, size: Float, alpha: Int, glyph: (Int) -> Unit) {
+        val pressed = pressedMedia == command
+        fillPaint.color = withAlpha(Color.WHITE, alpha * (if (pressed) 96 else 30) / 255)
+        canvas.drawCircle(cx, cy, size / 2f, fillPaint)
+        glyph(alpha)
+        mediaHits.add(RectF(cx - dp(24f), cy - dp(24f), cx + dp(24f), cy + dp(24f)) to command)
+    }
+
     private fun drawMusicExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
-        val t = rect.top + pad
+        val t = rect.top + dp(16f)
         val rr = rect.right - pad
-        // At the glyph-gap cap the card is ~247 dp wide, so the waveform (a compact affordance)
-        // is dropped and the freed column goes to the title instead of an ellipsis.
-        // At 640 dpi the whole screen is ~270 dp, so the gap cap leaves ~150 dp: the artwork
-        // shrinks, the title drops to the small face, skips are dropped and only the elapsed
-        // time is drawn — otherwise the card is artwork and a pause button with no title.
+        // Narrow cards drop the artwork and the skips before they drop the title.
         val narrow = rect.width() < dp(200f)
-        // Below ~180 dp even a 32 dp tile eats the name column, so the title takes the card.
-        val art = if (rect.width() < dp(180f)) 0f else if (narrow) dp(32f) else dp(52f)
-        val nameW: Float
+        val art = if (rect.width() < dp(180f)) 0f else if (narrow) dp(32f) else dp(44f)
+        // Header row: artwork, title, artist, app label as status.
         if (art > 0f) {
             if (usesDots(a)) {
                 advanceDots(a)
@@ -1853,38 +2007,32 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 cardDots.drawRing(canvas, fillPaint, acx, acy, art / 2f - dp(1.5f), dp(2.4f), dp(1f),
                     3, waveColor, a.isPlaying, alpha)
                 cardDots.drawRecord(canvas, fillPaint, acx, acy, art / 2f - dp(4f), a.isPlaying, alpha)
-            } else drawArtwork(canvas, a, l, t, art, dp(IslandMotion.INNER_RADIUS_DP), alpha)
+            } else drawArtwork(canvas, a, l, t, art, dp(14f), alpha)
         }
-        val tx = l + art + if (art > 0f) dp(16f) else 0f
-        nameW = rr - tx
+        val tx = l + art + if (art > 0f) dp(12f) else 0f
+        val appW = if (narrow) 0f else min(dp(84f), smallPaint.measureText(a.appLabel) + dp(4f))
+        val nameW = rr - tx - appW - dp(6f)
         if (narrow) {
-            text(canvas, a.title, tx, t + dp(18f), nameW, smallPaint, Color.WHITE, alpha)
-            text(canvas, a.subtitle, tx, t + dp(36f), nameW, smallPaint, GREY, alpha)
+            text(canvas, a.title, tx, t + dp(15f), nameW, titlePaint, Color.WHITE, alpha)
+            text(canvas, a.subtitle, tx, t + dp(34f), nameW, bodyPaint, GREY, alpha)
         } else {
-            text(canvas, a.title, tx, t + dp(21f), nameW, titlePaint, Color.WHITE, alpha)
-            text(canvas, a.subtitle, tx, t + dp(46f), nameW, bodyPaint, GREY, alpha)
+            text(canvas, a.title, tx, t + dp(18f), nameW, titlePaint, Color.WHITE, alpha)
+            text(canvas, a.subtitle, tx, t + dp(38f), nameW, bodyPaint, GREY, alpha)
+            text(canvas, a.appLabel, rr, t + dp(14f), appW, smallPaint, GREY, late, alignRight = true)
         }
-        // AirPlay analogue: only when Android actually reports a remote route.
-        drawRouteRow(canvas, tx, t + if (narrow) dp(54f) else dp(72f), nameW, alpha)
-
-        // Controls above, time pair below them, hairline progress at the card's bottom edge.
-        val cy = rect.bottom - dp(74f)
-        val cx = rect.centerX()
-        if (!narrow) {
-            drawSkip(canvas, cx - dp(72f), cy, false, late)
-            drawSkip(canvas, cx + dp(72f), cy, true, late)
-        }
-        drawPlayPause(canvas, cx, cy, a.isPlaying, late)
-
+        drawRouteRow(canvas, tx, t + dp(56f), nameW, alpha)
+        // Body row: elapsed and time left over the progress line.
         val pos = if (seeking) (a.durationMs * seekFraction).toLong() else a.livePositionMs()
-        barY = rect.bottom - dp(12f)
+        barY = t + dp(78f)
         barLeft = l
         barRight = rr
-        text(canvas, formatDuration(pos), l, barY - dp(7f), dp(70f), smallPaint, GREY, late)
-        if (!narrow) text(
-            canvas, "-" + formatDuration((a.durationMs - pos).coerceAtLeast(0L)), rr,
-            barY - dp(7f), dp(70f), smallPaint, GREY, late, alignRight = true,
-        )
+        if (a.durationMs > 0L) {
+            text(canvas, formatDuration(pos), l, barY - dp(8f), dp(70f), smallPaint, GREY, late)
+            if (!narrow) text(
+                canvas, "-" + formatDuration((a.durationMs - pos).coerceAtLeast(0L)), rr,
+                barY - dp(8f), dp(70f), smallPaint, GREY, late, alignRight = true,
+            )
+        }
         val thick = if (seeking) dp(6f) else dp(3f)
         val fraction = if (a.durationMs > 0L) (pos.toFloat() / a.durationMs).coerceIn(0f, 1f) else 0f
         fillPaint.color = withAlpha(waveColor, late * 50 / 255)
@@ -1894,6 +2042,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             barLeft, barY - thick / 2, barLeft + (barRight - barLeft) * fraction, barY + thick / 2,
             thick / 2, thick / 2, fillPaint
         )
+        // Control row: previous, play/pause, next, each a 48 dp target.
+        val cy = t + dp(124f)
+        val cx = rect.centerX()
+        if (!narrow) drawTransport(canvas, cx - dp(72f), cy, IslandBus.MEDIA_PREVIOUS, dp(48f), late) {
+            drawSkip(canvas, cx - dp(72f), cy, false, it)
+        }
+        drawTransport(canvas, cx, cy, IslandBus.MEDIA_TOGGLE, dp(52f), late) {
+            drawPlayPause(canvas, cx, cy, a.isPlaying, it)
+        }
+        if (!narrow) drawTransport(canvas, cx + dp(72f), cy, IslandBus.MEDIA_NEXT, dp(48f), late) {
+            drawSkip(canvas, cx + dp(72f), cy, true, it)
+        }
     }
 
     /**
@@ -1942,13 +2102,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     /** Stop affordance for captures; only drawn when the notification actually supplied one. */
     private fun drawStopButton(canvas: Canvas, alpha: Int) {
         val stop = findAction(activity ?: return, "stop", "end", "finish") ?: return
-        val size = dp(44f)
+        val size = dp(48f)
         val x = rect.centerX() - size / 2f
-        val y = rect.bottom - dp(14f) - size
-        fillPaint.color = withAlpha(NothingStyle.red, alpha)
+        val y = rect.bottom - dp(16f) - size
+        val pressed = pressedAction == stop
+        fillPaint.color = withAlpha(NothingStyle.red, alpha * (if (pressed) 255 else 220) / 255)
         canvas.drawRoundRect(x, y, x + size, y + size, size / 2f, size / 2f, fillPaint)
         fillPaint.color = withAlpha(Color.WHITE, alpha)
-        val s = dp(13f)
+        val s = dp(14f)
         canvas.drawRoundRect(
             rect.centerX() - s / 2, y + size / 2f - s / 2, rect.centerX() + s / 2,
             y + size / 2f + s / 2, dp(2f), dp(2f), fillPaint,
@@ -1959,57 +2120,49 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawRecordingExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
-        val t = rect.top + pad
+        val t = rect.top
         val rr = rect.right - pad
-        drawRecordDot(canvas, if (mirrored) rr - dp(7f) else l + dp(7f), t + dp(14f), dp(6.5f), alpha)
-        // "Recording" rather than "Screen recording": at the gap cap the clock needs its column.
-        val textX = if (mirrored) rr else l + dp(22f)
-        val textW = rr - dp(96f) - l
-        text(canvas, "Recording", if (mirrored) rr - dp(22f) else textX, t + dp(22f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
-        text(
-            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(27f), dp(92f),
-            bigPaint, Color.WHITE, alpha, alignRight = !mirrored,
-        )
-        text(canvas, "Screen · ${a.appLabel}", if (mirrored) rr - dp(22f) else textX, t + dp(48f), textW, bodyPaint, GREY, alpha, alignRight = mirrored)
+        // Header row: red dot, title, app label as status.
+        drawRecordDot(canvas, l + dp(7f), t + dp(36f), dp(6.5f), alpha)
+        text(canvas, "Recording", l + dp(22f), t + dp(41f), rr - l - dp(110f), titlePaint, Color.WHITE, alpha)
+        text(canvas, a.appLabel.ifBlank { "Screen" }, rr, t + dp(40f), dp(100f), smallPaint, GREY, alpha, alignRight = true)
+        text(canvas, a.chronometerText() ?: "0:00", l, t + dp(90f), dp(160f), bigPaint, Color.WHITE, alpha)
         drawStopButton(canvas, alpha)
     }
 
     private fun drawVoiceMemoExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
-        val t = rect.top + pad
+        val t = rect.top
         val rr = rect.right - pad
-        // No avatar at the gap cap: the name needs that column more, and the red dot carries state.
-        drawRecordDot(canvas, if (mirrored) rr - dp(6f) else l + dp(6f), t + dp(13f), dp(5.5f), alpha)
-        val tx = if (mirrored) rr - dp(20f) else l + dp(20f)
-        val nameW = rr - l - dp(104f)
-        text(canvas, a.title.ifBlank { "Voice Memo" }, tx, t + dp(22f), nameW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
-        text(canvas, a.appLabel, tx, t + dp(46f), nameW, bodyPaint, GREY, alpha, alignRight = mirrored)
-        text(
-            canvas, a.chronometerText() ?: "0:00", if (mirrored) l else rr, t + dp(34f), dp(92f),
-            bigPaint, Color.WHITE, alpha, alignRight = !mirrored,
-        )
-        drawLevelMeter(canvas, if (mirrored) rr - dp(24f) else l + dp(24f), rect.bottom - dp(16f), dp(16f), late)
+        // Header row: red dot, name, app label.
+        drawRecordDot(canvas, l + dp(6f), t + dp(36f), dp(5.5f), alpha)
+        text(canvas, a.title.ifBlank { "Voice memo" }, l + dp(20f), t + dp(41f), rr - l - dp(120f), titlePaint, Color.WHITE, alpha)
+        text(canvas, a.appLabel, rr, t + dp(40f), dp(110f), smallPaint, GREY, alpha, alignRight = true)
+        text(canvas, a.chronometerText() ?: "0:00", l, t + dp(90f), dp(160f), bigPaint, Color.WHITE, alpha)
+        drawLevelMeter(canvas, l + dp(16f), rect.bottom - dp(32f), dp(16f), late)
         drawStopButton(canvas, alpha)
     }
 
     private fun drawMessageExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
-        val t = rect.top + pad
+        val t = rect.top + dp(16f)
         val rr = rect.right - pad
-        val av = dp(52f)
+        val av = dp(44f)
         drawAvatar(canvas, a, l, t, av, alpha)
-        val tx = l + av + dp(16f)
-        text(canvas, "now", rr, t + dp(13f), dp(40f), smallPaint, GREY, alpha, alignRight = true)
-        text(canvas, a.appLabel, tx, t + dp(13f), rr - dp(40f) - tx, smallPaint, Color.WHITE, alpha)
-        text(canvas, a.title, tx, t + dp(36f), rr - tx, titlePaint, Color.WHITE, alpha)
-        text(canvas, a.subtitle, tx, t + dp(60f), rr - tx, bodyPaint, GREY, alpha)
-        drawActions(canvas, a, l, rect.top + rect.height() - dp(52f), rr, late)
+        val tx = l + av + dp(12f)
+        text(canvas, "now", rr, t + dp(12f), dp(40f), smallPaint, GREY, alpha, alignRight = true)
+        text(canvas, a.appLabel, tx, t + dp(12f), rr - dp(44f) - tx, smallPaint, GREY, alpha)
+        text(canvas, a.title, tx, t + dp(30f), rr - tx, titlePaint, Color.WHITE, alpha)
+        text(canvas, a.subtitle, tx, t + dp(52f), rr - tx, bodyPaint, GREY, alpha)
+        if (visibleActions(a).isNotEmpty()) {
+            drawActions(canvas, a, l, rect.bottom - dp(16f) - dp(48f), rr, late)
+        }
     }
 
     private fun drawCallExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
-        val pad = dp(20f)
+        val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
         val decline = findAction(a, "decline", "reject", "hang up", "end", "dismiss")
@@ -2024,17 +2177,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         if (decline != null && accept != null) {
             // Two buttons do not fit beside the name: stack them under it.
-            val av = dp(56f)
-            val top = rect.top + dp(18f)
+            val av = dp(44f)
+            val top = rect.top + dp(16f)
             drawAvatar(canvas, a, if (mirrored) rr - av else l, top, av, alpha)
-            val tx = if (mirrored) rr - av - dp(16f) else l + av + dp(16f)
-            val textW = rr - l - av - dp(16f)
-            text(canvas, sub, tx, top + dp(20f), textW, smallPaint, GREY, alpha, alignRight = mirrored)
-            text(canvas, a.title, tx, top + dp(44f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
-            val btn = dp(48f)
-            val gap = dp(20f)
+            val tx = if (mirrored) rr - av - dp(12f) else l + av + dp(12f)
+            val textW = rr - l - av - dp(12f)
+            text(canvas, sub, tx, top + dp(18f), textW, smallPaint, GREY, alpha, alignRight = mirrored)
+            text(canvas, a.title, tx, top + dp(38f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+            val btn = dp(56f)
+            val gap = dp(24f)
             val total = btn * 2 + gap
-            val by = rect.bottom - dp(20f) - btn / 2f
+            val by = rect.bottom - dp(16f) - btn / 2f
             val ax = rect.centerX() - total / 2f
             drawCallButton(canvas, ax, by - btn / 2, btn, AppStyle.GREEN, false, alpha)
             actionHits.add(hitRect(ax, by - btn / 2, ax + btn, by + btn / 2) to accept)
@@ -2043,10 +2196,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             actionHits.add(hitRect(dx, by - btn / 2, dx + btn, by + btn / 2) to decline)
             return
         }
-        val av = dp(56f)
+        val av = dp(44f)
         val cy = rect.centerY()
         drawAvatar(canvas, a, if (mirrored) rr - av else l, cy - av / 2, av, alpha)
-        val btn = dp(48f)
+        val btn = dp(56f)
         // Buttons stack from the trailing edge; in RTL the name sits to their left.
         var free = if (mirrored) l else rr
         if (decline != null) {
@@ -2091,53 +2244,61 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawChargingExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val l = rect.left + pad
-        val t = rect.top + dp(16f)
+        val t = rect.top
         val rr = rect.right - pad
         val pct = (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull() ?: 50)
             .coerceIn(0, 100)
-        drawBolt(canvas, l + dp(10f), t + dp(16f), dp(20f), withAlpha(accentSoft, alpha))
-        text(canvas, "Charging", l + dp(30f), t + dp(24f), dp(160f), titlePaint, Color.WHITE, alpha)
-        // Percent, then the platform's time-to-full, then the battery itself with a green fill.
-        val bw = dp(40f)
-        val bh = dp(18f)
+        // Header row: bolt tile, title, percent.
+        fillPaint.color = withAlpha(AppStyle.GREEN, alpha * 32 / 255)
+        canvas.drawCircle(l + dp(18f), t + dp(36f), dp(19f), fillPaint)
+        drawBolt(canvas, l + dp(18f), t + dp(36f), dp(18f), withAlpha(AppStyle.GREEN, alpha))
+        text(canvas, "Charging", l + dp(46f), t + dp(41f), rr - l - dp(110f), titlePaint, Color.WHITE, alpha)
+        text(canvas, "$pct%", rr, t + dp(41f), dp(70f), titlePaint, Color.WHITE, alpha, alignRight = true)
+        // Body row: the battery on the right, time to full on the left.
+        val bw = dp(52f)
+        val bh = dp(20f)
         val bl = rr - bw
+        val by = t + dp(62f)
         fillPaint.color = withAlpha(Color.WHITE, alpha * 55 / 255)
-        canvas.drawRoundRect(bl, t + dp(14f), rr, t + dp(14f) + bh, dp(5f), dp(5f), fillPaint)
+        canvas.drawRoundRect(bl, by, rr, by + bh, dp(5f), dp(5f), fillPaint)
         fillPaint.color = withAlpha(AppStyle.GREEN, alpha)
         val inset = dp(2f)
         val fill = (bw - inset * 2) * pct / 100f
         if (fill > 0f) canvas.drawRoundRect(
-            bl + inset, t + dp(14f) + inset, bl + inset + fill, t + dp(14f) + bh - inset,
+            bl + inset, by + inset, bl + inset + fill, by + bh - inset,
             dp(3.5f), dp(3.5f), fillPaint,
-        )
-        text(
-            canvas, "$pct%", bl - dp(10f), t + dp(29f), dp(70f), titlePaint, Color.WHITE, alpha,
-            alignRight = true,
         )
         val eta = a.chargeMinutes?.let {
             if (it >= 60) "${it / 60}h ${it % 60}m until full" else "${it}m until full"
         } ?: a.subtitle
-        text(canvas, eta, l + dp(30f), t + dp(46f), rr - l - dp(30f), bodyPaint, GREY, alpha)
+        text(canvas, eta, l, t + dp(94f), rr - l - bw - dp(12f), bodyPaint, GREY, alpha)
     }
 
     // ---------------------------------------------------------------- timer
 
     private fun isLiveTimer(a: LiveActivity) = a.mode == IslandMode.TIMER && a.clockMs() != null
 
-    /** Title and buttons; the ring and digits are drawn by drawTimerMorph. */
+    /** Header row and controls; ring and digits are drawn by drawTimerMorph below the band. */
     private fun drawTimerExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
         val l = rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP)
         val rr = rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP)
-        // At 84 dp the ring and digits own the card, so the title and state share one caption
-        // line underneath instead of stacking in the digits' band. With actions the card grows
-        // and the caption sits above the button row instead of under it.
-        val label = if (a.pausedTimerMs != null) "Paused" else if (a.chronometerCountDown) "Timer" else a.appLabel
-        val caption = if (a.title.isBlank() || a.title == label) label else "${a.title} · $label"
-        val tall = visibleActions(a).isNotEmpty()
-        val captionY = if (tall) rect.top + dp(104f) else rect.bottom - dp(15f)
-        text(canvas, caption, if (mirrored) rr else l, captionY, rr - l, smallPaint, GREY, alpha, alignRight = mirrored)
-        if (tall) drawActions(canvas, a, l, rect.top + dp(120f), rr, late)
-        else drawActions(canvas, a, l, rect.bottom - dp(54f), rr, late)
+        val label = if (a.pausedTimerMs != null) "Paused" else if (a.chronometerCountDown) "Timer" else "Stopwatch"
+        val title = a.title.ifBlank { if (a.chronometerCountDown) "Timer" else "Stopwatch" }
+        // Header row: clock tile, title, state.
+        val hx = l + dp(18f)
+        val hy = rect.top + dp(36f)
+        fillPaint.color = withAlpha(a.accent, alpha * 32 / 255)
+        canvas.drawCircle(hx, hy, dp(19f), fillPaint)
+        ringPaint.color = withAlpha(a.accent, alpha)
+        ringPaint.strokeWidth = dp(2f)
+        canvas.drawCircle(hx, hy, dp(8f), ringPaint)
+        canvas.drawLine(hx, hy, hx, hy - dp(5f), ringPaint)
+        canvas.drawLine(hx, hy, hx + dp(4f), hy, ringPaint)
+        text(canvas, title, l + dp(46f), rect.top + dp(41f), rr - l - dp(96f), titlePaint, Color.WHITE, alpha)
+        text(canvas, label, rr, rect.top + dp(40f), dp(86f), smallPaint, GREY, late, alignRight = true)
+        if (visibleActions(a).isNotEmpty()) {
+            drawActions(canvas, a, l, rect.bottom - dp(16f) - dp(48f), rr, late)
+        }
     }
 
     private fun drawTimerMorph(canvas: Canvas, a: LiveActivity, ea: Float, ca: Float, intro: Float) {
@@ -2149,33 +2310,33 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val compactHeight = bandHeight()
         val m = ((heightS.value - compactHeight) / (expandedHeight - compactHeight)).coerceIn(0f, 1f)
         // The gap cap is a fraction of the screen, so on a 320 dp-wide screen (large display size)
-        // the card is narrower than 247 dp: ring, digits and offsets shrink together.
+        // the card is narrower: ring, digits and offsets shrink together.
         val narrow = (rect.width() / dp(340f)).coerceIn(0.70f, 1f)
         val eRing = dp(20f) * narrow
         val ringR = lerp(dp(8.5f), eRing, m)
-        // Digits lead, the depleting arc trails — mirrored in RTL. With actions the card is 190 dp
-        // tall, so the digits and ring sit a little lower to leave the button row its space.
-        val tallShift = if (visibleActions(a).isNotEmpty()) dp(22f) else 0f
-        val lead = if (mirrored) rect.right - compactSlot() / 2f else rect.left + compactSlot() / 2f
-        val trail = if (mirrored) rect.left + compactSlot() / 2f else rect.right - compactSlot() / 2f
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
+        val compactPad = max(dp(12f), rect.height() * 0.30f)
+        val lead = if (mirrored) rect.right - compactPad - dp(30f) else rect.left + compactPad + dp(30f)
+        val trail = if (mirrored) rect.left + compactPad + dp(8.5f) else rect.right - compactPad - dp(8.5f)
         val ringX = lerp(
             trail,
-            if (mirrored) rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + eRing
-            else rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - eRing,
+            if (mirrored) rect.left + pad + eRing else rect.right - pad - eRing,
             m,
         )
-        val ringY = lerp(rect.centerY(), rect.top + dp(52f) + tallShift, m)
+        // The expanded body sits below the status band; with actions it lifts above the button row.
+        val contentTop = rect.top + compactHeight
+        val tall = visibleActions(a).isNotEmpty()
+        val ringY = lerp(rect.centerY(), contentTop + dp(if (tall) 88f else 80f), m)
         drawRing(canvas, ringX, ringY, ringR, lerp(dp(2.6f), dp(4f), m), timerFraction(a), alpha)
 
         updateRoll(a)
         digitPaint.textSize = lerp(dp(13.5f), dp(28f) * narrow, m)
         val digitX = lerp(
             lead,
-            if (mirrored) rect.right - dp(IslandMotion.EXPANDED_MARGIN_DP) - dp(70f) * narrow
-            else rect.left + dp(IslandMotion.EXPANDED_MARGIN_DP) + dp(70f) * narrow,
+            if (mirrored) rect.right - pad - dp(70f) * narrow else rect.left + pad + dp(70f) * narrow,
             m,
         )
-        val baseline = lerp(rect.centerY() + dp(4.8f), rect.top + dp(64f) + tallShift, m)
+        val baseline = lerp(rect.centerY() + dp(4.6f), contentTop + dp(if (tall) 100f else 92f), m)
         drawRolling(canvas, digitX, baseline, alpha, a.chronometerCountDown, center = true)
     }
 
@@ -2270,11 +2431,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val actions = visibleActions(a)
         if (actions.isEmpty()) return
         val gap = dp(10f)
-        val h = dp(40f)
+        val h = dp(48f)
         val w = (r - l - gap * (actions.size - 1)) / actions.size
         actions.forEachIndexed { i, action ->
             val x = l + i * (w + gap)
-            fillPaint.color = withAlpha(Color.WHITE, alpha * 60 / 255)
+            val pressed = pressedAction == action
+            fillPaint.color = withAlpha(Color.WHITE, alpha * (if (pressed) 110 else 56) / 255)
             canvas.drawRoundRect(x, t, x + w, t + h, h / 2, h / 2, fillPaint)
             // Narrow cards (large display size) shrink the type, then drop to the first word, so a
             // three-button row never turns into three unlabelled circles.
@@ -2474,6 +2636,22 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.drawPath(iconPath, fillPaint)
     }
 
+    private fun drawDownloadGlyph(canvas: Canvas, cx: Float, cy: Float, size: Float, color: Int) {
+        fillPaint.color = color
+        val s = size / 2f
+        glyphStroke.color = color
+        glyphStroke.strokeWidth = max(dp(1.8f), size * 0.12f)
+        glyphPath.reset()
+        glyphPath.moveTo(cx, cy - s)
+        glyphPath.lineTo(cx, cy + s * 0.35f)
+        glyphPath.moveTo(cx - s * 0.55f, cy - s * 0.1f)
+        glyphPath.lineTo(cx, cy + s * 0.38f)
+        glyphPath.lineTo(cx + s * 0.55f, cy - s * 0.1f)
+        glyphPath.moveTo(cx - s * 0.75f, cy + s * 0.72f)
+        glyphPath.lineTo(cx + s * 0.75f, cy + s * 0.72f)
+        canvas.drawPath(glyphPath, glyphStroke)
+    }
+
     private fun text(
         canvas: Canvas, s: String, x: Float, y: Float, maxW: Float, p: TextPaint, color: Int, alpha: Int,
         alignRight: Boolean = false, center: Boolean = false,
@@ -2556,7 +2734,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 // downward lets a pull that starts below the status row belong to the island.
                 val inset = if (presentation == Presentation.COMPACT) dp(30f) else dp(10f)
                 hit.inset(-inset, -inset)
-                if (isConcealed || !hit.contains(e.x, e.y)) return false
+                if (isConcealed) return false
+                if (!hit.contains(e.x, e.y)) {
+                    // A tap on the empty area beside an open card collapses it.
+                    if (presentation == Presentation.EXPANDED) callbacks?.onCollapseRequest()
+                    return false
+                }
                 tracking = true
                 dragging = false
                 longFired = false
@@ -2570,6 +2753,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     a.durationMs > 0L && abs(e.y - barY) < dp(16f) &&
                     e.x >= barLeft - dp(12f) && e.x <= barRight + dp(12f)
                 if (seeking) seekFraction = fractionAt(e.x)
+                if (presentation == Presentation.EXPANDED) {
+                    pressedAction = actionHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
+                    pressedMedia = mediaHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
+                    pressedRow = stackHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
+                }
                 // Growing the window mid-gesture makes WindowManager cancel the touch stream, so a
                 // compact pull stays inside the fixed gesture inset below the pill. Only the
                 // expanded card (seeking) needs the taller window, and it is already that tall.
@@ -2590,6 +2778,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
                     if (traceMotion) android.util.Log.d("DDMotion", "drag-start dx=$dx dy=$dy")
                     dragging = true
+                    pressedAction = null; pressedMedia = null; pressedRow = null
                     removeCallbacks(longPress)
                 }
                 if (seeking) {
@@ -2648,6 +2837,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         cycleS.carry(-vx / fit.scale * 0.35f)
                         callbacks?.onCycle()
                         cycleS.target = 0f
+                    }
+                    // Side swipe on an open card cycles the stacked activities too.
+                    dragging && abs(dx) > dp(36f) && abs(dx) > abs(dy) &&
+                        presentation == Presentation.EXPANDED && stackCount > 0 -> {
+                        feedback.tick()
+                        callbacks?.onCycle()
                     }
                     seeking && a != null -> {
                         val pos = (a.durationMs * seekFraction).toLong()
@@ -2721,6 +2916,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun finishTouch() {
         callbacks?.onDragSpace(false)
         tracking = false
+        pressedAction = null; pressedMedia = null; pressedRow = null
         removeCallbacks(longPress)
         pressS.target = 1f
         stretchS.target = 0f
@@ -2810,27 +3006,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun swipeUp() {
         val a = activity ?: return
-        val dy = lastDragDy
-        when {
-            presentation == Presentation.EXPANDED && a.isTransient -> {
-                HapticPolicy.emit(IslandGesture.DISMISS, feedback)
-                callbacks?.onDismiss(a)
-            }
-            // One continuous gesture: a short pull collapses, a full pull keeps going and dismisses.
-            presentation == Presentation.EXPANDED && dy < -dp(110f) -> {
-                HapticPolicy.emit(IslandGesture.DISMISS, feedback)
-                callbacks?.onCollapseRequest()
-                callbacks?.onDismiss(a)
-            }
-            presentation == Presentation.EXPANDED -> {
-                HapticPolicy.emit(IslandGesture.COLLAPSE, feedback)
-                callbacks?.onCollapseRequest()
-            }
-            else -> {
-                HapticPolicy.emit(IslandGesture.DISMISS, feedback)
-                callbacks?.onDismiss(a)
-            }
-        }
+        // Swipe up on the card dismisses the current activity; on the pill it dismisses too.
+        HapticPolicy.emit(IslandGesture.DISMISS, feedback)
+        callbacks?.onDismiss(a)
     }
 
     private var lastDragDy = 0f
@@ -2868,17 +3046,26 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
     }
 
-    /** Hit on interactive controls (buttons, transport) must stay instant — no double-tap wait. */
+    /** Hit on interactive controls (buttons, transport, header, stack rows) stays instant. */
     private fun isControlHit(x: Float, y: Float): Boolean {
+        // The +N bubble beside the pill opens the stack at once.
+        if (stackCount > 0 && stackS.value > 0.5f && stackRect.contains(x, y)) return true
         if (presentation != Presentation.EXPANDED) return false
         if (actionHits.any { it.first.contains(x, y) }) return true
-        val a = activity ?: return false
-        return a.mode == IslandMode.MUSIC && y > barY + dp(16f)
+        if (mediaHits.any { it.first.contains(x, y) }) return true
+        if (stackHits.any { it.first.contains(x, y) }) return true
+        // The header row collapses the card at once, never after a double-tap wait.
+        return y <= bandHeight() + dp(60f)
     }
 
     private fun onTapUp(x: Float, y: Float) {
         val now = SystemClock.uptimeMillis()
-        if (isControlHit(x, y) || presentation == Presentation.IDLE) { handleTap(x, y); return }
+        // A tap on the pill, the +N bubble, a control or the card header acts at once.
+        // Only the card body waits for a possible double tap.
+        if (isControlHit(x, y) || presentation == Presentation.IDLE || presentation == Presentation.COMPACT) {
+            handleTap(x, y)
+            return
+        }
         val near = abs(x - lastTapX) < dp(48f) && abs(y - lastTapY) < dp(48f)
         if (pendingTap != null && now - lastTapAt <= doubleTapMs && near) {
             removeCallbacks(pendingTap); pendingTap = null; lastTapAt = 0L
@@ -2911,45 +3098,52 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun handleTap(x: Float, y: Float) {
         val a = activity
         if (a == null) { callbacks?.onHomeRequest(); return }
-        // Several activities are live: a tap on the pill (or its +N bubble) moves to the next one
-        // in priority order. With only one, a tap opens its app.
+        // +N bubble: open the small list of stacked activities.
         if (stackS.value > 0.5f && stackCount > 0 && stackRect.contains(x, y)) {
             feedback.tick()
-            callbacks?.onCycle()
+            callbacks?.onStackRequest()
             return
         }
         when (presentation) {
             Presentation.IDLE -> return
-            Presentation.COMPACT -> if (stackCount > 0) {
-                feedback.tick()
-                callbacks?.onCycle()
-            } else callbacks?.onOpen(a)
+            // Tap the pill: open the current activity's card.
+            Presentation.COMPACT -> callbacks?.onExpandRequest()
             Presentation.CIRCLE, Presentation.BAR -> callbacks?.onOpen(a)
             Presentation.EXPANDED -> {
+                // Stack list row: pick that activity.
+                stackHits.firstOrNull { it.first.contains(x, y) }?.let {
+                    feedback.tick()
+                    callbacks?.onPickStack(it.second)
+                    return
+                }
+                if (stackList != null) { callbacks?.onCollapseRequest(); return }
                 actionHits.firstOrNull { it.first.contains(x, y) }?.let {
                     callbacks?.onAction(a, it.second)
                     feedback.tick()
                     return
                 }
-                if (a.mode == IslandMode.MUSIC && y > barY + dp(16f)) {
-                    val cx = rect.centerX()
-                    when {
-                        x < cx - dp(36f) -> callbacks?.onMedia(a, IslandBus.MEDIA_PREVIOUS)
-                        x > cx + dp(36f) -> callbacks?.onMedia(a, IslandBus.MEDIA_NEXT)
-                        else -> {
-                            // Flip instantly so the button feels responsive; the real state follows.
-                            activity = a.copy(
-                                isPlaying = !a.isPlaying,
-                                positionMs = a.livePositionMs(),
-                                positionUpdatedAt = SystemClock.elapsedRealtime(),
-                            )
-                            callbacks?.onMedia(a, IslandBus.MEDIA_TOGGLE)
-                            kick()
-                        }
+                mediaHits.firstOrNull { it.first.contains(x, y) }?.let {
+                    val command = it.second
+                    feedback.tick()
+                    if (command == IslandBus.MEDIA_TOGGLE) {
+                        // Flip instantly so the button feels responsive; the real state follows.
+                        activity = a.copy(
+                            isPlaying = !a.isPlaying,
+                            positionMs = a.livePositionMs(),
+                            positionUpdatedAt = SystemClock.elapsedRealtime(),
+                        )
+                        kick()
                     }
-                } else {
-                    callbacks?.onOpen(a)
+                    callbacks?.onMedia(a, command)
+                    return
                 }
+                // Header row collapses; anywhere else in the card opens the app.
+                if (y <= bandHeight() + dp(60f)) {
+                    feedback.tick()
+                    callbacks?.onCollapseRequest()
+                    return
+                }
+                callbacks?.onOpen(a)
             }
         }
         feedback.tick()

@@ -53,8 +53,8 @@ object IslandMotion {
     const val LANDSCAPE_HEADROOM_DP = 12f
 
     const val EXPANDED_RADIUS_DP = 44f
-    /** Inner margin of every expanded card: room for the glyph, text and buttons. */
-    const val EXPANDED_MARGIN_DP = 22f
+    /** Inner margin of every expanded card: one grid with 16 dp side padding. */
+    const val EXPANDED_MARGIN_DP = 16f
     const val EXPANDED_MIN_HEIGHT_DP = 104f
 
     /** Timer card with a button row (+1 min / Pause / Stop): Apple grows the island for actions. */

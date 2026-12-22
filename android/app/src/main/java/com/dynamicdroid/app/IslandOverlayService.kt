@@ -57,6 +57,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var demoExpandKey: String? = null
     /** A second card the user tapped: it keeps the pill until that activity ends. */
     private var primaryOverride: String? = null
+    /** The stack list is open: the expanded card lists the stacked activities to pick from. */
+    private var stackListOpen = false
     private var presentation = Presentation.COMPACT
     private var foregroundPkg: String? = null
     /** Feature switches, cached: render() must not parse preferences on every frame. */
@@ -134,6 +136,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     private fun showTransient(next: LiveActivity) {
+        stackListOpen = false
         transient = next
         handler.removeCallbacks(clearTransient)
         handler.postDelayed(clearTransient, dwellFor(next))
@@ -505,6 +508,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         val o = ranked.firstOrNull()
         val a = t ?: o
+        // A stack list with fewer than two activities has nothing to pick from; close it.
+        if (stackListOpen && (t != null || o == null || ranked.size < 2)) stackListOpen = false
         val p = when {
             t != null -> when {
                 // A running capture shows its clock in the pill; only one-glyph pings are circles.
@@ -514,12 +519,14 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 else -> Presentation.EXPANDED
             }
             o == null -> Presentation.IDLE
+            stackListOpen -> Presentation.EXPANDED
             o.key == demoExpandKey -> Presentation.EXPANDED
             else -> presentation
         }
         // One card at a time: every activity after the first is a count on the pill, never a
         // second card. A transient card covers the screen, so it shows no count for its dwell.
         view.setStack(if (t == null && o != null) ranked.size - 1 else 0)
+        view.setStackList(if (stackListOpen && t == null && o != null) ranked else null)
         // Calls stay visible even over fullscreen video; everything else steps aside. The
         // island also hides behind the keyguard instead of leaving a black pill on the lock screen.
         val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
@@ -612,6 +619,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     override fun onRemoved(key: String) {
         if (transient?.key == key) {
             transient = null
+            stackListOpen = false
             handler.removeCallbacks(clearTransient)
             endedKey = key
         }
@@ -672,6 +680,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     // ---------------------------------------------------------------- island callbacks
 
     override fun onOpen(activity: LiveActivity) {
+        stackListOpen = false
         launch(activity.contentIntent, activity.packageName)
         if (activity === transient || activity.key == transient?.key) {
             transient = null
@@ -707,12 +716,32 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     override fun onExpandRequest() {
         if (IslandView.traceMotion) android.util.Log.d("DDEvent", "expand-request")
         if (transient != null || ongoing.isEmpty()) return
+        stackListOpen = false
         timerPeek = false
         presentation = Presentation.EXPANDED
         render()
     }
 
+    /** Long press or +N tap: list the stacked activities in the card so the user can pick one. */
+    override fun onStackRequest() {
+        if (transient != null || ongoing.isEmpty()) return
+        val live = ongoing.values.filter { it.packageName != foregroundPkg }
+        if (live.size < 2) { onExpandRequest(); return }
+        stackListOpen = true
+        presentation = Presentation.EXPANDED
+        handler.removeCallbacks(autoCollapse)
+        render()
+    }
+
+    override fun onPickStack(activity: LiveActivity) {
+        stackListOpen = false
+        primaryOverride = activity.key
+        presentation = Presentation.COMPACT
+        render()
+    }
+
     override fun onCollapseRequest() {
+        stackListOpen = false
         if (transient != null) {
             transient = null
             handler.removeCallbacks(clearTransient)
@@ -723,6 +752,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onDismiss(activity: LiveActivity) {
+        stackListOpen = false
         if (activity.isTransient) {
             transient = null
             handler.removeCallbacks(clearTransient)
@@ -750,8 +780,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val current = primaryOverride ?: ranked.first().key
         val at = ranked.indexOfFirst { it.key == current }
         primaryOverride = ranked[(if (at < 0) 0 else at + 1) % ranked.size].key
+        stackListOpen = false
         timerPeek = false
-        presentation = Presentation.COMPACT
+        // A side swipe on the open card keeps the card open; on the pill it stays a pill.
+        presentation = if (presentation == Presentation.EXPANDED) Presentation.EXPANDED else Presentation.COMPACT
         render()
     }
 

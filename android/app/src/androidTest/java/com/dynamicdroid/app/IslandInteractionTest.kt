@@ -1,0 +1,232 @@
+package com.dynamicdroid.app
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.RectF
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Gestures and controls on the polished island, straight on [IslandView]:
+ *  - tap the pill opens the card
+ *  - tap the expanded header collapses it
+ *  - swipe up on the card dismisses the current activity
+ *  - the +N bubble opens the stack list, and a row picks that activity
+ *  - music and timer controls are at least 48 dp and fire their callbacks
+ *  - an activity ending mid-expand or mid-swap still settles to idle
+ */
+@RunWith(AndroidJUnit4::class)
+class IslandInteractionTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+
+    private class Recorder : IslandView.Callbacks {
+        val events = ArrayList<String>()
+        override fun onOpen(activity: LiveActivity) { events += "open:${activity.key}" }
+        override fun onExpandRequest() { events += "expand" }
+        override fun onCollapseRequest() { events += "collapse" }
+        override fun onDismiss(activity: LiveActivity) { events += "dismiss:${activity.key}" }
+        override fun onCycle() { events += "cycle" }
+        override fun onStackRequest() { events += "stack" }
+        override fun onPickStack(activity: LiveActivity) { events += "pick:${activity.key}" }
+        override fun onAction(activity: LiveActivity, action: IslandAction) { events += "action:${action.label}" }
+        override fun onMedia(activity: LiveActivity, command: String, positionMs: Long?) { events += "media:$command" }
+    }
+
+    private fun live(key: String, mode: IslandMode, title: String, actions: List<IslandAction> = emptyList(), duration: Long = 0L) =
+        LiveActivity(key, "test.$key", mode, title, "Sub", "Test", null, null, Color.WHITE,
+            actions = actions, isPlaying = true, durationMs = duration, positionMs = 1_000L,
+            chronometerCountDown = mode == IslandMode.TIMER,
+            clockBaseElapsed = if (mode == IslandMode.TIMER) SystemClock.elapsedRealtime() + 180_000L else null)
+
+    private fun pending() = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun create(callbacks: IslandView.Callbacks): IslandView {
+        var view: IslandView? = null
+        instrumentation.runOnMainSync {
+            val v = IslandView(context).apply {
+                anchorToCutout = false
+                this.callbacks = callbacks
+                applyFit(IslandFit(scale = 1f, alignCamera = false))
+                applyFeatures(IslandFeatureSet())
+            }
+            val dm = context.resources.displayMetrics
+            val w = dm.widthPixels
+            val h = dm.heightPixels.coerceAtMost((600 * dm.density).toInt())
+            v.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+            )
+            v.layout(0, 0, w, h)
+            view = v
+        }
+        return view!!
+    }
+
+    private fun settle(v: IslandView) {
+        instrumentation.runOnMainSync {
+            var frames = 0
+            while (!v.settledForTest && frames++ < 300) v.advanceForTest(1f / 60f)
+        }
+    }
+
+    private fun draw(v: IslandView) {
+        instrumentation.runOnMainSync {
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(bmp))
+            bmp.recycle()
+        }
+    }
+
+    private fun touch(v: IslandView, downX: Float, downY: Float, upX: Float = downX, upY: Float = downY) {
+        val t0 = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync {
+            val d = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, downX, downY, 0)
+            v.dispatchTouchEvent(d); d.recycle()
+            for (i in 1..4) {
+                val m = MotionEvent.obtain(t0, t0 + i * 8L, MotionEvent.ACTION_MOVE, downX + (upX - downX) * i / 4f, downY + (upY - downY) * i / 4f, 0)
+                v.dispatchTouchEvent(m); m.recycle()
+            }
+            val u = MotionEvent.obtain(t0, t0 + 40L, MotionEvent.ACTION_UP, upX, upY, 0)
+            v.dispatchTouchEvent(u); u.recycle()
+        }
+    }
+
+    private fun bounds(v: IslandView) = RectF().also(v::islandBounds)
+
+    @Test fun tapPillExpandsThenHeaderTapCollapses() {
+        val rec = Recorder()
+        val v = create(rec)
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
+        settle(v)
+        draw(v)
+        val b = bounds(v)
+        touch(v, b.centerX(), b.centerY())
+        SystemClock.sleep(400)
+        assertTrue("Tap on the pill should expand it: ${rec.events}", rec.events.contains("expand"))
+        instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
+        settle(v)
+        draw(v)
+        val band = IslandView::class.java.getDeclaredMethod("bandHeight").apply { isAccessible = true }.invoke(v) as Float
+        // Header row sits below the status band, never over it.
+        val eb = bounds(v)
+        assertTrue("Expanded card must grow below the band", eb.height() > band + 100f)
+        touch(v, eb.centerX(), band + 30f * context.resources.displayMetrics.density)
+        SystemClock.sleep(100)
+        assertTrue("Header tap should collapse: ${rec.events}", rec.events.contains("collapse"))
+    }
+
+    @Test fun swipeUpOnCardDismissesCurrentActivity() {
+        val rec = Recorder()
+        val v = create(rec)
+        val timer = live("t", IslandMode.TIMER, "Tea", listOf(IslandAction("Pause", pending()), IslandAction("Stop", pending())))
+        instrumentation.runOnMainSync { v.show(timer, Presentation.EXPANDED) }
+        settle(v)
+        draw(v)
+        val b = bounds(v)
+        val density = context.resources.displayMetrics.density
+        touch(v, b.centerX(), b.top + 70f * density, b.centerX(), b.top + 10f * density)
+        SystemClock.sleep(100)
+        assertTrue("Swipe up should dismiss the current activity: ${rec.events}", rec.events.contains("dismiss:t"))
+    }
+
+    @Test fun plusNBubbleOpensStackListAndRowPicksActivity() {
+        val rec = Recorder()
+        val v = create(rec)
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        val timer = live("t", IslandMode.TIMER, "Tea", listOf(IslandAction("Pause", pending())))
+        val download = live("d", IslandMode.DOWNLOAD, "File")
+        instrumentation.runOnMainSync { v.setStack(2); v.show(music, Presentation.COMPACT) }
+        settle(v)
+        draw(v)
+        val stackRect = IslandView::class.java.getDeclaredField("stackRect").apply { isAccessible = true }.get(v) as RectF
+        touch(v, stackRect.centerX(), stackRect.centerY())
+        SystemClock.sleep(400)
+        assertTrue("+N bubble should open the stack list: ${rec.events}", rec.events.contains("stack"))
+
+        instrumentation.runOnMainSync { v.setStackList(listOf(music, timer, download)) }
+        settle(v)
+        draw(v)
+        @Suppress("UNCHECKED_CAST")
+        val hits = IslandView::class.java.getDeclaredField("stackHits").apply { isAccessible = true }.get(v) as List<Pair<RectF, LiveActivity>>
+        assertEquals("Stack list should show one row per activity", 3, hits.size)
+        val second = hits[1].first
+        touch(v, second.centerX(), second.centerY())
+        SystemClock.sleep(100)
+        assertTrue("Row tap should pick that activity: ${rec.events}", rec.events.contains("pick:t"))
+    }
+
+    @Test fun musicAndTimerControlsAreBigEnoughAndFire() {
+        val rec = Recorder()
+        val v = create(rec)
+        val launcher = pending()
+        val timer = live("t", IslandMode.TIMER, "Tea", listOf(IslandAction("Pause", launcher), IslandAction("Stop", launcher)))
+        instrumentation.runOnMainSync { v.show(timer, Presentation.EXPANDED) }
+        settle(v); SystemClock.sleep(300); draw(v)
+        @Suppress("UNCHECKED_CAST")
+        val actions = IslandView::class.java.getDeclaredField("actionHits").apply { isAccessible = true }.get(v) as List<Pair<RectF, IslandAction>>
+        val density = context.resources.displayMetrics.density
+        assertTrue("Timer actions missing", actions.size == 2)
+        actions.forEach { assertTrue("Action hit must be at least 48 dp tall: ${it.first.height() / density}", it.first.height() >= 48f * density - 1f) }
+        val first = actions[0].first
+        touch(v, first.centerX(), first.centerY())
+        SystemClock.sleep(100)
+        assertTrue("Timer pause should fire: ${rec.events}", rec.events.contains("action:Pause"))
+
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
+        settle(v); SystemClock.sleep(400); draw(v)
+        @Suppress("UNCHECKED_CAST")
+        val media = IslandView::class.java.getDeclaredField("mediaHits").apply { isAccessible = true }.get(v) as List<Pair<RectF, String>>
+        assertTrue("Music should expose previous, play/pause and next", media.size == 3)
+        media.forEach { assertTrue("Transport hit must be at least 48 dp", it.first.width() >= 48f * density - 1f && it.first.height() >= 48f * density - 1f) }
+        val toggle = media.first { it.second == IslandBus.MEDIA_TOGGLE }.first
+        touch(v, toggle.centerX(), toggle.centerY())
+        SystemClock.sleep(100)
+        assertTrue("Play/pause should fire: ${rec.events}", rec.events.contains("media:${IslandBus.MEDIA_TOGGLE}"))
+    }
+
+    @Test fun activityEndingMidExpandAndMidSwapSettlesToIdle() {
+        val rec = Recorder()
+        val v = create(rec)
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        val timer = live("t", IslandMode.TIMER, "Tea", listOf(IslandAction("Pause", pending())))
+        // Ending mid-expand: only a few spring frames, then nothing is live.
+        instrumentation.runOnMainSync {
+            v.show(music, Presentation.COMPACT); repeat(20) { v.advanceForTest(1f / 60f) }
+            v.show(music, Presentation.EXPANDED); repeat(3) { v.advanceForTest(1f / 60f) }
+            v.show(null, Presentation.IDLE)
+            var frames = 0
+            while (!v.settledForTest && frames++ < 300) v.advanceForTest(1f / 60f)
+        }
+        settle(v)
+        assertEquals("Ending mid-expand must land in idle", Presentation.IDLE, v.presentation)
+        assertNull(v.activity)
+        // Ending mid-swap: the new activity arrives, then ends while the content cross-fades.
+        instrumentation.runOnMainSync {
+            v.setStack(1)
+            v.show(music, Presentation.COMPACT); repeat(240) { if (!v.settledForTest) v.advanceForTest(1f / 60f) else return@runOnMainSync }
+        }
+        settle(v)
+        instrumentation.runOnMainSync {
+            v.show(timer, Presentation.COMPACT)
+            v.show(null, Presentation.IDLE)
+            var frames = 0
+            while (!v.settledForTest && frames++ < 300) v.advanceForTest(1f / 60f)
+        }
+        settle(v)
+        assertEquals("Ending mid-swap must land in idle", Presentation.IDLE, v.presentation)
+        assertNull(v.activity)
+        instrumentation.runOnMainSync { v.setStackList(null); assertEquals(0, v.stackCount) }
+    }
+}

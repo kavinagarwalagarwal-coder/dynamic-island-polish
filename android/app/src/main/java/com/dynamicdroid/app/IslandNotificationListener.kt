@@ -88,21 +88,27 @@ class IslandNotificationListener : NotificationListenerService() {
                 extras.getInt(Notification.EXTRA_PROGRESS_MAX, 100).coerceAtLeast(1)
         } else null
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
-        // The allowlist is the only way in. A chat, email, promo or any other generic post is
-        // not an island activity and stays in the notification shade.
+        val title = (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.takeIf { it.isNotBlank() }
+            ?: AppStyle.label(this, sbn.packageName)
+        val text = (extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()
+        // The allowlist is the only way in. Screen recording and hotspot notifications are real
+        // ongoing activities too; a chat, email, promo or generic post stays in the shade.
         val mode = IslandNotificationRules.modeFor(
             category = n.category,
             ongoing = sbn.isOngoing,
             progress = progress,
             chronometer = chronometer,
             subText = subText,
+        ) ?: IslandNotificationRules.fallbackMode(
+            packageName = sbn.packageName,
+            channel = n.channelId,
+            title = title,
+            text = text,
+            ongoing = sbn.isOngoing,
+            chronometer = chronometer,
         ) ?: return
-
-        val title = (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
-            ?: extras.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.takeIf { it.isNotBlank() }
-            ?: AppStyle.label(this, sbn.packageName)
-        val text = (extras.getCharSequence(Notification.EXTRA_TEXT)
-            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()
 
         val actions = n.actions.orEmpty()
             .filter { it.actionIntent != null && (mode == IslandMode.CALL || it.remoteInputs.isNullOrEmpty()) }
@@ -312,6 +318,24 @@ internal object IslandNotificationRules {
         ongoing && chronometer -> IslandMode.TIMER
         // Android's promoted Live Update: a true ongoing activity with its own status line.
         ongoing && subText.isNotBlank() -> IslandMode.LIVE
+        else -> null
+    }
+
+    /**
+     * Real ongoing activities the category allowlist does not name: the phone sharing its
+     * connection (tethering/hotspot) and a screen or voice recording in progress.
+     */
+    fun fallbackMode(
+        packageName: String,
+        channel: String?,
+        title: String,
+        text: String,
+        ongoing: Boolean,
+        chronometer: Boolean,
+    ): IslandMode? = when {
+        !ongoing -> null
+        LiveSignals.isHotspot(packageName, channel, true) -> IslandMode.HOTSPOT
+        LiveSignals.isRecording(packageName, channel, title, text, true, chronometer) -> IslandMode.RECORDING
         else -> null
     }
 

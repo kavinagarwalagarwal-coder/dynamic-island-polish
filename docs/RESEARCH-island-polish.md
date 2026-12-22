@@ -174,3 +174,71 @@ In `docs/images/polish/`: `compact.png`, `one-card-plus-one.png`, `three-activit
 - Glass and frame times on a real GPU: the AVD uses a software renderer. Real timings need a phone.
 - Haptics, long-press feel, real notifications, real foreground app detection and the accessibility overlay path need a phone.
 - The narrow and wide profiles were checked for the compact pill only. The expanded card on a real foldable or tablet needs a look.
+
+## 8. Island polish pass (2026-12-22)
+
+### Card below the status band
+
+- The expanded card stays flush with the top edge. Its content starts below the status band (`bandHeight()`), so the clock and system icons never overlap card text.
+- Card height is the band plus the content height. Every card mode uses the same top grid: header row, body row and control row, with a 16 dp side margin.
+- Expanded corners are half the compact height, the same capsule radius as the pill.
+
+### Compact pill and +N bubble
+
+- The compact pill follows the status row: an 18 dp leading glyph, a 13 sp regular label and a 13 sp medium tabular value on one baseline. The label clips before the camera cutout.
+- The +N bubble has the same radius as the capsule and sits on the pill's right edge. It overlaps the pill so the two read as one shape, and it clamps to the screen edge.
+- A tap on the +N bubble, or a long press on the pill when a stack waits, opens the stack list inside the card. Each row has the app icon, title, app label and an accent dot on the current activity. A row tap picks that activity.
+
+### Gestures
+
+- Tap the compact pill: expand the card. The tap acts at once, with no double-tap wait.
+- Tap the header row or outside the card: collapse. Swipe up: dismiss the current activity.
+- Horizontal swipe on the compact pill or on the card with a stack: cycle the activities.
+- Controls, header and stack rows act on touch down with press feedback. Music transport, timer actions, call accept/decline and download Cancel use 48 dp hit areas.
+- Ending an activity mid-expand or mid-swap settles to idle without a flash of old content.
+
+### New real activities
+
+- Charging, ongoing hotspot, screen recording and stopwatch show their own cards. Hotspot is ongoing, not a ping or alert.
+- The notification fallback mode uses the same rules for recording and hotspot.
+- Quiet hours keep only calls, and the filter list names charging, hotspot, recording, volume and brightness.
+
+### Block-list picker
+
+- The picker lists launchable apps and apps that ask for notification permission. Each row has the app icon, label and a check box.
+- A search field filters the list by app name or package name. The dialog uses Material 3 and keeps Save, Cancel and Clear block list.
+
+### Frame timings on the Pixel 35 AVD (API 35, x86_64, swiftshader)
+
+Measured with `IslandFrameTimingTest`, animations on. Times are in ms.
+
+| Phase | Frames | avg | p95 | max |
+| --- | --- | --- | --- | --- |
+| Compact draw | 30 | 3.80 | 32.47 | 43.63 |
+| Expand morph | 36 | 3.23 | 5.38 | 63.70 |
+| Expanded draw | 30 | 0.37 | 0.79 | 3.87 |
+| Collapse morph | 36 | 0.44 | 1.05 | 1.72 |
+| Swap cross-fade | 24 | 1.04 | 1.71 | 7.46 |
+
+The large single frames are first frames on the software renderer. They are one-time costs, not per-frame costs.
+
+### Tests
+
+- `:app:testStandardDebugUnitTest`: 92 tests pass.
+- Instrumentation on the Pixel 35 AVD: `IslandInteractionTest` (tap, header collapse, swipe-up dismiss, +N stack list and pick, 48 dp timer and music controls, clean end), `PolishRenderTest` and `IslandFrameTimingTest` pass.
+- Both flavours build: `:app:assembleStandardDebug`, `:app:assembleAndroid17Debug`, `:app:assembleStandardPerformance` and `:app:assembleAndroid17Performance`.
+- The software-canvas blur guard lets tests and software hosts draw without a RenderNode. Real windows still blur on hardware.
+
+### Screenshots
+
+In `docs/images/polish/`: `compact.png`, `compact-light.png`, `one-card-plus-one.png`, `one-card-plus-one-light.png`, `three-activity-stack.png`, `three-activity-stack-light.png`, `expanded-music.png`, `expanded-music-light.png`, `expanded-timer.png`, `expanded-timer-light.png`, `expanded-call.png`, `expanded-call-light.png`, `expanded-download.png`, `expanded-download-light.png`, `expanded-charging.png`, `expanded-charging-light.png`, `stack-list.png`, `stack-list-light.png` and `blocked-picker.png` (all rendered from `IslandView`, except the picker).
+
+### Needs a real phone
+
+- The cutout shape and size differ by phone. A left or right hole, a wider pill or a teardrop needs a check that the compact content stays clear of the camera and the band.
+- The status clock and system icons over the expanded card need a look on a real host with the accessibility overlay.
+- Hotspot, screen recording, stopwatch and charging cards need real state changes on a phone.
+- The +N stack list and horizontal swipe need a finger and real multi-activity traffic.
+- The app block-list picker needs real installed apps with real notification permission prompts.
+- Glass, blur and frame times need a real GPU.
+- Haptics and long-press feel need a finger.

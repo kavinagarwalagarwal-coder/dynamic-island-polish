@@ -74,6 +74,7 @@ class OnboardingOverlay(
         override fun onExpandRequest() { demo?.let { show(it, Presentation.EXPANDED) } }
         override fun onCollapseRequest() { demo?.let { show(it, Presentation.COMPACT) } }
         override fun onDismiss(activity: LiveActivity) = onCollapseRequest()
+        override fun onCycle() = onSwitchActivity()
         override fun onSwitchActivity() {
             val next = waiting ?: return
             waiting = demo

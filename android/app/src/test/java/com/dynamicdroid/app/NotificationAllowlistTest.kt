@@ -44,4 +44,21 @@ class NotificationAllowlistTest {
         assertFalse(IslandNotificationRules.allows(null))
         assertTrue(IslandNotificationRules.allows(IslandMode.CALL))
     }
+
+    @Test fun recordingHotspotAndStopwatchAreRealOngoingActivities() {
+        // Screen recording and tethering notifications are real ongoing activities.
+        assertEquals(IslandMode.RECORDING, IslandNotificationRules.fallbackMode(
+            "com.android.systemui", "screen_record", "Recording screen", "", ongoing = true, chronometer = true))
+        assertEquals(IslandMode.HOTSPOT, IslandNotificationRules.fallbackMode(
+            "com.android.networkstack.tethering", null, "Hotspot", "", ongoing = true, chronometer = false))
+        assertNull(IslandNotificationRules.fallbackMode(
+            "com.whatsapp", "messages", "Hi", "", ongoing = true, chronometer = false))
+        assertNull(IslandNotificationRules.fallbackMode(
+            "com.android.systemui", "alerts", "USB debugging", "", ongoing = false, chronometer = false))
+        // A stopwatch is an ongoing notification with a counting-up chronometer.
+        assertEquals(IslandMode.TIMER, IslandNotificationRules.modeFor(
+            null, ongoing = true, progress = null, chronometer = true, subText = ""))
+        // Hotspot is an ongoing card now, not a transient ping.
+        assertFalse(IslandScenarios.isPing(IslandMode.HOTSPOT))
+    }
 }

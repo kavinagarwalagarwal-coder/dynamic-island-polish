@@ -298,7 +298,11 @@ class SystemSignals(
     private fun setHotspot(active: Boolean) {
         if (active == hotspotOn) return
         hotspotOn = active
-        if (active) post(ping("hotspot", IslandMode.HOTSPOT, "Hotspot on", "Tethering"))
+        if (active) post(LiveActivity(
+            key = "hotspot", packageName = "android", mode = IslandMode.HOTSPOT,
+            title = "Hotspot", subtitle = "Sharing connection", appLabel = "Hotspot",
+            appIcon = null, artwork = null, accent = NothingStyle.foreground,
+        ))
         else remove("hotspot")
     }
 

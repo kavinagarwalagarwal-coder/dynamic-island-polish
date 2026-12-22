@@ -32,7 +32,7 @@ enum class IslandMode {
 object IslandScenarios {
     fun isPing(mode: IslandMode): Boolean = mode == IslandMode.FACE_ID ||
         mode == IslandMode.AIRPODS || mode == IslandMode.AIRDROP ||
-        mode == IslandMode.HOTSPOT || mode == IslandMode.CONNECT || mode == IslandMode.SILENT ||
+        mode == IslandMode.CONNECT || mode == IslandMode.SILENT ||
         mode == IslandMode.UNLOCK || mode == IslandMode.CAMERA ||
         mode == IslandMode.MICROPHONE || mode == IslandMode.LOW_BATTERY ||
         mode == IslandMode.FACE_FAIL || mode == IslandMode.WATCH || mode == IslandMode.CAR ||
@@ -42,7 +42,7 @@ object IslandScenarios {
         mode == IslandMode.VOLUME || mode == IslandMode.BRIGHTNESS
 
     fun isAlert(mode: IslandMode): Boolean = mode == IslandMode.RECORDING ||
-        mode == IslandMode.HOTSPOT || mode == IslandMode.AIRDROP || mode == IslandMode.FACE_ID ||
+        mode == IslandMode.AIRDROP || mode == IslandMode.FACE_ID ||
         mode == IslandMode.FACE_FAIL || mode == IslandMode.LOW_BATTERY
 
     fun isTransient(mode: IslandMode): Boolean = mode == IslandMode.MESSAGE ||

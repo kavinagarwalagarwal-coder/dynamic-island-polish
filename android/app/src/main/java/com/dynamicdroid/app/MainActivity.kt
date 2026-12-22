@@ -439,7 +439,7 @@ class MainActivity : AppCompatActivity() {
         key = "demo-download", packageName = "com.android.chrome", mode = IslandMode.DOWNLOAD,
         title = "holiday-photos.zip", subtitle = "48 MB of 106 MB", appLabel = "Chrome",
         appIcon = AppStyle.icon(this, "com.android.chrome"), artwork = null, accent = NothingStyle.foreground,
-        progress = .45f,
+        progress = .45f, actions = listOf(IslandAction("Cancel", selfIntent())),
     )
 
     internal fun demoAlarm() = LiveActivity(
@@ -671,12 +671,32 @@ class MainActivity : AppCompatActivity() {
 
     internal data class InstalledApp(val packageName: String, val label: String)
 
+    /**
+     * Installed apps that can post notifications: launchable apps plus any app that asks for
+     * POST_NOTIFICATIONS. Used by the searchable block-list picker, with each app's icon.
+     */
     private fun installedApps(): List<InstalledApp> = runCatching {
-        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { InstalledApp(it.activityInfo.packageName, it.loadLabel(packageManager).toString()) }
-            .filter { it.packageName != packageName }.distinctBy { it.packageName }
-            .sortedBy { it.label.lowercase() }
+        val pm = packageManager
+        val launcher = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+        ).map { it.activityInfo.packageName }.toSet()
+        pm.getInstalledApplications(0).mapNotNull { info ->
+            val pkg = info.packageName
+            if (pkg == packageName) return@mapNotNull null
+            val canNotify = pkg in launcher || runCatching {
+                pm.getPackageInfo(pkg, android.content.pm.PackageManager.GET_PERMISSIONS)
+                    .requestedPermissions?.contains(android.Manifest.permission.POST_NOTIFICATIONS) == true
+            }.getOrDefault(false)
+            if (!canNotify) return@mapNotNull null
+            val label = runCatching { pm.getApplicationLabel(info).toString() }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            InstalledApp(pkg, label)
+        }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
     }.getOrDefault(emptyList())
+
+    private val appIconCache = HashMap<String, android.graphics.drawable.Drawable?>()
+    private fun appIcon(pkg: String): android.graphics.drawable.Drawable? =
+        appIconCache.getOrPut(pkg) { runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull() }
 
     internal fun chooseApps(allowed: Boolean) = chooseAppList(allowed = allowed)
     internal fun chooseBlockedApps() = chooseAppList(blocked = true)
@@ -695,21 +715,35 @@ class MainActivity : AppCompatActivity() {
             setTextColor(NothingStyle.foreground); setHintTextColor(NothingStyle.muted)
             background = controlBackground(); setPadding(dp(14), dp(4), dp(14), dp(4))
         }
-        val list = android.widget.ListView(this).apply { choiceMode = android.widget.ListView.CHOICE_MODE_MULTIPLE }
+        val list = android.widget.ListView(this).apply { divider = null; setSelector(android.R.color.transparent) }
         val filtered = apps.toMutableList()
         val adapter = object : android.widget.BaseAdapter() {
             override fun getCount() = filtered.size
             override fun getItem(position: Int) = filtered[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val row = (convertView as? android.widget.CheckedTextView) ?: android.widget.CheckedTextView(this@MainActivity).apply {
-                    setPadding(dp(16), dp(12), dp(16), dp(12)); textSize = 16f
-                    setTextColor(NothingStyle.foreground)
-                    setCheckMarkDrawable(ContextCompat.getDrawable(this@MainActivity, android.R.drawable.checkbox_on_background))
-                }
                 val app = filtered[position]
-                row.text = app.label
-                row.isChecked = app.packageName in selected
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
+                    isClickable = false
+                }
+                val icon = android.widget.ImageView(this@MainActivity).apply {
+                    setImageDrawable(appIcon(app.packageName))
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) }
+                }
+                val name = TextView(this@MainActivity).apply {
+                    text = app.label; textSize = 16f; setTextColor(NothingStyle.foreground)
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                val check = android.widget.CheckBox(this@MainActivity).apply {
+                    isChecked = app.packageName in selected
+                    isClickable = false; isFocusable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                row.addView(icon); row.addView(name); row.addView(check)
                 return row
             }
         }
