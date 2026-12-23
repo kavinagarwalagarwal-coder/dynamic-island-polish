@@ -539,7 +539,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             // The idle pill takes a tap to open the home card; it is a thin strip at the
             // camera, not the whole band.
             // Camera ring idle shows nothing, so only a live activity takes touches.
-            val touchable = (a != null || (features.idlePill && features.homeCard && !view.ringModeActive())) && !concealed
+            // Gesture bar idle draws nothing, so it takes no touches until an activity is live.
+            val touchable = (a != null || (features.idlePill && features.homeCard &&
+                !view.ringModeActive() && !view.gestureBarActive())) && !concealed
             val isOff = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
             if (touchable == isOff) {
                 lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -830,6 +832,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             lp.height = hFinal
             changed = true
         }
+        val gravity = if (view.gestureBarActive()) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        else Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        if (lp.gravity != gravity) {
+            lp.gravity = gravity
+            changed = true
+        }
         // Idle island: the window still spans the top for the next intro, so let touches
         // fall through to the app underneath instead of deadening that strip.
         if ((a == null || view.isConcealed) && lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) {
@@ -848,9 +856,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val lp = params ?: return
         val (w, h) = view.windowSizeFor(view.activity, view.presentation)
         val target = if (need) maxOf(h, view.windowSizeFor(view.activity, Presentation.EXPANDED).second) else h
-        if (lp.width == w && lp.height == target) return
+        val gravity = if (view.gestureBarActive()) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        else Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        if (lp.width == w && lp.height == target && lp.gravity == gravity) return
         lp.width = w
         lp.height = target
+        lp.gravity = gravity
         runCatching { windowManager?.updateViewLayout(view, lp) }
     }
 
@@ -868,10 +879,14 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         var flags = lp.flags
         // During the fly-in the window covers the screen, so let every touch pass through.
         if (absorb) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        if (lp.width == w && lp.height == h && lp.flags == flags) return
+        // Gesture bar style sits at the bottom edge; the pill and ring sit at the top.
+        val gravity = if (view.gestureBarActive()) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        else Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        if (lp.width == w && lp.height == h && lp.flags == flags && lp.gravity == gravity) return
         lp.width = w
         lp.height = h
         lp.flags = flags
+        lp.gravity = gravity
         runCatching { windowManager?.updateViewLayout(view, lp) }
     }
 

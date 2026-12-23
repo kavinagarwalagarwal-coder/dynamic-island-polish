@@ -57,7 +57,7 @@ class IslandInteractionTest {
                 anchorToCutout = false
                 this.callbacks = callbacks
                 applyFit(IslandFit(scale = 1f, alignCamera = false))
-                applyFeatures(IslandFeatureSet())
+                applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.PILL))
             }
             val dm = context.resources.displayMetrics
             val w = dm.widthPixels
@@ -199,6 +199,7 @@ class IslandInteractionTest {
     @Test fun cameraRingShowsAroundCutoutAndFallsBackToPill() {
         val rec = Recorder()
         val v = create(rec)
+        instrumentation.runOnMainSync { v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.CAMERA_RING)) }
         val density = context.resources.displayMetrics.density
         val cx = context.resources.displayMetrics.widthPixels / 2f
         val holeR = 14f * density
@@ -269,6 +270,127 @@ class IslandInteractionTest {
             val expanded = bounds(v)
             assertTrue("Expanded card must grow below the band ($mode)", expanded.height() > band + 80f)
         }
+    }
+
+    @Test fun gestureBarShowsBarHandleCardAndControls() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val inset = 24f * density
+
+        // No gesture bar measurement yet: the style falls back to the pill.
+        instrumentation.runOnMainSync { v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR)) }
+        assertFalse("Unmeasured gesture bar must fall back to the pill", v.gestureBarActive())
+
+        instrumentation.runOnMainSync { v.setGestureBarForTest(inset) }
+        assertTrue("Gesture bar style active after measurement", v.gestureBarActive())
+
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
+        settle(v); draw(v)
+        val handle = IslandView::class.java.getDeclaredField("gestureHandleHit").apply { isAccessible = true }.get(v) as RectF
+        val bar = IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("Handle must offer a 48 dp hit area", handle.width() >= 48f * density - 1f && handle.height() >= 48f * density - 1f)
+        assertTrue("Bar must sit at the bottom inset", bar.bottom > v.height - inset - 1f && bar.bottom <= v.height)
+        val frac = v.gestureBarFractionForTest(music)
+        assertNotNull("Music shows progress on the bar", frac)
+        assertTrue("Music progress must follow position", frac!! > 0f && frac < 0.01f)
+        val call = live("c", IslandMode.CALL, "Mom")
+        assertNull("Calls use the steady pulse, not progress", v.gestureBarFractionForTest(call))
+
+        // Tap the handle: the compact card opens.
+        touch(v, handle.centerX(), handle.centerY())
+        SystemClock.sleep(100)
+        assertTrue("Handle tap should expand: ${rec.events}", rec.events.contains("expand"))
+
+        // Card: about 320 dp wide, above the handle, with 48 dp transport controls.
+        instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
+        settle(v); SystemClock.sleep(300); draw(v)
+        val card = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
+        val handleRect = IslandView::class.java.getDeclaredField("gestureHandleRect").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("Compact card must be about 320 dp wide: ${card.width() / density}", card.width() in (300f * density)..(322f * density))
+        assertTrue("Card must sit above the handle", card.bottom <= handleRect.top + 1f)
+        assertTrue("Card must have content height", card.height() > 100f * density)
+        @Suppress("UNCHECKED_CAST")
+        val media = IslandView::class.java.getDeclaredField("mediaHits").apply { isAccessible = true }.get(v) as List<Pair<RectF, String>>
+        assertEquals("Music card should show previous, play/pause and next", 3, media.size)
+        media.forEach { assertTrue("Transport hit must be at least 48 dp", it.first.width() >= 48f * density - 1f && it.first.height() >= 48f * density - 1f) }
+        val toggle = media.first { it.second == IslandBus.MEDIA_TOGGLE }.first
+        touch(v, toggle.centerX(), toggle.centerY())
+        SystemClock.sleep(100)
+        assertTrue("Play/pause should fire: ${rec.events}", rec.events.contains("media:${IslandBus.MEDIA_TOGGLE}"))
+
+        // Timer card: same controls as the expanded card.
+        val timer = live("t", IslandMode.TIMER, "Tea", listOf(IslandAction("Pause", pending()), IslandAction("Stop", pending())))
+        instrumentation.runOnMainSync { v.show(timer, Presentation.EXPANDED) }
+        settle(v); SystemClock.sleep(300); draw(v)
+        @Suppress("UNCHECKED_CAST")
+        val actions = IslandView::class.java.getDeclaredField("actionHits").apply { isAccessible = true }.get(v) as List<Pair<RectF, IslandAction>>
+        assertEquals("Timer card should show its actions", 2, actions.size)
+        actions.forEach { assertTrue("Action hit must be at least 48 dp tall", it.first.height() >= 48f * density - 1f) }
+        touch(v, actions[0].first.centerX(), actions[0].first.centerY())
+        SystemClock.sleep(100)
+        assertTrue("Timer pause should fire: ${rec.events}", rec.events.contains("action:Pause"))
+
+        // Swipe down on the card collapses it.
+        val card2 = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
+        touch(v, card2.centerX(), card2.top + 50f * density, card2.centerX(), card2.top + 130f * density)
+        SystemClock.sleep(100)
+        assertTrue("Swipe down on card should collapse: ${rec.events}", rec.events.contains("collapse"))
+
+        // Swipe up on the card dismisses the activity.
+        instrumentation.runOnMainSync { v.show(timer, Presentation.EXPANDED) }
+        settle(v); draw(v)
+        val card3 = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
+        touch(v, card3.centerX(), card3.top + 70f * density, card3.centerX(), card3.top + 10f * density)
+        SystemClock.sleep(100)
+        assertTrue("Swipe up on card should dismiss: ${rec.events}", rec.events.contains("dismiss:t"))
+
+        // Stack badge: a tap opens the stack list, and the badge shows only with a stack.
+        instrumentation.runOnMainSync { v.setStack(2); v.show(music, Presentation.COMPACT) }
+        settle(v); draw(v)
+        val badge = IslandView::class.java.getDeclaredField("gestureBadgeHit").apply { isAccessible = true }.get(v) as RectF
+        assertFalse("Badge must have a hit area", badge.isEmpty)
+        touch(v, badge.centerX(), badge.centerY())
+        SystemClock.sleep(100)
+        assertTrue("Badge tap should open the stack list: ${rec.events}", rec.events.contains("stack"))
+
+        // Long press on the handle opens the stack list too.
+        rec.events.clear()
+        val t0 = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync {
+            val d = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, handle.centerX(), handle.centerY(), 0)
+            v.dispatchTouchEvent(d); d.recycle()
+        }
+        SystemClock.sleep(500)
+        instrumentation.runOnMainSync {
+            val up = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, handle.centerX(), handle.centerY(), 0)
+            v.dispatchTouchEvent(up); up.recycle()
+        }
+        assertTrue("Long press on handle should open the stack: ${rec.events}", rec.events.contains("stack"))
+    }
+
+    @Test fun gestureBarActivityEndingMidOpenSettlesToIdle() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+        }
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync {
+            v.setStack(2)
+            v.show(music, Presentation.COMPACT); repeat(12) { v.advanceForTest(1f / 60f) }
+            v.show(music, Presentation.EXPANDED); repeat(4) { v.advanceForTest(1f / 60f) }
+            v.show(null, Presentation.IDLE)
+            var frames = 0
+            while (!v.settledForTest && frames++ < 300) v.advanceForTest(1f / 60f)
+        }
+        settle(v); draw(v)
+        assertEquals("Ending mid-open must land in idle", Presentation.IDLE, v.presentation)
+        assertNull(v.activity)
+        assertEquals(0, v.stackCount)
     }
 
     @Test fun activityEndingMidExpandAndMidSwapSettlesToIdle() {

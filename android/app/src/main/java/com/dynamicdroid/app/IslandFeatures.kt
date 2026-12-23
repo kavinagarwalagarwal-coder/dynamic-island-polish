@@ -16,6 +16,9 @@ enum class MotionStyle { APPLE, LIQUID, BOUNCY, SMOOTH }
  * colours, plain black body); NOTHING is the original monochrome, monospace, dot-matrix look.
  */
 enum class IslandLook { APPLE, NOTHING }
+
+/** Where the compact live indicator lives: the system gesture bar, the camera ring or the pill. */
+enum class IslandStyle { GESTURE_BAR, CAMERA_RING, PILL }
 enum class HapticGesture { TAP, HOLD, SWIPE, UP }
 
 /**
@@ -41,8 +44,8 @@ data class IslandFeatureSet(
     val artworkBackdrop: Boolean = false,
     /** With nothing going on, keep a small black pill at the camera instead of disappearing. */
     val idlePill: Boolean = true,
-    /** Glow a thin ring around the camera cutout while an activity is live, instead of the pill. */
-    val cameraRing: Boolean = true,
+    /** Compact look while an activity is live. The gesture bar falls back to the pill when it cannot be measured. */
+    val islandStyle: IslandStyle = IslandStyle.GESTURE_BAR,
     /** Step aside for Shorts, Reels, full-screen players and photo viewers, not just true fullscreen. */
     val hideForMedia: Boolean = true,
     /** Music in the island as a spinning, rippling record of dots (Dot music) instead of plain art. */
@@ -176,7 +179,11 @@ object IslandFeatures {
             fullWidthOpen = p.getBoolean("full_width_open", d.fullWidthOpen),
             artworkBackdrop = p.getBoolean("artwork_backdrop", d.artworkBackdrop),
             idlePill = p.getBoolean("idle_pill", d.idlePill),
-            cameraRing = p.getBoolean("camera_ring", d.cameraRing),
+            // Old builds stored only the camera ring switch; keep an explicit "off" as the pill.
+            islandStyle = p.getString("island_style", null)?.let { name ->
+                runCatching { IslandStyle.valueOf(name) }.getOrNull()
+            } ?: if (p.contains("camera_ring") && !p.getBoolean("camera_ring", true)) IslandStyle.PILL
+                else d.islandStyle,
             hideForMedia = p.getBoolean("hide_for_media", d.hideForMedia),
             dotMusic = p.getBoolean("dot_music", d.dotMusic),
             hidePhonePopups = p.getBoolean("hide_phone_popups", d.hidePhonePopups),
@@ -241,6 +248,7 @@ object IslandFeatures {
         .putFloat("compact_height", dp.coerceIn(IslandFeatureSet.MIN_COMPACT_DP, IslandFeatureSet.MAX_COMPACT_DP)).apply()
     fun setOutline(context: Context, mode: OutlineMode) = p(context).edit().putString("outline", mode.name).apply()
     fun setMotion(context: Context, style: MotionStyle) = p(context).edit().putString("motion", style.name).apply()
+    fun setIslandStyle(context: Context, style: IslandStyle) = p(context).edit().putString("island_style", style.name).apply()
 
     /**
      * Switching the look also sets the switches that belong to it; each can still be changed

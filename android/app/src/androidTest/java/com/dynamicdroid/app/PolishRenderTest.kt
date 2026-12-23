@@ -44,6 +44,9 @@ class PolishRenderTest {
         val stackItems: List<LiveActivity>? = null,
         /** Simulate a top camera cutout so the camera ring replaces the pill. */
         val cutout: Boolean = false,
+        val style: IslandStyle = IslandStyle.PILL,
+        /** Simulate a measured gesture navigation bar at the bottom edge. */
+        val gesture: Boolean = false,
     )
 
     @Test fun islandCards() {
@@ -73,10 +76,18 @@ class PolishRenderTest {
             Scene("one-card-plus-one", music, Presentation.COMPACT, stack = 1),
             Scene("three-activity-stack", music, Presentation.COMPACT, stack = 2),
             // Camera ring: live full ring, progress arc, stack notch, and the card grown from it.
-            Scene("ring-live", call, Presentation.COMPACT, cutout = true),
-            Scene("ring-progress", music, Presentation.COMPACT, cutout = true),
-            Scene("ring-stack", music, Presentation.COMPACT, stack = 2, cutout = true),
-            Scene("ring-expanded", music, Presentation.EXPANDED, cutout = true),
+            Scene("ring-live", call, Presentation.COMPACT, cutout = true, style = IslandStyle.CAMERA_RING),
+            Scene("ring-progress", music, Presentation.COMPACT, cutout = true, style = IslandStyle.CAMERA_RING),
+            Scene("ring-stack", music, Presentation.COMPACT, stack = 2, cutout = true, style = IslandStyle.CAMERA_RING),
+            Scene("ring-expanded", music, Presentation.EXPANDED, cutout = true, style = IslandStyle.CAMERA_RING),
+            // Gesture bar: lit bar and handle, progress fill, badge, compact card and stack.
+            Scene("gesture-bar-live", call, Presentation.COMPACT, style = IslandStyle.GESTURE_BAR, gesture = true),
+            Scene("gesture-bar-progress", music, Presentation.COMPACT, style = IslandStyle.GESTURE_BAR, gesture = true),
+            Scene("gesture-bar-handle", music, Presentation.COMPACT, stack = 2, style = IslandStyle.GESTURE_BAR, gesture = true),
+            Scene("gesture-bar-card", music, Presentation.EXPANDED, style = IslandStyle.GESTURE_BAR, gesture = true),
+            Scene("gesture-bar-timer-card", timer, Presentation.EXPANDED, style = IslandStyle.GESTURE_BAR, gesture = true),
+            Scene("gesture-bar-stack", music, Presentation.EXPANDED, stack = 2, style = IslandStyle.GESTURE_BAR, gesture = true,
+                stackItems = listOf(music, timer, download)),
             Scene("expanded-music", music, Presentation.EXPANDED),
             Scene("expanded-timer", timer, Presentation.EXPANDED),
             Scene("expanded-call", call, Presentation.EXPANDED),
@@ -95,7 +106,7 @@ class PolishRenderTest {
                 val v = IslandView(context).apply {
                     anchorToCutout = false
                     applyFit(IslandFit(scale = 1f, alignCamera = false))
-                    applyFeatures(IslandFeatureSet())
+                    applyFeatures(IslandFeatureSet(islandStyle = scene.style))
                 }
                 val dm = context.resources.displayMetrics
                 val w = dm.widthPixels
@@ -105,6 +116,7 @@ class PolishRenderTest {
                     View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
                 )
                 v.layout(0, 0, w, h)
+                if (scene.gesture) v.setGestureBarForTest(24f * dm.density)
                 if (cutout) {
                     // A 28 dp camera hole centred in the status band.
                     cutCx = w / 2f
@@ -140,7 +152,7 @@ class PolishRenderTest {
                     val side = (44 * density).toInt()
                     val l = (bounds.left.toInt() - pad).coerceAtLeast(0)
                     val t = (bounds.top.toInt() - pad).coerceAtLeast(0)
-                    val r = (bounds.right.toInt() + pad + if (stack > 0 && !cutout) side else 0).coerceAtMost(full.width)
+                    val r = (bounds.right.toInt() + pad + if (stack > 0 && !cutout && !scene.gesture) side else 0).coerceAtMost(full.width)
                     val b = (bounds.bottom.toInt() + pad).coerceAtMost(full.height)
                     check(r > l && b > t) { "No island bounds in ${full.width}x${full.height}: $bounds" }
                     save(name + suffix, Bitmap.createBitmap(full, l, t, r - l, b - t))

@@ -317,7 +317,6 @@ private fun MainActivity.IslandsPage(flow: Flow) {
             IslandCustomization.setCooldownEnabled(this@IslandsPage, it); refreshCustomization()
         },
         Toggle(R.string.settings_quiet, quiet) { saveQuiet(it) },
-        toggle(R.string.feature_camera_ring, "camera_ring", f.cameraRing, R.string.feature_camera_ring_note),
         // Deep options: real, but folded away under Advanced.
         toggle(R.string.feature_show_music, "show_music", f.music),
         toggle(R.string.feature_show_calls, "show_calls", f.calls),
@@ -341,7 +340,7 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         toggle(R.string.haptic_swipe, "haptic_swipe", f.hapticSwipe),
         toggle(R.string.haptic_dnd, "haptic_dnd_quiet", f.quietHapticsInDnd),
     )
-    val quickCount = 5
+    val quickCount = 4
     val blockLabel = if (blocked.isEmpty()) stringResource(R.string.settings_block_list_none)
     else stringResource(R.string.settings_block_list_count, blocked.size)
 
@@ -370,6 +369,15 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         rows.take(quickCount).forEach { row ->
             SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
         }
+        Label(stringResource(R.string.island_style))
+        Segmented(listOf(
+            IslandStyle.GESTURE_BAR to stringResource(R.string.island_style_gesture_bar),
+            IslandStyle.CAMERA_RING to stringResource(R.string.island_style_camera_ring),
+            IslandStyle.PILL to stringResource(R.string.island_style_pill),
+        ), f.islandStyle) {
+            IslandFeatures.setIslandStyle(this@IslandsPage, it); applyFeaturesUpdate()
+        }
+        Note(stringResource(R.string.island_style_note), size = 13)
         ActionButton(blockLabel) { chooseBlockedApps() }
         if (quiet) {
             ChipRow {

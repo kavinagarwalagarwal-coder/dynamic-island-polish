@@ -428,8 +428,11 @@
     <string name="event_wifi_off_note">Using mobile data if it\'s on</string>
     <string name="event_wifi_on">Wi-Fi connected</string>
     <string name="event_wifi_on_note">Online over Wi-Fi</string>
-    <string name="feature_camera_ring">Camera ring</string>
-    <string name="feature_camera_ring_note">Glow a thin ring around the camera while something is live. Off returns to the small pill.</string>
+    <string name="island_style">Island style</string>
+    <string name="island_style_gesture_bar">Gesture bar</string>
+    <string name="island_style_camera_ring">Camera ring</string>
+    <string name="island_style_pill">Pill</string>
+    <string name="island_style_note">Where live activities show. The gesture bar uses the phone\'s own bar and falls back to the pill when it cannot be found.</string>
     <string name="feature_home_card">Tap the resting pill</string>
     <string name="feature_home_card_note">Shows the time, date and battery with buttons for a 5-minute timer, a stopwatch, the flashlight and a screenshot. Needs the resting pill on.</string>
     <string name="feature_motion">How the island moves</string>

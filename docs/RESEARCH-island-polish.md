@@ -316,3 +316,46 @@ New in `docs/images/polish/` (light and dark): `ring-live.png`, `ring-progress.p
 - Whether the ring reads well over a light wallpaper: the accent is a light Material You tone, so on a light background the ring is subtle (see `ring-live-light.png`).
 - The ring-to-card grow and the ring fade on a real host, with the accessibility overlay and the system status bar on top.
 - Frame times on a real GPU for the sweeping ring and the notch.
+
+## 11. Gesture bar pass (2026-12-23)
+
+### The style choice
+
+- One short choice on the Islands settings page replaces the old "Camera ring" switch: "Island style", with "Gesture bar" (new default), "Camera ring" and "Pill". The page keeps four switches, the style control and the block list, so it stays short. The choice also shows in the search results.
+- `IslandFeatureSet.islandStyle` stores the choice as `island_style`. Old builds stored only the camera ring switch: an explicit "off" becomes Pill, everything else reads the new default.
+- Ring and pill code paths are unchanged. With the Pill style the island is the same top pill and card. With Camera ring and a top cutout the ring draws as before. The gesture bar style falls back to the pill when gesture navigation is off or the bar height cannot be read.
+
+### The gesture bar
+
+- Idle draws nothing: no pill, no shell. The phone's own gesture bar stays visible. The window stays touch-through.
+- Live: the view reads the bottom navigation bar inset and draws a capsule where the system gesture bar sits. It is about 128 dp wide (108 to 144 dp range, clamped to the screen), 7 dp tall, capped at the ends, in the Material You accent with a soft layered glow.
+- Timer, download and music fill the bar left to right as progress. Other activities draw a steady accent bar with a slow 2.4 s pulse.
+- The handle is a 40 x 10 dp accent capsule centred 24 dp above the bar, with a 48 dp hit area. It fades in with the live activity and out with the last one. A small count badge sits at its right end when more than one activity is live.
+- The bar is display only. The gesture bar window is bottom-anchored and only as large as the bar, handle and open card, so touches elsewhere fall through. Touches in the bar area are ignored by the view.
+
+### Compact card
+
+- Tap the handle: a black card grows up from the handle. It is 320 dp wide (or screen width minus 32 dp), sits just above the handle, has 28 dp corners and the same black shell.
+- The card holds the same content as the expanded card in a smaller layout: leading app icon or artwork, title, status line, accent progress line, and a 48 dp control row. Music has previous, play/pause and next. Timer, download and other activities show their notification actions (pause, resume, cancel, stop and so on).
+- While the card is open the gesture bar keeps its glow and progress. Tap outside, tap the card header or swipe down on the card closes it back to the bar and handle. Swipe up on the card dismisses the activity. A side swipe on the card or a tap in the stack list picks another stacked activity.
+- Long press on the handle or the badge, or a tap on the badge, opens the stack list in the card. An activity that ends mid-open or mid-close, with or without a stack, settles to idle.
+- The window is anchored to the bottom edge in this style. When its height changes, the shape springs shift by the same amount so the card and bar stay in place.
+
+### Tests
+
+- `:app:testStandardDebugUnitTest`: 92 tests pass.
+- Instrumentation on the Pixel 35 AVD: `IslandInteractionTest` (9 tests, two new for the gesture bar: bar, handle, card controls for music and timer, swipe down close, swipe up dismiss, badge and long press stack, fallback to pill, end mid-open) and `PolishRenderTest` (3 tests, with the new gesture scenes) pass — 12 tests.
+- All four builds pass: `:app:assembleStandardDebug`, `:app:assembleAndroid17Debug`, `:app:assembleStandardPerformance` and `:app:assembleAndroid17Performance`.
+
+### Screenshots
+
+New in `docs/images/polish/` (light and dark): `gesture-bar-live.png`, `gesture-bar-progress.png`, `gesture-bar-handle.png`, `gesture-bar-card.png`, `gesture-bar-timer-card.png` and `gesture-bar-stack.png`. Existing ring, pill and settings shots are regenerated for the three-style setting.
+
+### Needs a real phone
+
+- Bar placement on a real navigation bar: the AVD reports a 24 dp bottom inset, so the capsule is placed by that inset. A real phone may draw its own bar at a different height or offset. Check the glow sits exactly on the system bar.
+- Whether the system draws its own gesture bar over our glow: some builds paint the bar above overlays.
+- The real Material You accent colour from the user's wallpaper.
+- Whether the handle sits clear of the home gesture on a real phone, and that swipe up for home and side swipes for back still work.
+- The bottom-anchored window over apps: confirm touches beside the small window fall through and it does not block app content.
+- The grow-from-handle card animation and the stack list on a real host with the accessibility overlay.
