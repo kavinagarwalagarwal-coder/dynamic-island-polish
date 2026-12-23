@@ -93,6 +93,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // Activities waiting behind the pill: one small +N bubble attached to its right edge.
     private val stackS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
     private val stackRect = RectF()
+    // Camera ring: fades and sweeps in around the cutout; fades out as the card takes over.
+    private val ringFade = Spring(0f, 260f, 0.8f, 0.002f)
+    private var lastRingActivity: LiveActivity? = null
+    private val ringNotchHit = RectF()
+    private val cameraRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
 
     /** Open stack list: rows of the stacked activities to pick from, or null when closed. */
     private var stackList: List<LiveActivity>? = null
@@ -291,6 +299,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // live in, the camera cutout and the rounded screen corners. The island follows these
     // instead of hard-coded offsets, so it sits cut into the screen on every phone.
     private var statusBarInset = 0f
+    private var cutoutTop = 0f
     private var cutoutBottom = 0f
     private var cutoutWidth = 0f
     private var cornerRadius = 0f
@@ -310,6 +319,53 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** One capsule radius for every size: half the compact pill height. */
     private fun capsuleRadius() = bandHeight() / 2f
+
+    /** A top cutout was reported: the camera ring can sit around it. */
+    private fun hasCutout() = cutoutBottom > cutoutTop && cutoutWidth > 0f
+
+    /** The camera ring is the compact look when the switch is on and a top cutout exists. */
+    fun ringModeActive() = features.cameraRing && hasCutout()
+
+    private data class Ring(val cx: Float, val cy: Float, val radius: Float, val hole: Float, val outer: Float, val top: Float)
+
+    /** Ring around the real cutout bounds: 3 dp stroke, a small gap from the hole, kept on screen. */
+    private fun ringGeometry(): Ring {
+        val cx = cameraCenter()
+        val top = cutoutTop / fit.scale
+        val bottom = cutoutBottom / fit.scale
+        val width = cutoutWidth / fit.scale
+        val cy = (top + bottom) / 2f
+        val hole = max(width, bottom - top) / 2f
+        val stroke = dp(3f)
+        val gap = dp(4f)
+        val maxCenter = max(stroke, cy - stroke / 2f - dp(1f))
+        val centerR = min(hole + gap + stroke / 2f, maxCenter)
+        val outer = centerR + stroke / 2f
+        return Ring(cx, cy, centerR, hole, outer, cy - outer)
+    }
+
+    /** Test hook: pretend the cutout sits at these pixels so the ring renders in render tests. */
+    internal fun setCutoutForTest(left: Float, top: Float, right: Float, bottom: Float) {
+        cutoutTop = top
+        cutoutBottom = bottom
+        cutoutWidth = right - left
+        cameraX = (left + right) / 2f
+        show(activity, presentation)
+        invalidate()
+    }
+
+    internal fun clearCutoutForTest() {
+        cutoutTop = 0f
+        cutoutBottom = 0f
+        cutoutWidth = 0f
+        cameraX = null
+        show(activity, presentation)
+        invalidate()
+    }
+
+    /** Top of the compact shape: the ring sits around the cutout; the pill is flush with the top. */
+    private fun topFor(p: Presentation, a: LiveActivity?): Float =
+        if (ringModeActive() && p == Presentation.COMPACT && a != null) ringGeometry().top else baseTop
 
     /** Widest compact pill: clear of the rounded corners and the status bar's glyph clusters. */
     private fun maxWidth(): Float {
@@ -386,7 +442,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun updateAnchor() {
         // Cut into the screen: flush with the top edge, filling the status bar band.
         baseTop = max(0f, dp(fit.offsetY)) / fit.scale
-        if (!isAbsorbing) topS.target = baseTop
+        if (!isAbsorbing) topS.target = topFor(presentation, activity)
     }
 
     // Shape. Same interpolating springs as Sources/IslandUI (Skip / SwiftUI).
@@ -439,7 +495,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var swapFade = false
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
-        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, stackS,
+        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, stackS, ringFade,
     )
     // Content trails the shell: out before the shape shrinks, in 150 ms after a 60 ms beat.
     private var contentShownAt = 0L
@@ -628,8 +684,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         heightS.target = spec.h
         radiusS.target = spec.r
         centerS.target = spec.cx
-        topS.target = baseTop
+        topS.target = topFor(p, next)
         absorbS.target = 0f
+        ringFade.target = if (ringModeActive() && p == Presentation.COMPACT && next != null) 1f else 0f
+        if (next != null) lastRingActivity = next
         setContentTargets(p)
         if (reduceMotion) {
             // Crossfade only: the shell lands immediately, content still fades via the gate.
@@ -638,6 +696,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             compactA.snap(compactA.target)
             expandedA.snap(expandedA.target)
             outgoingS.snap(0f)
+            ringFade.snap(ringFade.target)
         }
         settled = false
         kick()
@@ -687,7 +746,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         shapeSprings.forEach { it.stiffness = 260f; it.dampingRatio = 0.55f }
         widthS.target = d; heightS.target = d; radiusS.target = d / 2f
         centerS.target = cameraCenter()
-        topS.target = baseTop
+        topS.target = topFor(presentation, activity)
         introS.target = 1f
         introHoldUntil = SystemClock.uptimeMillis() + INTRO_HOLD_MS
         postDelayed(introWiden, INTRO_HOLD_MS)
@@ -704,7 +763,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         centerS.stiffness = IslandMotion.SHAPE_K; centerS.dampingRatio = IslandMotion.CENTER_DAMPING_RATIO
         widthS.target = spec.w; heightS.target = spec.h; radiusS.target = spec.r
         centerS.target = spec.cx
-        topS.target = baseTop
+        topS.target = topFor(presentation, activity)
         setContentTargets(presentation)
         sheenStart = SystemClock.uptimeMillis() + 300L
         settled = false
@@ -748,6 +807,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     fun windowSizeFor(next: LiveActivity?, p: Presentation): Pair<Int, Int> {
         val effective = if (next == null) Presentation.IDLE else p
+        val slack = if (activity == null) dp(14f) else dp(30f)
+        // Ring mode: the compact window only has to cover the ring plus its 48 dp hit area.
+        if (ringModeActive() && (next == null || p == Presentation.COMPACT)) {
+            val g = ringGeometry()
+            val hit = max(g.outer * 2f, dp(48f))
+            val bottom = g.cy + hit / 2f
+            return Pair(resources.displayMetrics.widthPixels, ((bottom + slack) * fit.scale).toInt())
+        }
         val spec = specFor(effective, next)
         // A fixed horizontal origin avoids one-frame jumps when WindowManager relayouts.
         // Keep the idle slack tiny: the window eats touches wherever it covers, so a tall
@@ -755,7 +822,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // shown the strip is a deliberate gesture inset: SystemUI owns the status-bar gesture
         // zone, so a pull-down that starts on (or just under) the pill must stay inside our
         // window for the whole drag instead of being handed to the system mid-gesture.
-        val slack = if (activity == null) dp(14f) else dp(30f)
         return Pair(
             resources.displayMetrics.widthPixels,
             ((baseTop + spec.h + slack) * fit.scale).toInt(),
@@ -821,6 +887,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             return Spec(w, band, band / 2f, cameraCenter())
         }
         if (p == Presentation.COMPACT) {
+            // Camera ring: the compact shell starts as the ring around the cutout and grows
+            // out of it into the card on expand.
+            if (ringModeActive()) {
+                val g = ringGeometry()
+                val d = g.outer * 2f
+                return Spec(d, d, g.outer, g.cx)
+            }
             val l = layout()
             // Detached activities contract the pill; a cramped row falls back to a 28 pt circle.
             val w = min(l.pillWidth / fit.scale, maxWidth())
@@ -993,9 +1066,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 ?.filter { it.top <= dp(2f) && it.bottom > it.top && it.bottom < dp(120f) }
                 ?.minByOrNull { abs(it.exactCenterX() - dm.widthPixels / 2f) }
             if (cut != null) {
+                cutoutTop = cut.top.toFloat()
                 cutoutBottom = cut.bottom.toFloat()
                 cutoutWidth = cut.width().toFloat()
                 cameraX = cut.exactCenterX()
+            } else {
+                // No cutout on the top edge (landscape, or a phone with no camera hole):
+                // the island falls back to the pill, never the ring.
+                cutoutTop = 0f
+                cutoutBottom = 0f
+                cutoutWidth = 0f
+                cameraX = null
             }
             if (Build.VERSION.SDK_INT >= 31) {
                 val tl = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
@@ -1030,8 +1111,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // Fully hidden (fullscreen video/photos): draw nothing at all.
         val conceal = concealS.value.coerceIn(0f, 1f)
         if (conceal < 0.01f) return
+        // Camera ring mode: idle draws nothing at all (only the system status bar shows).
+        val ringMode = ringModeActive()
+        val ringMix = if (ringMode) ringFade.value.coerceIn(0f, 1f) else 0f
+        if (activity == null && ringMode && ringMix <= 0.01f) { ringNotchHit.setEmpty(); return }
         // The user can turn the resting pill off: then an idle island is fully invisible.
-        if (activity == null && !features.idlePill) return
+        if (activity == null && !ringMode && !features.idlePill) return
         val layered = conceal < 0.995f
         if (layered) canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (conceal * 255).toInt())
         canvas.save()
@@ -1060,15 +1145,30 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
         shapePaint.color = Color.BLACK
         val bodyAlpha = (255 * (1f - absorb * 0.3f) * min(1f, intro * 2.5f)).toInt()
-        // The waiting-count bubble is drawn on top of the body, attached to the pill.
-        drawStack(canvas, bodyAlpha)
-        shapePaint.alpha = bodyAlpha
-        canvas.drawRoundRect(rect, r, r, shapePaint)
-        if (features.artworkBackdrop) a?.artwork?.let { drawArtBackdrop(canvas, rect, r, it, bodyAlpha) }
-        drawSheen(canvas, r)
+        val ringCompact = ringMode && presentation == Presentation.COMPACT && a != null
+        val ringIdleFade = ringMode && a == null
+        // In ring mode the black shell fades as the ring fades: the card grows out of the ring
+        // and never sits as a black disc over the camera cutout.
+        val shellAlpha = (bodyAlpha * (if (ringMode) 1f - ringMix else 1f)).toInt()
+        if (!ringCompact && !ringIdleFade) {
+            // The waiting-count bubble is drawn on top of the body, attached to the pill.
+            drawStack(canvas, bodyAlpha)
+            shapePaint.alpha = shellAlpha
+            canvas.drawRoundRect(rect, r, r, shapePaint)
+            if (features.artworkBackdrop) a?.artwork?.let { drawArtBackdrop(canvas, rect, r, it, shellAlpha) }
+            drawSheen(canvas, r)
+        } else {
+            stackRect.setEmpty()
+        }
         drawMinimal(canvas, intro)
         drawOutgoing(canvas)
-        if (a == null) { canvas.restore(); if (layered) canvas.restore(); return }
+        if (ringMode && (ringCompact || ringIdleFade || presentation == Presentation.EXPANDED)) {
+            val ringActivity = a ?: lastRingActivity
+            drawCameraRing(canvas, ringActivity, (255 * ringMix * intro).toInt(), ringMix)
+        } else {
+            ringNotchHit.setEmpty()
+        }
+        if (a == null || ringCompact) { canvas.restore(); if (layered) canvas.restore(); return }
 
         clip.reset()
         clip.addRoundRect(rect, r, r, Path.Direction.CW)
@@ -1367,6 +1467,62 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun compactBright(a: LiveActivity) = when (a.mode) {
         IslandMode.CALL, IslandMode.MUSIC, IslandMode.HOME, IslandMode.LIVE -> false
         else -> true
+    }
+
+    /** Progress share the camera ring shows as an arc swept clockwise from the top. */
+    private fun ringFraction(a: LiveActivity): Float = when (a.mode) {
+        IslandMode.TIMER -> if (isLiveTimer(a)) timerFraction(a) else 1f
+        IslandMode.DOWNLOAD -> a.progress?.coerceIn(0f, 1f) ?: 1f
+        IslandMode.MUSIC -> {
+            if (a.durationMs > 0L) {
+                val pos = if (seeking) a.durationMs * seekFraction else a.livePositionMs()
+                (pos.toFloat() / a.durationMs).coerceIn(0f, 1f)
+            } else 1f
+        }
+        else -> 1f
+    }
+
+    /**
+     * The camera ring: a 3 dp accent ring around the cutout with a small gap from the hole, no
+     * black disc. It sweeps in with [reveal]; progress activities sweep an arc from the top.
+     * A stack count sits as a small accent notch at the lower right.
+     */
+    private fun drawCameraRing(canvas: Canvas, a: LiveActivity?, alpha: Int, reveal: Float) {
+        val g = ringGeometry()
+        ringNotchHit.setEmpty()
+        if (a == null || alpha <= 2 || reveal <= 0.001f) return
+        val sweepIn = reveal.coerceIn(0f, 1f)
+        val sweep = 360f * ringFraction(a) * sweepIn
+        arcRect.set(g.cx - g.radius, g.cy - g.radius, g.cx + g.radius, g.cy + g.radius)
+        val stroke = dp(3f)
+        // A quiet glow under the pure accent line.
+        cameraRingPaint.strokeWidth = stroke + dp(4f)
+        cameraRingPaint.color = withAlpha(accent, (alpha * 0.28f).toInt())
+        canvas.drawArc(arcRect, -90f, sweep, false, cameraRingPaint)
+        cameraRingPaint.strokeWidth = stroke
+        cameraRingPaint.color = withAlpha(accent, alpha)
+        if (sweep >= 359.5f) canvas.drawCircle(g.cx, g.cy, g.radius, cameraRingPaint)
+        else canvas.drawArc(arcRect, -90f, sweep, false, cameraRingPaint)
+        // Stack notch on the lower right of the ring; long press or the notch opens the list.
+        if (stackCount > 0 && sweepIn > 0.6f) {
+            val ang = Math.toRadians(45.0).toFloat()
+            val nx = g.cx + kotlin.math.cos(ang) * (g.radius + dp(2f))
+            val ny = g.cy + sin(ang) * (g.radius + dp(2f))
+            val dot = dp(8f)
+            fillPaint.color = withAlpha(accent, alpha)
+            canvas.drawCircle(nx, ny, dot, fillPaint)
+            val label = if (stackCount > 9) "9+" else "$stackCount"
+            smallPaint.textSize = dp(9f)
+            val tp = smallPaint
+            tp.textAlign = Paint.Align.CENTER
+            tp.color = withAlpha(Color.BLACK, alpha)
+            canvas.drawText(label, nx, ny + dp(3.2f), tp)
+            tp.textAlign = Paint.Align.LEFT
+            smallPaint.textSize = sp(12f)
+            fillPaint.color = Color.WHITE
+            val hit = dp(48f) / 2f
+            ringNotchHit.set(nx - hit, ny - hit, nx + hit, ny + hit)
+        }
     }
 
     /**
@@ -2983,7 +3139,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         heightS.snap(base.h + (grown.h - base.h) * f)
         radiusS.snap(base.r + (grown.r - base.r) * f)
         centerS.snap(base.cx + (grown.cx - base.cx) * f)
-        topS.snap(baseTop)
+        topS.snap(topFor(Presentation.COMPACT, activity) + (baseTop - topFor(Presentation.COMPACT, activity)) * f)
         compactA.target = 1f - f
         expandedA.target = f
         compactA.stiffness = IslandMotion.CONTENT_OUT_K
@@ -3096,7 +3252,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Hit on interactive controls (buttons, transport, header, stack rows) stays instant. */
     private fun isControlHit(x: Float, y: Float): Boolean {
-        // The +N bubble beside the pill opens the stack at once.
+        // The ring notch and the +N bubble beside the pill open the stack at once.
+        if (stackCount > 0 && ringNotchHit.contains(x, y)) return true
         if (stackCount > 0 && stackS.value > 0.5f && stackRect.contains(x, y)) return true
         if (presentation != Presentation.EXPANDED) return false
         if (actionHits.any { it.first.contains(x, y) }) return true
@@ -3146,6 +3303,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun handleTap(x: Float, y: Float) {
         val a = activity
         if (a == null) { callbacks?.onHomeRequest(); return }
+        // Camera ring notch: open the stack list at once.
+        if (presentation == Presentation.COMPACT && stackCount > 0 && ringNotchHit.contains(x, y)) {
+            feedback.tick()
+            callbacks?.onStackRequest()
+            return
+        }
         // +N bubble: open the small list of stacked activities.
         if (stackS.value > 0.5f && stackCount > 0 && stackRect.contains(x, y)) {
             feedback.tick()

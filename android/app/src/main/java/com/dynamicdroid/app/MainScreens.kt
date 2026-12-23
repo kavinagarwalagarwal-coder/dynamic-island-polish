@@ -317,6 +317,7 @@ private fun MainActivity.IslandsPage(flow: Flow) {
             IslandCustomization.setCooldownEnabled(this@IslandsPage, it); refreshCustomization()
         },
         Toggle(R.string.settings_quiet, quiet) { saveQuiet(it) },
+        toggle(R.string.feature_camera_ring, "camera_ring", f.cameraRing, R.string.feature_camera_ring_note),
         // Deep options: real, but folded away under Advanced.
         toggle(R.string.feature_show_music, "show_music", f.music),
         toggle(R.string.feature_show_calls, "show_calls", f.calls),
@@ -340,7 +341,7 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         toggle(R.string.haptic_swipe, "haptic_swipe", f.hapticSwipe),
         toggle(R.string.haptic_dnd, "haptic_dnd_quiet", f.quietHapticsInDnd),
     )
-    val quickCount = 4
+    val quickCount = 5
     val blockLabel = if (blocked.isEmpty()) stringResource(R.string.settings_block_list_none)
     else stringResource(R.string.settings_block_list_count, blocked.size)
 

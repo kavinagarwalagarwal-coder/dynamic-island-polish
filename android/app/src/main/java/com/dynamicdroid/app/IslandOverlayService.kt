@@ -538,7 +538,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         params?.let { lp ->
             // The idle pill takes a tap to open the home card; it is a thin strip at the
             // camera, not the whole band.
-            val touchable = (a != null || (features.idlePill && features.homeCard)) && !concealed
+            // Camera ring idle shows nothing, so only a live activity takes touches.
+            val touchable = (a != null || (features.idlePill && features.homeCard && !view.ringModeActive())) && !concealed
             val isOff = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
             if (touchable == isOff) {
                 lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()

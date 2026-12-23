@@ -278,3 +278,41 @@ Refreshed in `docs/images/polish/`: `compact.png`, `compact-light.png`, `one-car
 - Real app icons: the AVD has YouTube Music, Clock, Chrome and Phone. On a phone, check other apps (Spotify, WhatsApp, maps) and whether the 18 dp icon reads well next to the system icons.
 - The status clock and icons over the expanded card and the cutout shape: check on a real host with the accessibility overlay.
 - Glass, blur and frame times need a real GPU.
+
+## 10. Camera ring pass (2026-12-23)
+
+### The ring
+
+- The camera ring replaces the pill as the compact look when the "Camera ring" switch is on (default) and the phone reports a top camera cutout.
+- Idle with no live activity draws nothing: no pill and no black shape. Only the system status bar shows. The idle window is touch-through.
+- A live activity draws a thin 3 dp ring around the cutout bounds, in the Material You accent (the same colour as the progress bars), with a small gap from the hole. There is no black disc over the cutout.
+- Geometry uses `WindowInsets.displayCutout` bounds and the cutout centre. The ring radius is the hole radius plus a 4 dp gap and half the stroke, clamped so the ring stays on screen. If insets are missing or the device has no cutout on the top edge (for example landscape), the island falls back to the pill.
+- Progress activities sweep an arc clockwise from the top: timer countdown, download percent and music progress. Other activities get a full ring. The ring draws in with the sweep on a spring and fades out when the activity ends.
+- With more than one live activity, a small accent count notch sits at the ring's lower right. A tap on the notch, or a long press on the ring, opens the existing stack list. The ring hit area is at least 48 dp.
+
+### Ring to card and back
+
+- A tap on the ring expands to the existing black card. The shell starts at the ring's bounds around the cutout and grows down on the same shape spring; the black shell fades in as the ring fades out, so no black disc sits over the cutout at the start.
+- Collapse returns to the ring. Swipe up on the card or the ring dismisses the activity. Tap outside, header tap, long press and the stack list work as before.
+
+### Setting
+
+- One switch on the Islands settings page: "Camera ring", on by default. Off returns to the current pill everywhere. The switch also sits in the search results and the Advanced list stays folded.
+
+### Tests
+
+- `:app:testStandardDebugUnitTest`: 92 tests pass.
+- Instrumentation on the Pixel 35 AVD: `IslandInteractionTest` (7 tests, including ring tap, notch, swipe-up dismiss and the no-cutout pill fallback) and `PolishRenderTest` (3 tests) pass.
+- Both flavours build: `:app:assembleStandardDebug`, `:app:assembleAndroid17Debug`, `:app:assembleStandardPerformance` and `:app:assembleAndroid17Performance`.
+
+### Screenshots
+
+New in `docs/images/polish/` (light and dark): `ring-live.png`, `ring-progress.png`, `ring-stack.png`, `ring-expanded.png` and `no-cutout-pill.png`. The ring shots use a 28 dp simulated camera hole centred in the status band so the gap and the ring fit are visible. `compact.png` also shows the no-cutout pill fallback.
+
+### Needs a real phone
+
+- Ring fit on a real cutout shape: the AVD cutout bounding box is wider than its camera hole, so the ring is clamped to stay on screen. A real punch hole, pill or left/right cutout needs a check that the ring sits evenly around the camera.
+- The real Material You accent colour from the user's wallpaper.
+- Whether the ring reads well over a light wallpaper: the accent is a light Material You tone, so on a light background the ring is subtle (see `ring-live-light.png`).
+- The ring-to-card grow and the ring fade on a real host, with the accessibility overlay and the system status bar on top.
+- Frame times on a real GPU for the sweeping ring and the notch.

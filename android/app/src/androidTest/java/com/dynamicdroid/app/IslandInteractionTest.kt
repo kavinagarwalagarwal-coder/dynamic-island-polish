@@ -196,6 +196,53 @@ class IslandInteractionTest {
         assertTrue("Play/pause should fire: ${rec.events}", rec.events.contains("media:${IslandBus.MEDIA_TOGGLE}"))
     }
 
+    @Test fun cameraRingShowsAroundCutoutAndFallsBackToPill() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val cx = context.resources.displayMetrics.widthPixels / 2f
+        val holeR = 14f * density
+        val cy = 26f * density
+        instrumentation.runOnMainSync { v.setCutoutForTest(cx - holeR, cy - holeR, cx + holeR, cy + holeR) }
+        assertTrue("Ring mode must be active with a cutout", v.ringModeActive())
+
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
+        settle(v)
+        draw(v)
+        val ring = bounds(v)
+        assertTrue("Ring must be smaller than the pill: ${ring.height() / density} dp", ring.height() < 60f * density)
+        assertEquals("Ring is centred on the cutout", cx, ring.centerX(), 1f)
+        assertEquals("Ring is centred on the cutout vertically", cy, ring.centerY(), 1f)
+        touch(v, cx, cy)
+        SystemClock.sleep(50)
+        assertTrue("Tap on the ring should expand: ${rec.events}", rec.events.contains("expand"))
+
+        instrumentation.runOnMainSync { v.setStack(2); v.show(music, Presentation.COMPACT) }
+        settle(v)
+        draw(v)
+        val notch = IslandView::class.java.getDeclaredField("ringNotchHit").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("Ring notch must offer a 48 dp hit area", notch.width() >= 48f * density - 1f && notch.height() >= 48f * density - 1f)
+        touch(v, notch.centerX(), notch.centerY())
+        SystemClock.sleep(50)
+        assertTrue("Ring notch should open the stack list: ${rec.events}", rec.events.contains("stack"))
+
+        instrumentation.runOnMainSync { v.setStack(0); v.show(music, Presentation.COMPACT) }
+        settle(v)
+        draw(v)
+        touch(v, cx, cy, cx, cy - 40f * density)
+        SystemClock.sleep(50)
+        assertTrue("Swipe up on the ring should dismiss: ${rec.events}", rec.events.contains("dismiss:m"))
+
+        // No cutout: the compact look is the pill again.
+        instrumentation.runOnMainSync { v.clearCutoutForTest(); v.show(music, Presentation.COMPACT) }
+        settle(v)
+        draw(v)
+        assertFalse("No cutout must fall back to the pill", v.ringModeActive())
+        val band = IslandView::class.java.getDeclaredMethod("bandHeight").apply { isAccessible = true }.invoke(v) as Float
+        assertEquals("Fallback pill height is the status row", band, bounds(v).height(), 0.5f)
+    }
+
     @Test fun pillAndEveryExpandedCardUseTheCapsuleRadius() {
         val v = create(Recorder())
         val band = IslandView::class.java.getDeclaredMethod("bandHeight").apply { isAccessible = true }.invoke(v) as Float

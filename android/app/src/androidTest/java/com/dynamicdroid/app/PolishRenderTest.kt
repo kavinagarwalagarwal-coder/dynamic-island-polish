@@ -42,6 +42,8 @@ class PolishRenderTest {
         val presentation: Presentation,
         val stack: Int = 0,
         val stackItems: List<LiveActivity>? = null,
+        /** Simulate a top camera cutout so the camera ring replaces the pill. */
+        val cutout: Boolean = false,
     )
 
     @Test fun islandCards() {
@@ -65,9 +67,16 @@ class PolishRenderTest {
             "Battery", null, null, AppStyle.GREEN, batteryPercent = 78, chargeMinutes = 72)
 
         val scenes = listOf(
+            // No cutout in view: the compact look falls back to the pill.
             Scene("compact", music, Presentation.COMPACT),
+            Scene("no-cutout-pill", music, Presentation.COMPACT),
             Scene("one-card-plus-one", music, Presentation.COMPACT, stack = 1),
             Scene("three-activity-stack", music, Presentation.COMPACT, stack = 2),
+            // Camera ring: live full ring, progress arc, stack notch, and the card grown from it.
+            Scene("ring-live", call, Presentation.COMPACT, cutout = true),
+            Scene("ring-progress", music, Presentation.COMPACT, cutout = true),
+            Scene("ring-stack", music, Presentation.COMPACT, stack = 2, cutout = true),
+            Scene("ring-expanded", music, Presentation.EXPANDED, cutout = true),
             Scene("expanded-music", music, Presentation.EXPANDED),
             Scene("expanded-timer", timer, Presentation.EXPANDED),
             Scene("expanded-call", call, Presentation.EXPANDED),
@@ -76,8 +85,12 @@ class PolishRenderTest {
             Scene("stack-list", music, Presentation.EXPANDED, stack = 2, stackItems = listOf(music, timer, download)),
         )
         val backgrounds = listOf("" to Color.rgb(24, 24, 26), "-light" to Color.rgb(244, 244, 246))
-        for ((name, live, presentation, stack, stackItems) in scenes) {
+        for (scene in scenes) {
+            val (name, live, presentation, stack, stackItems, cutout) = scene
             var view: IslandView? = null
+            var cutCx = 0f
+            var cutCy = 0f
+            var cutR = 0f
             instrumentation.runOnMainSync {
                 val v = IslandView(context).apply {
                     anchorToCutout = false
@@ -92,6 +105,13 @@ class PolishRenderTest {
                     View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
                 )
                 v.layout(0, 0, w, h)
+                if (cutout) {
+                    // A 28 dp camera hole centred in the status band.
+                    cutCx = w / 2f
+                    cutR = 14f * dm.density
+                    cutCy = 26f * dm.density
+                    v.setCutoutForTest(cutCx - cutR, cutCy - cutR, cutCx + cutR, cutCy + cutR)
+                }
                 v.setStack(stack)
                 if (stackItems != null) {
                     v.setStackList(stackItems)
@@ -109,12 +129,18 @@ class PolishRenderTest {
                     val full = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(full)
                     canvas.drawColor(bg)
+                    if (cutout) {
+                        // The camera hole stays visible in the gap inside the ring.
+                        val hole = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+                        canvas.drawCircle(cutCx, cutCy, cutR, hole)
+                    }
                     v.draw(canvas)
-                    val pad = 16
-                    val side = (44 * v.resources.displayMetrics.density).toInt()
+                    val density = v.resources.displayMetrics.density
+                    val pad = if (cutout) (40 * density).toInt() else 16
+                    val side = (44 * density).toInt()
                     val l = (bounds.left.toInt() - pad).coerceAtLeast(0)
                     val t = (bounds.top.toInt() - pad).coerceAtLeast(0)
-                    val r = (bounds.right.toInt() + pad + if (stack > 0) side else 0).coerceAtMost(full.width)
+                    val r = (bounds.right.toInt() + pad + if (stack > 0 && !cutout) side else 0).coerceAtMost(full.width)
                     val b = (bounds.bottom.toInt() + pad).coerceAtMost(full.height)
                     check(r > l && b > t) { "No island bounds in ${full.width}x${full.height}: $bounds" }
                     save(name + suffix, Bitmap.createBitmap(full, l, t, r - l, b - t))
