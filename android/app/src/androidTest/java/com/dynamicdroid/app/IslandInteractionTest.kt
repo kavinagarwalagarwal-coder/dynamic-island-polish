@@ -196,6 +196,34 @@ class IslandInteractionTest {
         assertTrue("Play/pause should fire: ${rec.events}", rec.events.contains("media:${IslandBus.MEDIA_TOGGLE}"))
     }
 
+    @Test fun pillAndEveryExpandedCardUseTheCapsuleRadius() {
+        val v = create(Recorder())
+        val band = IslandView::class.java.getDeclaredMethod("bandHeight").apply { isAccessible = true }.invoke(v) as Float
+        val capsule = band / 2f
+        val modes = listOf(
+            IslandMode.MUSIC, IslandMode.TIMER, IslandMode.CALL, IslandMode.DOWNLOAD, IslandMode.CHARGING,
+            IslandMode.MESSAGE, IslandMode.RECORDING, IslandMode.HOTSPOT, IslandMode.NAVIGATION,
+        )
+        for (mode in modes) {
+            val a = live("shape-$mode", mode, "Test", duration = 240_000L)
+            instrumentation.runOnMainSync { v.show(a, Presentation.COMPACT) }
+            settle(v)
+            val compact = bounds(v)
+            assertEquals("Pill height must match the status row ($mode)", band, compact.height(), 0.5f)
+            assertEquals("Pill radius must be the capsule radius ($mode)", capsule, compact.height() / 2f, 0.5f)
+            instrumentation.runOnMainSync { v.show(a, Presentation.EXPANDED) }
+            settle(v)
+            draw(v)
+            val radiusS = IslandView::class.java.getDeclaredField("radiusS").apply { isAccessible = true }.get(v)
+            val radius = radiusS.javaClass.getMethod("getValue").invoke(radiusS) as Float
+            val pressS = IslandView::class.java.getDeclaredField("pressS").apply { isAccessible = true }.get(v)
+            val press = pressS.javaClass.getMethod("getValue").invoke(pressS) as Float
+            assertEquals("Expanded radius must be the capsule radius ($mode)", capsule, radius * press, 0.75f)
+            val expanded = bounds(v)
+            assertTrue("Expanded card must grow below the band ($mode)", expanded.height() > band + 80f)
+        }
+    }
+
     @Test fun activityEndingMidExpandAndMidSwapSettlesToIdle() {
         val rec = Recorder()
         val v = create(rec)

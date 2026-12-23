@@ -48,16 +48,18 @@ class PolishRenderTest {
         val context = instrumentation.targetContext
         val intent = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         fun action(label: String) = IslandAction(label, intent)
-        val music = LiveActivity("polish-music", "test.music", IslandMode.MUSIC, "Midnight City", "M83",
-            "Spotify", null, null, Color.WHITE, isPlaying = true, durationMs = 240_000, positionMs = 62_000)
-        val timer = LiveActivity("polish-timer", "test.clock", IslandMode.TIMER, "Tea", "Steeping",
-            "Clock", null, null, Color.YELLOW, chronometerCountDown = true,
+        // Real installed app icons, like the now playing chip: YouTube Music, Clock, Chrome, Phone.
+        val music = LiveActivity("polish-music", "com.google.android.apps.youtube.music", IslandMode.MUSIC, "Midnight City", "M83",
+            "YouTube Music", AppStyle.icon(context, "com.google.android.apps.youtube.music"), null, Color.WHITE,
+            isPlaying = true, durationMs = 240_000, positionMs = 62_000)
+        val timer = LiveActivity("polish-timer", "com.google.android.deskclock", IslandMode.TIMER, "Tea", "Steeping",
+            "Clock", AppStyle.icon(context, "com.google.android.deskclock"), null, Color.YELLOW, chronometerCountDown = true,
             clockBaseElapsed = SystemClock.elapsedRealtime() + 180_000,
             actions = listOf(action("+1 min"), action("Pause"), action("Stop")))
-        val download = LiveActivity("polish-download", "test.chrome", IslandMode.DOWNLOAD, "holiday.zip", "48 MB of 106 MB",
-            "Chrome", null, null, Color.WHITE, progress = .45f, actions = listOf(action("Cancel")))
-        val call = LiveActivity("polish-call", "test.call", IslandMode.CALL, "Mom", "Incoming call",
-            "Phone", null, null, Color.WHITE, callState = CallState.INCOMING,
+        val download = LiveActivity("polish-download", "com.android.chrome", IslandMode.DOWNLOAD, "holiday.zip", "48 MB of 106 MB",
+            "Chrome", AppStyle.icon(context, "com.android.chrome"), null, Color.WHITE, progress = .45f, actions = listOf(action("Cancel")))
+        val call = LiveActivity("polish-call", "com.google.android.dialer", IslandMode.CALL, "Mom", "Incoming call",
+            "Phone", AppStyle.icon(context, "com.google.android.dialer"), null, Color.WHITE, callState = CallState.INCOMING,
             actions = listOf(action("Accept"), action("Decline")))
         val charging = LiveActivity("polish-charging", "test.battery", IslandMode.CHARGING, "78%", "Charging",
             "Battery", null, null, AppStyle.GREEN, batteryPercent = 78, chargeMinutes = 72)

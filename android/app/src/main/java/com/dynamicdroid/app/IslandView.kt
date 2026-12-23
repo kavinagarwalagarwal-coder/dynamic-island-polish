@@ -27,6 +27,8 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -331,20 +333,28 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         invalidate()
     }
 
-    // Wallpaper theme: accents (timer ring, waves, progress, supporting buttons) take the
-    // wallpaper's colours when enabled, and the pill body itself becomes a very dark
-    // version of the wallpaper's main colour instead of plain black.
-    private var accent = NothingStyle.red
+    // Wallpaper accent inside the black pill: the Material You primary from the system dynamic
+    // colour (the same source the app's Material 3 theme uses). It paints the progress fills and
+    // the waveform only. A neutral tone stands in when the phone has no dynamic colour.
+    private var wallpaperAccent: Int? = null
+    private val neutralAccent = 0xFFB3B3B3.toInt()
+    private fun systemAccent(): Int = wallpaperAccent ?: run {
+        val dynamic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching {
+            dynamicDarkColorScheme(context).primary.toArgb()
+        }.getOrNull() else null
+        (dynamic ?: neutralAccent).also { wallpaperAccent = it }
+    }
+    private var accent = systemAccent()
     private var accentSoft = 0xFFB3B3B3.toInt()
-    private var waveColor = 0xFFFFFFFF.toInt()
+    private var waveColor = accent
     // The shell is always the screen's off-pixel black (#000000), in both themes and looks.
     private val baseColor = Color.BLACK
 
     fun applyTheme(theme: IslandTheme) {
         val t = theme.safe()
-        accent = if (t.enabled) t.accent else NothingStyle.red
+        accent = systemAccent()
+        waveColor = accent
         accentSoft = if (t.enabled) t.secondary else 0xFFB3B3B3.toInt()
-        waveColor = if (t.enabled) t.accent else 0xFFFFFFFF.toInt()
         invalidate()
     }
 
@@ -1254,14 +1264,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             drawCompactGlyph(canvas, a, rect.centerX(), cy, dp(16f), alpha)
             return
         }
-        // A live timer draws its digits and ring through drawTimerMorph.
+        // A live timer draws its icon, digits and ring through drawTimerMorph.
         if (a.mode == IslandMode.TIMER && a.clockMs() != null) return
         val pad = max(dp(12f), rect.height() * 0.30f)
         val glyph = dp(18f)
         val gap = dp(6f)
         val baseline = cy + dp(4.6f)
         val leadX = if (mirrored) rect.right - pad - glyph / 2f else rect.left + pad + glyph / 2f
-        if (a.mode == IslandMode.MUSIC && usesDots(a)) {
+        // Like Android's now playing chip: the activity's own app icon leads the row. Without one,
+        // the mode draws its system glyph (clock, phone, download) or artwork fallback.
+        val appIcon = a.appIcon
+        if (appIcon != null) {
+            drawImage(canvas, appIcon, leadX - glyph / 2f, cy - glyph / 2f, glyph, dp(4.5f), alpha)
+        } else if (a.mode == IslandMode.MUSIC && usesDots(a)) {
             advanceDots(a)
             compactDots.drawRecord(canvas, fillPaint, leadX, cy, dp(9f), a.isPlaying, alpha)
         } else drawCompactGlyph(canvas, a, leadX, cy, glyph, alpha)
@@ -1278,7 +1293,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             text(canvas, value, vx, baseline, trailW + dp(2f), vp,
                 if (compactBright(a)) Color.WHITE else GREY, alpha)
         } else if (wave) {
-            val wc = if (a.mode == IslandMode.MUSIC) waveColor else GREY
+            val wc = accent
             val wcx = if (mirrored) trailEdge + waveW / 2f else trailEdge - waveW / 2f
             drawWave(canvas, wcx - waveW / 2f, cy, waveW, dp(13f), wc, compactWaveActive(a), alpha)
         }
@@ -1411,7 +1426,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 rr - tx - dp(18f), titlePaint, Color.WHITE, alpha)
             text(canvas, item.appLabel, tx, y + rowH / 2f + dp(16f), rr - tx - dp(18f), smallPaint, GREY, alpha)
             if (current) {
-                fillPaint.color = withAlpha(accent, alpha)
+                fillPaint.color = withAlpha(Color.WHITE, alpha)
                 canvas.drawCircle(rr - dp(16f), y + rowH / 2f, dp(4.5f), fillPaint)
             }
             stackHits.add(RectF(l, y, rr, y + rowH) to item)
@@ -1485,13 +1500,26 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     /** One glyph for compact content, shared by the pill, the limited circle and a swap. */
     private fun drawCompactGlyph(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, s: Float, alpha: Int) {
         when (a.mode) {
-            IslandMode.DOWNLOAD -> drawDownloadGlyph(canvas, cx, cy, s * 0.72f, withAlpha(Color.WHITE, alpha))
+            IslandMode.DOWNLOAD -> {
+                val img = a.appIcon
+                if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, dp(4.5f), alpha)
+                else drawDownloadGlyph(canvas, cx, cy, s * 0.72f, withAlpha(Color.WHITE, alpha))
+            }
             IslandMode.RECORDING -> drawRecordDot(canvas, cx, cy, s * 0.28f, alpha)
-            IslandMode.MUSIC -> drawArtwork(canvas, a, cx - s / 2, cy - s / 2, s, dp(6f), alpha)
+            IslandMode.MUSIC -> {
+                val img = a.appIcon
+                if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, dp(4.5f), alpha)
+                else drawArtwork(canvas, a, cx - s / 2, cy - s / 2, s, dp(6f), alpha)
+            }
             IslandMode.CALL -> {
-                fillPaint.color = withAlpha(GREY, alpha)
-                canvas.drawCircle(cx, cy, s / 2, fillPaint)
-                drawPhone(canvas, cx, cy, s * 0.58f, alpha, false)
+                val img = a.appIcon
+                if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, dp(4.5f), alpha)
+                else drawPhone(canvas, cx, cy, s * 0.82f, alpha, false)
+            }
+            IslandMode.TIMER -> {
+                val img = a.appIcon
+                if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, dp(4.5f), alpha)
+                else drawClockGlyph(canvas, cx, cy, s * 0.84f, alpha)
             }
             IslandMode.CHARGING -> drawBolt(canvas, cx, cy, s * 0.64f, withAlpha(accentSoft, alpha))
             IslandMode.NAVIGATION -> drawTurnArrow(canvas, cx, cy, s * 0.72f, withAlpha(Color.WHITE, alpha))
@@ -1514,6 +1542,16 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         strokeJoin = Paint.Join.ROUND
     }
     private val glyphPath = Path()
+
+    /** System clock glyph for the timer: same stroke weight as the status bar icons. */
+    private fun drawClockGlyph(canvas: Canvas, cx: Float, cy: Float, s: Float, alpha: Int) {
+        val r = s / 2f
+        glyphStroke.color = withAlpha(Color.WHITE, alpha)
+        glyphStroke.strokeWidth = max(dp(1.8f), s * 0.11f)
+        canvas.drawCircle(cx, cy, r, glyphStroke)
+        canvas.drawLine(cx, cy, cx, cy - r * 0.55f, glyphStroke)
+        canvas.drawLine(cx, cy, cx + r * 0.42f, cy + r * 0.12f, glyphStroke)
+    }
 
     /** Turn-by-turn arrow for navigation's leading slot. */
     private fun drawTurnArrow(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
@@ -1729,7 +1767,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.22f).toInt())
         canvas.drawRoundRect(left, cy - rr, right, cy + rr, rr, rr, fillPaint)
         val fill = (right - left) * a.level.coerceIn(0f, 1f)
-        fillPaint.color = withAlpha(Color.WHITE, alpha)
+        fillPaint.color = withAlpha(accent, alpha)
         canvas.drawRoundRect(left, cy - rr, left + max(fill, h), cy + rr, rr, rr, fillPaint)
         fillPaint.color = Color.WHITE
     }
@@ -1881,7 +1919,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.drawRoundRect(left, y - h / 2, right, y + h / 2, h / 2, h / 2, fillPaint)
         val f = fraction.coerceIn(0f, 1f)
         if (f <= 0f) return
-        fillPaint.color = withAlpha(accentSoft, alpha)
+        fillPaint.color = withAlpha(accent, alpha)
         canvas.drawRoundRect(left, y - h / 2, left + (right - left) * f, y + h / 2, h / 2, h / 2, fillPaint)
     }
 
@@ -2094,7 +2132,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val level = 0.3f + 0.7f * abs(sin(phase * Math.PI.toFloat()))
             val bh = h * level
             val x = cx - total / 2f + i * (bw + gap)
-            fillPaint.color = withAlpha(Color.WHITE, alpha)
+            fillPaint.color = withAlpha(accent, alpha)
             canvas.drawRoundRect(x, cy - bh / 2, x + bw, cy + bh / 2, bw / 2, bw / 2, fillPaint)
         }
     }
@@ -2316,7 +2354,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val ringR = lerp(dp(8.5f), eRing, m)
         val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
         val compactPad = max(dp(12f), rect.height() * 0.30f)
-        val lead = if (mirrored) rect.right - compactPad - dp(30f) else rect.left + compactPad + dp(30f)
+        // Compact timer reads like the other pills: clock/app icon, digits, then the ring.
+        val iconSize = dp(18f)
+        val iconX = if (mirrored) rect.right - compactPad - iconSize / 2f else rect.left + compactPad + iconSize / 2f
+        val iconAlpha = (alpha * (1f - m)).toInt()
+        if (iconAlpha > 2) {
+            val img = a.appIcon
+            if (img != null) {
+                drawImage(canvas, img, iconX - iconSize / 2f, rect.centerY() - iconSize / 2f, iconSize, dp(4.5f), iconAlpha)
+            } else drawClockGlyph(canvas, iconX, rect.centerY(), iconSize * 0.84f, iconAlpha)
+        }
+        val lead = if (mirrored) rect.right - compactPad - dp(56f) else rect.left + compactPad + dp(56f)
         val trail = if (mirrored) rect.left + compactPad + dp(8.5f) else rect.right - compactPad - dp(8.5f)
         val ringX = lerp(
             trail,

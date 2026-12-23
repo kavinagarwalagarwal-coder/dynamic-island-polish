@@ -242,3 +242,39 @@ In `docs/images/polish/`: `compact.png`, `compact-light.png`, `one-card-plus-one
 - The app block-list picker needs real installed apps with real notification permission prompts.
 - Glass, blur and frame times need a real GPU.
 - Haptics and long-press feel need a finger.
+
+## 9. Native Android pass (2026-12-23)
+
+### Compact pill icon
+
+- The compact leading glyph is now the activity's real app icon, like Android's now playing chip: YouTube Music, Clock, Chrome, Phone. It is 18 dp with a 4.5 dp corner, the same size as the status bar icons.
+- The label and the trailing value keep the same one-baseline status row layout.
+- Without an app icon, the pill draws its system glyph: a clock for the timer, a phone for a call, a download arrow for a download. Music falls back to its artwork, then a letter tile.
+- A live timer shows the app or clock icon, the digits and the ring in the compact pill.
+
+### Wallpaper accent in the black pill
+
+- Progress fills and waveforms use the Material You primary colour. It comes from `dynamicDarkColorScheme(context).primary`, the same system dynamic colour source the app's Material 3 theme uses.
+- A neutral grey (`#B3B3B3`) is the fallback when the phone has no dynamic colour.
+- The accent paints only the music progress line and fill, the timer ring, the download and system progress bars, the volume level bar and the level meter. The shell stays pure `#000000`.
+
+### Shape check
+
+- The pill height is the status row height (`bandHeight()`) and its radius is half that height: the full capsule radius, the same as the Android nav pill.
+- Every expanded card uses that same capsule radius. `IslandInteractionTest.pillAndEveryExpandedCardUseTheCapsuleRadius` checks the pill height and the radius for all card modes.
+
+### Tests
+
+- `:app:testStandardDebugUnitTest`: 92 tests pass.
+- Instrumentation on the Pixel 35 AVD: `IslandInteractionTest` (6 tests, including the shape check) and `PolishRenderTest` (3 tests) pass.
+
+### Screenshots
+
+Refreshed in `docs/images/polish/`: `compact.png`, `compact-light.png`, `one-card-plus-one.png`, `one-card-plus-one-light.png`, `three-activity-stack.png`, `three-activity-stack-light.png`, `expanded-music.png`, `expanded-music-light.png`, `expanded-timer.png`, `expanded-timer-light.png`, `expanded-call.png`, `expanded-call-light.png`, `expanded-download.png`, `expanded-download-light.png`, `expanded-charging.png`, `expanded-charging-light.png`, `stack-list.png` and `stack-list-light.png`. They show the real app icon in the compact pill and the Material You accent on the music progress, timer ring and download bar.
+
+### Needs a real phone
+
+- The Material You colour from the user's own wallpaper: the AVD uses its own wallpaper. On a phone the accent changes with the wallpaper and light/dark theme.
+- Real app icons: the AVD has YouTube Music, Clock, Chrome and Phone. On a phone, check other apps (Spotify, WhatsApp, maps) and whether the 18 dp icon reads well next to the system icons.
+- The status clock and icons over the expanded card and the cutout shape: check on a real host with the accessibility overlay.
+- Glass, blur and frame times need a real GPU.
