@@ -453,6 +453,21 @@ class SystemSignals(
         readVolume()
         readBrightness()
         lastRinger = audio?.ringerMode ?: -1
+        // A sticky battery broadcast arrives right after registering. Seed from it so starting
+        // the service while already charging does not show a fresh charging card.
+        runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { sticky ->
+                wasCharging = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1) in
+                    setOf(BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL)
+                val l = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val s = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                if (l >= 0) {
+                    val p = l * 100 / s
+                    low20 = p <= 20
+                    low10 = p <= 10
+                }
+            }
+        }
         resolver.registerContentObserver(Settings.System.CONTENT_URI, true, settingsObserver)
         if (!volumeReceiverRegistered) {
             runCatching {

@@ -224,19 +224,19 @@ class MainActivity : AppCompatActivity() {
             }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         }
         root.addView(sheet, FrameLayout.LayoutParams(-1, -1))
-        logo.play(60L, 800L)
-        word.play(380L, 520L)
-        tagline.animate().alpha(1f).setStartDelay(700L).setDuration(260L).start()
+        logo.play(30L, 520L)
+        word.play(180L, 320L)
+        tagline.animate().alpha(1f).setStartDelay(330L).setDuration(200L).start()
         sheet.postDelayed({
-            logo.animate().scaleX(1.18f).scaleY(1.18f).setDuration(320L).start()
-            sheet.animate().alpha(0f).setDuration(320L).withEndAction {
+            logo.animate().scaleX(1.18f).scaleY(1.18f).setDuration(220L).start()
+            sheet.animate().alpha(0f).setDuration(220L).withEndAction {
                 root.removeView(sheet)
                 then()
             }.start()
             entered = true
             visit++
-            headerLogo?.play(220L, 900L)
-        }, 1_200L)
+            headerLogo?.play(120L, 520L)
+        }, 480L)
     }
 
     internal fun showOnboarding() {

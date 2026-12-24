@@ -427,303 +427,6 @@ private fun MainActivity.IslandsPage(flow: Flow) {
     }
 }
 
-// -------------------------------------------------------------------- Appearance
-
-@Composable
-private fun MainActivity.AppearancePage(flow: Flow) {
-    Column(flow.next()) {
-        Heading(stringResource(R.string.look_heading), top = 0.dp)
-        Note(stringResource(R.string.look_hint), size = 14)
-    }
-    Column(flow.next()) {
-        SettingSwitch(stringResource(R.string.look_match), theme.enabled) { theme = theme.copy(enabled = it); applyThemeUpdate() }
-        Row(Modifier.padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val a by animateColorAsState(Color(if (theme.enabled) theme.accent else NothingStyle.red), Fluid.liquid(), label = "swatchA")
-            val b by animateColorAsState(Color(if (theme.enabled) theme.secondary else NothingStyle.muted), Fluid.liquid(), label = "swatchB")
-            Swatch(a, stringResource(R.string.theme_colour))
-            Swatch(b, stringResource(R.string.theme_colour))
-            Text(stringResource(R.string.look_swatches), style = TextStyle(fontFamily = Fluid.body, fontSize = 13.sp, color = Fluid.muted))
-        }
-    }
-    ActionButton(stringResource(R.string.look_use_wallpaper), flow.next()) { applyWallpaperTheme(WallpaperTheme.fromSystem(this)) }
-    ActionButton(stringResource(R.string.look_app_styles), flow.next()) { chooseAppStyle() }
-    ActionButton(stringResource(R.string.look_pick), flow.next()) { pickImage.launch("image/*") }
-
-    Column(flow.next()) {
-        Heading(stringResource(R.string.glass_heading), top = 28.dp)
-        Note(stringResource(R.string.glass_hint), size = 14)
-    }
-    ActionButton(stringResource(R.string.glass_choose), flow.next(), enabled = !wallpaperBusy) { pickWallpaper.launch("image/*") }
-    Column(flow.next()) {
-        Heading(stringResource(R.string.live_glass_heading))
-        Note(stringResource(R.string.live_glass_note), size = 14)
-    }
-    val captureActive = LiveScreenFrames.isActive
-    ActionButton(
-        stringResource(if (captureActive) R.string.live_glass_stop_button else R.string.live_glass_start),
-        flow.next(),
-        enabled = captureActive || Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-    ) { requestLiveScreenGlass() }
-    if (captureActive) Note(stringResource(R.string.live_glass_active), flow.next(), size = 14)
-    Column(flow.next()) {
-        val hasImage = remember(tick, wallpaperStyle) { WallpaperSkinStore.image(this@AppearancePage) != null }
-        SettingSwitch(stringResource(R.string.glass_inside), wallpaperStyle.enabled && hasImage) { on ->
-            if (on && !hasImage) pickWallpaper.launch("image/*")
-            else { wallpaperStyle = wallpaperStyle.copy(enabled = on); applyWallpaperUpdate() }
-        }
-        SettingSwitch(stringResource(R.string.glass_refraction), wallpaperStyle.glass, enabled = Build.VERSION.SDK_INT >= 33) { on ->
-            wallpaperStyle = wallpaperStyle.copy(glass = on)
-            if (on) WallpaperRecovery.clearStatus(this@AppearancePage)
-            applyWallpaperUpdate(); tick++
-        }
-        Note(remember(tick, wallpaperStyle) { WallpaperRecovery.status(this@AppearancePage) }, size = 14)
-    }
-    wallpaperPreview?.let { view ->
-        Box(flow.next().fillMaxWidth().height(180.dp)) { HostedIsland(view, Modifier.fillMaxSize()) }
-    }
-    Column(flow.next()) {
-        val percent = stringResource(R.string.unit_percent)
-        SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.glass_x), it, "%") }, (wallpaperStyle.x * 100).toInt(), 0..100,
-            { stringResource(R.string.slider_state, it, percent) },
-            onChange = { wallpaperStyle = wallpaperStyle.copy(x = it / 100f); applyWallpaperUpdate() })
-        SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.glass_y), it, "%") }, (wallpaperStyle.y * 100).toInt(), 0..100,
-            { stringResource(R.string.slider_state, it, percent) },
-            onChange = { wallpaperStyle = wallpaperStyle.copy(y = it / 100f); applyWallpaperUpdate() })
-        SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.glass_strength), it, "%") }, (wallpaperStyle.strength * 100).toInt(), 15..65,
-            { stringResource(R.string.slider_state, it, percent) },
-            onChange = { wallpaperStyle = wallpaperStyle.copy(strength = it / 100f); applyWallpaperUpdate() })
-    }
-    ActionButton(stringResource(R.string.glass_remove), flow.next(), enabled = !wallpaperBusy) {
-        WallpaperSkinStore.remove(this)
-        wallpaperStyle = WallpaperSkinStore.read(this)
-        applyWallpaperUpdate(); tick++
-    }
-}
-
-// -------------------------------------------------------------------- Rules
-
-@Composable
-private fun MainActivity.RulesPage(flow: Flow) {
-    tick // re-read when permissions or the service change
-    Column(flow.next()) {
-        Heading(stringResource(R.string.rules_priority), top = 0.dp)
-        Note(stringResource(R.string.rules_priority_hint), size = 14)
-        SettingSwitch(stringResource(R.string.rules_timer_bubble), IslandCustomization.timerAsBubble(this@RulesPage)) {
-            IslandCustomization.setTimerAsBubble(this@RulesPage, it); refreshCustomization()
-        }
-    }
-    IslandMode.values().filter { it != IslandMode.VOLUME && it != IslandMode.DEVICE && it != IslandMode.RINGER }.forEach { mode ->
-        Box(flow.next()) {
-            val name = modeName(mode)
-            SliderSetting({ stringResource(R.string.priority_label, name, it) }, IslandCustomization.priority(this@RulesPage, mode), 0..100,
-                { stringResource(R.string.priority_description, name) },
-                onDone = { IslandCustomization.setPriority(this@RulesPage, mode, it); refreshCustomization() })
-        }
-    }
-    Column(flow.next()) {
-        Heading(stringResource(R.string.rules_filters))
-        Note(allowedAppsText(), size = 14)
-        ActionButton(stringResource(R.string.rules_choose_allowed)) { chooseApps(allowed = true) }
-        Note(hiddenAppsText(), size = 14)
-        ActionButton(stringResource(R.string.rules_hide_open)) { chooseApps(allowed = false) }
-        ActionButton(stringResource(R.string.rules_quick_actions)) { chooseQuickActions() }
-        ActionButton(stringResource(R.string.rules_app_styles)) { chooseAppStyle() }
-    }
-    Column(flow.next()) {
-        Heading(stringResource(R.string.rules_quiet))
-        SettingSwitch(stringResource(R.string.rules_quiet_switch), IslandCustomization.quietEnabled(this@RulesPage)) { saveQuiet(it) }
-        ChipRow {
-            Chip(stringResource(R.string.rules_quiet_from, minuteLabel(IslandCustomization.quietStart(this@RulesPage)))) { chooseTime(true) }
-            Chip(stringResource(R.string.rules_quiet_until, minuteLabel(IslandCustomization.quietEnd(this@RulesPage)))) { chooseTime(false) }
-        }
-        Note(stringResource(R.string.rules_quiet_note))
-    }
-}
-
-// -------------------------------------------------------------------- Phone fit
-
-@Composable
-private fun MainActivity.FitPage(flow: Flow) {
-    tick // re-read when permissions or the service change
-    Column(flow.next()) {
-        Heading(stringResource(R.string.fit_heading), top = 0.dp)
-        Note(stringResource(R.string.fit_hint), size = 14)
-        Note(placementExplanation())
-    }
-    Box(flow.next()) {
-        Choices(listOf(IslandPlacement.AUTO to stringResource(R.string.fit_auto),
-            IslandPlacement.CAMERA to stringResource(R.string.fit_camera),
-            IslandPlacement.BELOW_STATUS_BAR to stringResource(R.string.fit_below)), fit.placement) {
-            fit = fit.copy(placement = it); updateFit()
-        }
-    }
-    if (fit.placement == IslandPlacement.CAMERA && IslandAccessibilityService.instance == null) {
-        ActionButton(stringResource(R.string.setup_a11y_allow), flow.next()) { openAccessibility() }
-    }
-    ActionButton(stringResource(R.string.fit_test), flow.next()) { testFit() }
-    ActionButton(stringResource(R.string.fit_save_profile), flow.next()) { saveProfile() }
-    ActionButton(stringResource(R.string.fit_load_profile), flow.next()) { loadProfile() }
-    Note(stringResource(R.string.fit_samsung_note), flow.next(), size = 14)
-    Column(flow.next()) {
-        val percent = stringResource(R.string.unit_percent)
-        val dpUnit = stringResource(R.string.unit_dp)
-        // Keyed on the whole fit so loading a profile or resetting moves every slider.
-        key(fit) {
-            SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.fit_size), it, "%") }, (fit.scale * 100).toInt(), 70..130,
-                { stringResource(R.string.slider_state, it, percent) }, onChange = { fit = fit.copy(scale = it / 100f); updateFit() })
-            SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.fit_width), it, "%") }, (fit.pillWidth * 100).toInt(), 70..150,
-                { stringResource(R.string.slider_state, it, percent) }, onChange = { fit = fit.copy(pillWidth = it / 100f); updateFit() })
-            SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.fit_left_right), it, "dp") }, fit.offsetX.toInt(), -180..180,
-                { stringResource(R.string.slider_state, it, dpUnit) }, onChange = { fit = fit.copy(offsetX = it.toFloat()); updateFit() })
-            SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.fit_up_down), it, "dp") }, fit.offsetY.toInt(), -24..160,
-                { stringResource(R.string.slider_state, it, dpUnit) }, onChange = { fit = fit.copy(offsetY = it.toFloat()); updateFit() })
-        }
-        SettingSwitch(stringResource(R.string.fit_align_camera), fit.alignCamera) { fit = fit.copy(alignCamera = it); updateFit() }
-    }
-    ActionButton(stringResource(R.string.fit_reset), flow.next()) { fit = IslandFit(); updateFit() }
-}
-
-// -------------------------------------------------------------------- Features
-
-@Composable
-private fun MainActivity.FeaturesPage(flow: Flow) {
-    val f = features
-    @Composable fun toggle(title: Int, key: String, checked: Boolean, note: Int? = null, extra: (Boolean) -> Unit = {}) =
-        SettingSwitch(stringResource(title), checked, note?.let { stringResource(it) }) { extra(it); setFeature(key, it) }
-    @Composable fun count(vararg on: Boolean) = stringResource(R.string.card_count, on.count { it }, on.size)
-
-    Note(stringResource(R.string.islands_intro), flow.next().padding(top = 4.dp), size = 14)
-    SettingsCard(stringResource(R.string.mode_music), stringResource(R.string.group_music_note), flow.next(),
-        checked = f.music, onChecked = { setFeature("show_music", it) }) {
-        toggle(R.string.feature_swipe_tracks, "swipe_tracks", f.swipeTracks, R.string.feature_swipe_tracks_note)
-        toggle(R.string.feature_app_morph, "app_morph", f.appMorph, R.string.feature_app_morph_note)
-        toggle(R.string.feature_art_backdrop, "artwork_backdrop", f.artworkBackdrop, R.string.feature_art_backdrop_note)
-        SettingSwitch(stringResource(R.string.dot_island), f.dotMusic, stringResource(R.string.dot_island_note)) { setFeature("dot_music", it) }
-    }
-    SettingsCard(stringResource(R.string.group_calls), stringResource(R.string.feature_calls_fullscreen), flow.next(),
-        checked = f.calls, onChecked = { setFeature("show_calls", it) }) {
-        toggle(R.string.feature_calls_fullscreen, "calls_over_fullscreen", f.callsOverFullscreen, R.string.feature_calls_fullscreen_note)
-    }
-    SettingsCard(stringResource(R.string.group_messages), stringResource(R.string.feature_show_messages_note), flow.next(),
-        checked = f.messages, onChecked = { setFeature("show_messages", it) }) {
-        toggle(R.string.feature_reply, "inline_reply", f.inlineReply)
-        toggle(R.string.feature_medium, "messages_medium", f.messagesMediumFirst, R.string.feature_medium_note)
-        toggle(R.string.feature_hide_popups, "hide_phone_popups", f.hidePhonePopups, R.string.feature_hide_popups_note)
-        val status = remember(tick, f) { popupStatus() }
-        AnimatedVisibility(status != null, enter = fadeIn() + expandVertically(Fluid.liquid()), exit = fadeOut() + shrinkVertically(Fluid.liquid())) {
-            Column {
-                status?.let { s ->
-                    Note(s.text, color = if (s.working) Fluid.good else Fluid.muted)
-                    if (s.showA11y) ActionButton(stringResource(R.string.setup_a11y_allow)) { openAccessibility() }
-                    if (s.showGrant) ActionButton(stringResource(R.string.popups_grant_button)) { explainPopupGrant() }
-                }
-            }
-        }
-    }
-    SettingsCard(stringResource(R.string.group_timers), count(f.timers, f.alarms), flow.next(),
-        checked = f.timers, onChecked = { setFeature("show_timers", it) }) {
-        toggle(R.string.feature_alarms, "alarms", f.alarms)
-        SettingSwitch(stringResource(R.string.rules_timer_bubble), IslandCustomization.timerAsBubble(this@FeaturesPage)) {
-            IslandCustomization.setTimerAsBubble(this@FeaturesPage, it); refreshCustomization()
-        }
-    }
-    SettingsCard(stringResource(R.string.group_live), stringResource(R.string.feature_live_note), flow.next(),
-        checked = f.liveUpdates, onChecked = { setFeature("show_live", it) }) {
-        toggle(R.string.feature_show_navigation, "show_navigation", f.navigation)
-        toggle(R.string.feature_recording, "show_recording", f.recording, R.string.feature_recording_note)
-        toggle(R.string.camera_activity, "camera_activity", f.cameraActivity, R.string.camera_activity_note)
-        toggle(R.string.feature_auto_cricket, "auto_cricket", f.autoCricket, R.string.feature_auto_cricket_note)
-        Note(stringResource(R.string.live_last_seen) + " " + remember { LiveDiagnostics.read(this@FeaturesPage) }, size = 13)
-    }
-    val cricketContext = LocalContext.current
-    var cricketRefresh by remember { mutableStateOf(0) }
-    var cricketLoading by remember { mutableStateOf(false) }
-    var cricketFailed by remember { mutableStateOf(false) }
-    var cricketError by remember { mutableStateOf("") }
-    var cricketMatches by remember { mutableStateOf(emptyList<CricketScore>()) }
-    var preferredTeams by remember { mutableStateOf(CricketTeamPreferences.favorites(cricketContext)) }
-    LaunchedEffect(cricketRefresh, f.cricketScores) {
-        if (f.cricketScores) {
-            cricketLoading = true
-            cricketFailed = false
-            runCatching { withContext(Dispatchers.IO) { CricketScoreClient.fetch() } }
-                .onSuccess { cricketMatches = it }
-                .onFailure { cricketFailed = true; cricketError = it.message.orEmpty() }
-            cricketLoading = false
-        }
-    }
-    SettingsCard(stringResource(R.string.cricket_scores), stringResource(R.string.cricket_scores_note), flow.next(),
-        checked = f.cricketScores, onChecked = { setFeature("cricket_scores", it) }) {
-        toggle(R.string.feature_cricket_pill, "cricket_pill", f.cricketPill, R.string.feature_cricket_pill_note)
-        if (f.cricketScores) {
-            ActionButton(stringResource(R.string.cricket_refresh), enabled = !cricketLoading) { cricketRefresh++ }
-            if (cricketLoading) Note(stringResource(R.string.cricket_loading), size = 13)
-            if (cricketFailed) Note(cricketError.ifBlank { stringResource(R.string.cricket_load_failed) }, size = 13)
-            CricketTeamPreferences.prioritized(cricketMatches, preferredTeams).take(4).forEach { match ->
-                Note("${match.title}\n${match.scoreLine}", size = 13)
-            }
-            val teams = cricketMatches.flatMap { it.teams }.distinct().sorted()
-            if (teams.isEmpty() && !cricketLoading && !cricketFailed) Note(stringResource(R.string.cricket_no_matches), size = 13)
-            teams.forEach { team ->
-                val selected = normalizeCricketTeam(team) in preferredTeams
-                SettingSwitch(stringResource(R.string.cricket_follow_team, team), selected) {
-                    preferredTeams = CricketTeamPreferences.setFavorite(cricketContext, team, it)
-                    refreshCustomization()
-                }
-            }
-        }
-    }
-    SettingsCard(stringResource(R.string.group_sound), count(f.volume, f.ringer, f.ringerControls), flow.next(),
-        checked = f.volume, onChecked = { setFeature("volume", it) }) {
-        Note(stringResource(R.string.feature_volume_note), size = 13)
-        toggle(R.string.feature_brightness, "brightness", f.brightness)
-        toggle(R.string.feature_ringer, "ringer", f.ringer, R.string.feature_ringer_note)
-        toggle(R.string.feature_ringer_controls, "ringer_controls", f.ringerControls, R.string.feature_ringer_controls_note)
-    }
-    SettingsCard(stringResource(R.string.group_devices), count(f.headphones, f.bluetoothLost, f.charging, f.downloads), flow.next()) {
-        toggle(R.string.feature_headphones, "headphones", f.headphones, R.string.feature_headphones_note) { if (it) requestBluetoothIfNeeded() }
-        toggle(R.string.feature_bluetooth_lost, "bluetooth_lost", f.bluetoothLost) { if (it) requestBluetoothIfNeeded() }
-        toggle(R.string.feature_show_charging, "show_charging", f.charging)
-        toggle(R.string.feature_downloads, "downloads", f.downloads)
-    }
-    SettingsCard(stringResource(R.string.group_extras), count(f.torch, f.sleep, f.homeCard), flow.next()) {
-        toggle(R.string.feature_torch, "show_torch", f.torch, R.string.feature_torch_note)
-        toggle(R.string.feature_sleep, "show_sleep", f.sleep, R.string.feature_sleep_note)
-        toggle(R.string.feature_home_card, "home_card", f.homeCard, R.string.feature_home_card_note)
-    }
-    SettingsCard(stringResource(R.string.features_events), stringResource(R.string.features_events_note), flow.next()) {
-        toggle(R.string.event_switch_unplugged, "event_unplugged", f.eventUnplugged)
-        toggle(R.string.event_switch_low_battery, "event_low_battery", f.eventLowBattery)
-        toggle(R.string.event_switch_wifi, "event_wifi", f.eventWifi)
-        toggle(R.string.event_switch_airplane, "event_airplane", f.eventAirplane)
-        toggle(R.string.event_switch_usb, "event_usb", f.eventUsb)
-        toggle(R.string.event_switch_unlock, "event_unlock", f.eventUnlock)
-        toggle(R.string.event_switch_brightness, "event_brightness", f.eventBrightness)
-        toggle(R.string.event_switch_alarm_set, "event_alarm_set", f.eventAlarmSet)
-        toggle(R.string.event_switch_payments, "event_payments", f.payments, R.string.event_switch_payments_note)
-    }
-    SettingsCard(stringResource(R.string.group_rules), stringResource(R.string.rules_priority_hint), flow.next()) {
-        IslandMode.values().filter { it != IslandMode.VOLUME && it != IslandMode.DEVICE && it != IslandMode.RINGER }.forEach { mode ->
-            val name = modeName(mode)
-            SliderSetting({ stringResource(R.string.priority_label, name, it) }, IslandCustomization.priority(this@FeaturesPage, mode), 0..100,
-                { stringResource(R.string.priority_description, name) },
-                onDone = { IslandCustomization.setPriority(this@FeaturesPage, mode, it); refreshCustomization() })
-        }
-        Note(allowedAppsText(), Modifier.padding(top = 10.dp), size = 14)
-        ActionButton(stringResource(R.string.rules_choose_allowed)) { chooseApps(allowed = true) }
-        Note(hiddenAppsText(), size = 14)
-        ActionButton(stringResource(R.string.rules_hide_open)) { chooseApps(allowed = false) }
-        ActionButton(stringResource(R.string.rules_quick_actions)) { chooseQuickActions() }
-    }
-    SettingsCard(stringResource(R.string.group_quiet), stringResource(R.string.rules_quiet_note), flow.next(),
-        checked = IslandCustomization.quietEnabled(this@FeaturesPage), onChecked = { saveQuiet(it); tick++ }) {
-        ChipRow {
-            Chip(stringResource(R.string.rules_quiet_from, minuteLabel(IslandCustomization.quietStart(this@FeaturesPage)))) { chooseTime(true) }
-            Chip(stringResource(R.string.rules_quiet_until, minuteLabel(IslandCustomization.quietEnd(this@FeaturesPage)))) { chooseTime(false) }
-        }
-    }
-}
-
 // -------------------------------------------------------------------- Look
 
 @Composable
@@ -732,21 +435,6 @@ private fun MainActivity.LookPage(flow: Flow) {
     val f = features
     @Composable fun toggle(title: Int, key: String, checked: Boolean, note: Int? = null) =
         SettingSwitch(stringResource(title), checked, note?.let { stringResource(it) }) { setFeature(key, it) }
-    fun replay() = showDemo(demoMusic(true), if (preview.presentation == Presentation.EXPANDED) Presentation.COMPACT else Presentation.EXPANDED)
-
-    SettingsCard(stringResource(R.string.look_style), stringResource(R.string.look_note), flow.next(), startOpen = true) {
-        Label(stringResource(R.string.look_title))
-        Segmented(listOf(IslandLook.APPLE to stringResource(R.string.look_apple), IslandLook.NOTHING to stringResource(R.string.look_nothing)), f.look) {
-            IslandFeatures.setLook(this@LookPage, it); applyFeaturesUpdate(); replay()
-        }
-        Label(stringResource(R.string.feature_motion))
-        Segmented(listOf(MotionStyle.APPLE to stringResource(R.string.motion_apple), MotionStyle.LIQUID to stringResource(R.string.motion_liquid),
-            MotionStyle.BOUNCY to stringResource(R.string.motion_bouncy), MotionStyle.SMOOTH to stringResource(R.string.motion_smooth)), f.motion) {
-            IslandFeatures.setMotion(this@LookPage, it); applyFeaturesUpdate(); replay()
-        }
-        Spacer(Modifier.height(10.dp))
-        toggle(R.string.feature_pixel_scenes, "pixel_scenes", f.pixelScenes, R.string.feature_pixel_scenes_note)
-    }
     SettingsCard(stringResource(R.string.look_colours), stringResource(R.string.look_hint), flow.next()) {
         SettingSwitch(stringResource(R.string.look_match), theme.enabled) { theme = theme.copy(enabled = it); applyThemeUpdate() }
         Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -759,7 +447,6 @@ private fun MainActivity.LookPage(flow: Flow) {
         ActionButton(stringResource(R.string.look_use_wallpaper)) { applyWallpaperTheme(WallpaperTheme.fromSystem(this@LookPage)) }
         ActionButton(stringResource(R.string.look_pick)) { pickImage.launch("image/*") }
         ActionButton(stringResource(R.string.look_app_styles)) { chooseAppStyle() }
-        toggle(R.string.feature_bubbles, "coloured_bubbles", f.colouredBubbles, R.string.feature_bubbles_note)
     }
     SettingsCard(stringResource(R.string.look_size), stringResource(R.string.fit_hint), flow.next()) {
         Note(placementExplanation())
@@ -787,9 +474,7 @@ private fun MainActivity.LookPage(flow: Flow) {
         SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.fit_up_down), it, "dp") }, fit.offsetY.toInt(), -24..160,
             { stringResource(R.string.slider_state, it, dpUnit) }, onChange = { fit = fit.copy(offsetY = it.toFloat()); updateFit() })
         SettingSwitch(stringResource(R.string.fit_align_camera), fit.alignCamera) { fit = fit.copy(alignCamera = it); updateFit() }
-        toggle(R.string.feature_short, "short_compact", f.shortCompact, R.string.feature_short_note)
-        toggle(R.string.feature_full_width, "full_width_open", f.fullWidthOpen, R.string.feature_full_width_note)
-        toggle(R.string.feature_corners, "phone_corners", f.phoneCorners)
+        toggle(R.string.feature_idle_pill, "idle_pill", f.idlePill, R.string.feature_idle_pill_note)
         ActionButton(stringResource(R.string.fit_test)) { testFit() }
         ChipRow {
             Chip(stringResource(R.string.fit_save_profile)) { saveProfile() }
@@ -797,18 +482,6 @@ private fun MainActivity.LookPage(flow: Flow) {
         }
         ActionButton(stringResource(R.string.fit_reset)) { fit = IslandFit(); updateFit() }
         Note(stringResource(R.string.fit_samsung_note), size = 13)
-    }
-    SettingsCard(stringResource(R.string.look_effects), stringResource(R.string.feature_glow_note), flow.next()) {
-        toggle(R.string.feature_glow, "edge_glow", f.edgeGlow)
-        toggle(R.string.feature_glow_open, "glow_open_only", f.glowOpenOnly)
-        Label(stringResource(R.string.feature_outline))
-        Segmented(listOf(OutlineMode.OFF to stringResource(R.string.outline_off), OutlineMode.EVENTS to stringResource(R.string.outline_events),
-            OutlineMode.ALWAYS to stringResource(R.string.outline_always)), f.outline) {
-            IslandFeatures.setOutline(this@LookPage, it); applyFeaturesUpdate()
-        }
-        Spacer(Modifier.height(8.dp))
-        toggle(R.string.feature_camera_fade, "camera_fade", f.cameraFade, R.string.feature_camera_fade_note)
-        toggle(R.string.feature_idle_pill, "idle_pill", f.idlePill, R.string.feature_idle_pill_note)
     }
     SettingsCard(stringResource(R.string.look_glass), stringResource(R.string.glass_hint), flow.next()) {
         ActionButton(stringResource(R.string.glass_choose), enabled = !wallpaperBusy) { pickWallpaper.launch("image/*") }
@@ -857,7 +530,6 @@ private fun MainActivity.MorePage(flow: Flow) {
         stringResource(R.string.guide_progress, SetupPlan.doneCount(state, sdk), SetupPlan.steps(sdk).size), flow.next(),
         startOpen = !SetupPlan.ready(state, sdk)) { SetupGuideCard() }
     SettingsCard(stringResource(R.string.more_behaviour), stringResource(R.string.feature_hide_media_note), flow.next()) {
-        toggle(R.string.feature_cricket_pill, "cricket_pill", f.cricketPill, R.string.feature_cricket_pill_note)
         toggle(R.string.feature_hide_media, "hide_for_media", f.hideForMedia)
         toggle(R.string.feature_landscape, "landscape_see_through", f.landscapeSeeThrough, R.string.feature_landscape_note)
         toggle(R.string.feature_lock, "lock_screen", f.lockScreen, R.string.feature_lock_note)

@@ -210,11 +210,13 @@ class SystemEvents(
         context.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime
     }.getOrNull()
 
+    /** Polls only while the sleep island is on screen, never while the service is idle. */
     private val sleepTick = object : Runnable {
-        override fun run() { refreshSleep(); handler.postDelayed(this, 60_000L) }
+        override fun run() { handler.removeCallbacks(this); refreshSleep() }
     }
 
     private fun refreshSleep() {
+        handler.removeCallbacks(sleepTick)
         val at = nextAlarm()
         val left = (at ?: 0L) - System.currentTimeMillis()
         if (!features().sleep || at == null || left <= 0L || left > SLEEP_WINDOW_MS) { remove(SLEEP_KEY); return }
@@ -228,6 +230,7 @@ class SystemEvents(
                 context.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.showIntent
             }.getOrNull(),
         ))
+        handler.postDelayed(sleepTick, 60_000L)
     }
 
     private fun duration(ms: Long): String {
@@ -265,7 +268,7 @@ class SystemEvents(
         }
         torchCamera = findTorch()
         runCatching { cameras?.registerTorchCallback(torch, handler) }
-        handler.post(sleepTick)
+        refreshSleep()
     }
 
     fun stop() {

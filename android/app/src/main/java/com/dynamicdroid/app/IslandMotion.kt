@@ -81,8 +81,8 @@ object IslandMotion {
      * so a card that opens and the pill it falls back to look like the same object. The response
      * equals the old neutral SHAPE_K (224) and the bounce sits between the old expand and collapse.
      */
-    const val SHAPE_RESPONSE_S = 0.42f
-    const val SHAPE_DAMPING_RATIO = 0.74f
+    const val SHAPE_RESPONSE_S = 0.30f
+    const val SHAPE_DAMPING_RATIO = 0.78f
 
     // Per-direction tuning, kept for the spring regression tests; the island itself uses the one
     // SHAPE_RESPONSE_S spring above for every shape change.
@@ -94,8 +94,8 @@ object IslandMotion {
 
     /** Content trails the shell: out first, then in 150 ms after a 60 ms beat. */
     const val CONTENT_OUT_MS = 80f
-    const val CONTENT_IN_DELAY_MS = 60L
-    const val CONTENT_IN_MS = 150f
+    const val CONTENT_IN_DELAY_MS = 25L
+    const val CONTENT_IN_MS = 110f
 
     /** Legacy neutral stiffness, still used between gestures and after the intro. */
     const val DROP_K = 170f
@@ -109,7 +109,7 @@ object IslandMotion {
     const val CENTER_DAMPING_RATIO = 0.84f
 
     // Content fades in on a softer spring and out faster.
-    const val CONTENT_IN_K = 320f
+    const val CONTENT_IN_K = 420f
     const val CONTENT_OUT_K = 640f
 
     const val WATER_WOBBLE_K = 220f

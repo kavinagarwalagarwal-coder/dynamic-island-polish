@@ -393,3 +393,59 @@ Kavin tested the gesture bar style (`4bf9b18`) on a real phone. Nothing showed d
 - Tap the handle to open the 320 dp card above it. Tap outside, tap the card header or swipe down to close. Swipe up to dismiss. Long press the handle or badge to open the stack list.
 - On a 3-button navigation phone the style uses the normal top pill instead, and logs why.
 - If the phone still shows only the top pill, check the "Island style" setting is Gesture bar and check `adb logcat -s DDIsland` for the fallback line.
+
+## 13. Faster response and app cleanup (2026-12-24)
+
+Kavin approved the gesture bar style from `149d073` and asked for faster response times and a polish pass over the whole app. All work is on top of `149d073`. The gesture bar geometry, the three styles, the centre-only island rule and the solid black status area are unchanged.
+
+### What changed
+
+Response time:
+- `IslandMotion`: shape spring response `0.42 s` → `0.30 s`, damping `0.74` → `0.78`; content gate delay `60 ms` → `25 ms`, fade `150 ms` → `110 ms`, content-in stiffness `320` → `420`.
+- `IslandView`: bar fade and camera ring fade stiffness `260` → `520`, damping `0.8` → `0.82` (about 11 frames instead of 15). Touch-down now snaps the press spring in the same frame (`pressS.snap(0.94)` or `0.985` on the card) instead of easing toward it. Gesture bar music redraw drops from 16 ms to 50 ms (20 fps is smooth for the pulse and progress; timers still wake at the next second).
+- `IslandView.show()`: the bar and camera ring targets now update before the intro early-return, and `widenIntro()` restores them. A live activity that arrived during the wake intro could leave the bar and handle invisible until a later show; it now fades in after the intro.
+- `IslandView` draw: `drawTransport`, `drawStopButton` and `drawStackList` reuse the `hitRect` pool instead of allocating a `RectF` per frame.
+- `IslandNotificationListener`: media callback coalesce delay `60 ms` → `12 ms`.
+- `SystemSignals`: seeds `wasCharging` and the low-battery levels from the sticky battery broadcast at service start, so starting while already charging no longer shows a fake charging card.
+- `SystemEvents`: the sleep-before-alarm poll runs only while a sleep island is shown. It no longer posts a 60 s timer while idle.
+- `MainActivity`: launch flourish shortened from `1.2 s` hold + `320 ms` fade to `480 ms` hold + `220 ms` fade, with shorter logo/word/tagline timings.
+
+App cleanup:
+- `MainScreens`: removed dead controls from the Look page that do not affect rendering in the island (`look`, `motion`, pixel scenes, coloured bubbles, short compact, compact height slider, full width, phone corners, edge glow, glow-open-only, outline, camera fade). Kept idle pill, colours, size/placement, profiles, glass and dot music. Removed the duplicate `cricket_pill` switch from the More page behaviour card (it is on the Islands page). Deleted the unreachable old `AppearancePage`, `RulesPage`, `FitPage` and `FeaturesPage`.
+- Deleted unused `StatusMonitor.kt`.
+
+### Before / after (Pixel 35 AVD, same `IslandResponseTimingTest` steps)
+
+| Step | Before | After |
+| --- | --- | --- |
+| Live start → glow/handle visible (view) | 282–284 ms | 208 ms |
+| Bar fade-in frames | 15 | 11 |
+| Touch-down press feedback, first frame | 1.0 → 0.9948 (0.5%) | 1.0 → 0.94 (same frame) |
+| Tap handle → card fully visible | 433–513 ms | 378 ms |
+| Tap outside → card gone | 262–288 ms | 200 ms |
+| Swipe down → card gone | 263–264 ms | 201 ms |
+| Activity end → gone | 279–282 ms | 200 ms |
+| Card grow draw cost | avg 1.26–3.76 ms, p95 2.62–7.05 ms, one 62 ms spike | avg 1.53 ms, p95 14.1 ms, max 14.1 ms, 0 frames over 16 ms |
+| Bar pulse / bar fill / stack list draw | avg 0.02–0.09 ms | avg 0.03 / 0.03 / 0.07 ms |
+| Overlay service cold start | 38–157 ms | 27–151 ms |
+| Cold post + service start → visible | failed (3000 ms timeout) | 1891–2112 ms |
+| Service end → gone | 2662 ms (blocked by fake charging card) | 736–745 ms |
+| Idle main queue | `SystemEvents$sleepTick` 51 s + Cricket tick | Cricket tick only |
+| Tap Islands → page usable | 474–843 ms | 525 ms |
+| `am start -W` TotalTime (software emulator) | 6507 ms | 6914–7075 ms (noise) |
+
+Notes: the warm service post-to-glow step reads 882–1496 ms after the change because it now measures our posted activity (the baseline number was the fake charging card already on screen). A ringer-mode transient from the emulator also appears during that step. The launch splash is about 1.0 s shorter inside the app; `am start -W` stops at the first frame, so it does not show that gain.
+
+### Tests
+
+- `:app:testStandardDebugUnitTest`: passes, including new `IslandResponseTimingUnitTest` (shape spring ≤ 15 frames, content gate ≤ 150 ms, bar fade in/out ≤ 15 frames, press snap immediate).
+- Instrumentation on the Pixel 35 AVD: `IslandResponseTimingTest` (3 tests), `IslandInteractionTest` (13 tests, two new: `gestureBarActivityArrivingDuringIntroShowsBarAndHandle` and `gestureBarTouchDownSnapsPressInSameFrame`), `PolishRenderTest` (3), `FeatureIslandRenderTest` (1) and `DeviceCompatibilityTest` (1) all pass (19 tests across the two runs).
+- Screenshots: island rendering is unchanged (only animation timing and touch feedback), so `docs/images/polish/` keeps its existing island, ring and pill shots. The settings shot is refreshed in the working tree only, as before.
+
+### Needs a real phone
+
+- The new spring and fade timings on real hardware. The emulator is software-rendered, so card grow still shows a slower p95 (14 ms) than a phone will.
+- Overlay service cold-start response on a real phone with the notification listener (the AVD path measures `IslandBus` + foreground start).
+- The shorter launch flourish and page transitions on a real device.
+- That the idle service shows no battery drain: the sleep poll is now gone, but only a real phone can confirm standby drain.
+- Everything from section 12 (bar placement, real gesture bar overlay, handle vs home gesture).

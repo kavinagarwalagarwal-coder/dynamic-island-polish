@@ -178,7 +178,7 @@ class IslandNotificationListener : NotificationListenerService() {
     private fun schedulePublish() {
         // Players fire bursts of callbacks; coalesce them so the island updates once.
         main.removeCallbacks(publishMedia)
-        main.postDelayed(publishMedia, 60L)
+        main.postDelayed(publishMedia, 12L)
     }
 
     private fun handleMedia(command: String, position: Long?): Boolean {

@@ -94,11 +94,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val stackS = Spring(0f, IslandMotion.SHAPE_K, IslandMotion.EXPAND_DAMPING_RATIO, 0.004f)
     private val stackRect = RectF()
     // Camera ring: fades and sweeps in around the cutout; fades out as the card takes over.
-    private val ringFade = Spring(0f, 260f, 0.8f, 0.002f)
+    private val ringFade = Spring(0f, 520f, 0.82f, 0.002f)
     private var lastRingActivity: LiveActivity? = null
     private val ringNotchHit = RectF()
     // Gesture bar style: fades the bar and handle in and out with the live activity.
-    private val barFade = Spring(0f, 260f, 0.8f, 0.002f)
+    private val barFade = Spring(0f, 520f, 0.82f, 0.002f)
     private var lastBarActivity: LiveActivity? = null
     private var gestureNavInset = 0f
     private var gestureNavOverride: Boolean? = null
@@ -799,6 +799,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             pressedAction = null; pressedMedia = null; pressedRow = null
         }
         refreshContentDescription()
+        // Keep the bar and camera ring in step with the activity even while the intro holds the
+        // shape: an activity that arrives mid-intro must not leave them hidden after the intro.
+        updateBarRing(next, p)
         // Mid-intro: the widen stage picks up the latest state itself.
         if (!absorb && SystemClock.uptimeMillis() < introHoldUntil) return
         if (introS.value < 0.001f && introS.target == 0f) return
@@ -846,10 +849,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         centerS.target = spec.cx
         topS.target = topFor(p, next)
         absorbS.target = 0f
-        ringFade.target = if (ringModeActive() && p == Presentation.COMPACT && next != null) 1f else 0f
-        if (next != null) lastRingActivity = next
-        barFade.target = if (gestureBarActive() && next != null) 1f else 0f
-        if (next != null) lastBarActivity = next
+        // (bar and ring targets are set by updateBarRing above)
         setContentTargets(p)
         if (reduceMotion) {
             // Crossfade only: the shell lands immediately, content still fades via the gate.
@@ -858,11 +858,21 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             compactA.snap(compactA.target)
             expandedA.snap(expandedA.target)
             outgoingS.snap(0f)
-            ringFade.snap(ringFade.target)
-            barFade.snap(barFade.target)
         }
         settled = false
         kick()
+    }
+
+    /** Bar and camera ring follow the live activity, independent of the intro stage. */
+    private fun updateBarRing(next: LiveActivity?, p: Presentation) {
+        ringFade.target = if (ringModeActive() && p == Presentation.COMPACT && next != null) 1f else 0f
+        if (next != null) lastRingActivity = next
+        barFade.target = if (gestureBarActive() && next != null) 1f else 0f
+        if (next != null) lastBarActivity = next
+        if (reduceMotion) {
+            ringFade.snap(ringFade.target)
+            barFade.snap(barFade.target)
+        }
     }
 
     /** Content fades in slowly once the shape has room, and fades out fast so it never squashes. */
@@ -889,7 +899,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         widthS.snap(dp(10f)); heightS.snap(dp(10f)); radiusS.snap(dp(5f))
         centerS.snap(cameraCenter())
         topS.snap(baseTop + dp(12f))
-        compactA.snap(0f); expandedA.snap(0f); minimalS.snap(0f); barFade.snap(0f)
+        compactA.snap(0f); expandedA.snap(0f); minimalS.snap(0f)
+        ringFade.snap(0f); barFade.snap(0f)
         contentShownAt = 0L
         sheenStart = 0L
         invalidate()
@@ -928,6 +939,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         centerS.target = spec.cx
         topS.target = topFor(presentation, activity)
         setContentTargets(presentation)
+        updateBarRing(activity, presentation)
         sheenStart = SystemClock.uptimeMillis() + 300L
         settled = false
         kick()
@@ -1222,7 +1234,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (!isShown || concealS.value < 0.01f) return null
         if (gestureBarActive()) {
             if (gestureBarFraction(a) == null) return 50L
-            if (a.mode == IslandMode.MUSIC && a.isPlaying) return 16L
+            if (a.mode == IslandMode.MUSIC && a.isPlaying) return 50L
         }
         return when {
             a.mode == IslandMode.MUSIC && a.isPlaying -> 16L
@@ -2020,7 +2032,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 fillPaint.color = withAlpha(Color.WHITE, alpha)
                 canvas.drawCircle(rr - dp(16f), y + rowH / 2f, dp(4.5f), fillPaint)
             }
-            stackHits.add(RectF(l, y, rr, y + rowH) to item)
+            stackHits.add(hitRect(l, y, rr, y + rowH) to item)
             y += rowH
         }
     }
@@ -2615,7 +2627,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fillPaint.color = withAlpha(Color.WHITE, alpha * (if (pressed) 96 else 30) / 255)
         canvas.drawCircle(cx, cy, size / 2f, fillPaint)
         glyph(alpha)
-        mediaHits.add(RectF(cx - dp(24f), cy - dp(24f), cx + dp(24f), cy + dp(24f)) to command)
+        mediaHits.add(hitRect(cx - dp(24f), cy - dp(24f), cx + dp(24f), cy + dp(24f)) to command)
     }
 
     private fun drawMusicExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
@@ -2743,7 +2755,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             rect.centerX() - s / 2, y + size / 2f - s / 2, rect.centerX() + s / 2,
             y + size / 2f + s / 2, dp(2f), dp(2f), fillPaint,
         )
-        actionHits.add(RectF(x, y, x + size, y + size) to stop)
+        actionHits.add(hitRect(x, y, x + size, y + size) to stop)
     }
 
     private fun drawRecordingExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
@@ -3381,7 +3393,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 cycleS.snap(0f)
                 velocityTracker.clear()
                 velocityTracker.addMovement(e)
-                pressS.target = if (gestureDownCard) 0.985f else 0.94f
+                pressS.snap(if (gestureDownCard) 0.985f else 0.94f)
                 if (gestureDownHandle || gestureDownBadge) {
                     removeCallbacks(gestureLongPress)
                     postDelayed(gestureLongPress, LONG_PRESS_MS)
@@ -3562,7 +3574,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 // compact pull stays inside the fixed gesture inset below the pill. Only the
                 // expanded card (seeking) needs the taller window, and it is already that tall.
                 if (presentation != Presentation.COMPACT) callbacks?.onDragSpace(true)
-                pressS.target = if (presentation == Presentation.EXPANDED) 0.985f else 0.94f
+                pressS.snap(if (presentation == Presentation.EXPANDED) 0.985f else 0.94f)
                 if (presentation == Presentation.COMPACT) postDelayed(longPress, LONG_PRESS_MS)
                 callbacks?.onInteraction()
                 settled = false

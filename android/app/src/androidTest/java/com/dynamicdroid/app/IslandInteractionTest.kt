@@ -462,6 +462,58 @@ class IslandInteractionTest {
         assertEquals(0, v.stackCount)
     }
 
+    @Test fun gestureBarActivityArrivingDuringIntroShowsBarAndHandle() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+        }
+        val timer = live("t", IslandMode.TIMER, "Tea", duration = 0L)
+        instrumentation.runOnMainSync {
+            // Intro is holding the shape hidden; a live activity arrives mid-intro.
+            v.playIntro()
+            v.show(timer, Presentation.COMPACT)
+            val widen = IslandView::class.java.getDeclaredMethod("widenIntro").apply { isAccessible = true }
+            widen.invoke(v)
+            var frames = 0
+            while (!v.settledForTest && frames++ < 300) v.advanceForTest(1f / 60f)
+        }
+        settle(v)
+        val barFade = IslandView::class.java.getDeclaredField("barFade").apply { isAccessible = true }.get(v)
+        val fade = barFade.javaClass.getMethod("getValue").invoke(barFade) as Float
+        assertTrue("Bar handle must be visible after an intro-arrival: fade=$fade", fade > 0.99f)
+        draw(v)
+    }
+
+    @Test fun gestureBarTouchDownSnapsPressInSameFrame() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+        }
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
+        settle(v); draw(v)
+        val handle = IslandView::class.java.getDeclaredField("gestureHandleHit").apply { isAccessible = true }.get(v) as RectF
+        assertFalse("Handle must have a hit area", handle.isEmpty)
+        var pressAfterDown = 1f
+        val t0 = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync {
+            val d = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, handle.centerX(), handle.centerY(), 0)
+            v.dispatchTouchEvent(d); d.recycle()
+            val pressS = IslandView::class.java.getDeclaredField("pressS").apply { isAccessible = true }.get(v)
+            pressAfterDown = pressS.javaClass.getMethod("getValue").invoke(pressS) as Float
+            val up = MotionEvent.obtain(t0, t0 + 30L, MotionEvent.ACTION_UP, handle.centerX(), handle.centerY(), 0)
+            v.dispatchTouchEvent(up); up.recycle()
+        }
+        assertTrue("Press feedback must show in the touch-down frame: $pressAfterDown",
+            pressAfterDown <= 0.94f + 0.0001f && pressAfterDown >= 0.9f)
+    }
+
     @Test fun activityEndingMidExpandAndMidSwapSettlesToIdle() {
         val rec = Recorder()
         val v = create(rec)
