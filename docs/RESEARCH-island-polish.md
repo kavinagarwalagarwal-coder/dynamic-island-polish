@@ -382,7 +382,7 @@ Kavin tested the gesture bar style (`4bf9b18`) on a real phone. Nothing showed d
 ### Tests
 
 - New unit test `IslandGestureBarTest` (9 tests): gesture mode with inset 0, hint off, 3-button fallback, unknown mode with 0 inset, small and tall insets, bar width across densities, narrow windows, no sub-pixel bar, and window height/width math.
-- New instrumentation tests in `IslandInteractionTest`: `gestureBarZeroInsetStaysActiveAndFitsItsWindow` (bar, handle and expanded card fit the real window math) and `gestureBarFallsBackToVisiblePillOnButtonNav` (fallback pill sits at the top and draws visible pixels).
+- New instrumentation tests in `IslandInteractionTest`: `gestureBarZeroInsetStaysActiveAndFitsItsWindow` (bar, handle and expanded card fit the real window math) and `gestureBarFallsBackToVisiblePillOnButtonNav` (fallback pill sits at the top and draws visible pixels). `DeviceCompatibilityTest` now checks the gesture-bar bounds when that style is active, so the real overlay window is covered in CI on gesture-navigation emulators.
 - `:app:testStandardDebugUnitTest`: 101 tests pass.
 - Checked on the Pixel 35 AVD with `TYPE_APPLICATION_OVERLAY`: the window is `gr=BOTTOM CENTER`, frame ends at the top of the navigation bar (`2337` on a `2400` px screen), and the glow, handle and card are visible above the system gesture hint.
 

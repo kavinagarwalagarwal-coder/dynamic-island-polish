@@ -34,14 +34,29 @@ class DeviceCompatibilityTest {
      * the island against the top it configured for itself and against the window that holds it.
      */
     private fun clipReason(view: IslandView): String? {
-        val baseTop = IslandView::class.java.getDeclaredField("baseTop")
-            .apply { isAccessible = true }.getFloat(view)
         val location = IntArray(2)
         view.getLocationOnScreen(location)
-        val top = location[1] + view.shapeTop
-        val bottom = top + view.shapeHeight
         val windowTop = location[1]
         val windowBottom = location[1] + view.height
+        // Gesture bar style draws at the bottom of its own bottom-anchored window, so its bounds
+        // are the bar, handle and open card, not the top pill's shell.
+        if (view.gestureBarActive()) {
+            val bounds = android.graphics.RectF().also(view::islandBounds)
+            if (bounds.isEmpty) return "gesture bar island has no bounds"
+            val top = windowTop + bounds.top
+            val bottom = windowTop + bounds.bottom
+            return when {
+                bounds.top < 0f -> "gesture bar island starts above its window (top=${bounds.top})"
+                bottom > windowBottom + 0.5f ->
+                    "gesture bar island is taller than its window (bottom=$bottom windowBottom=$windowBottom)"
+                top < windowTop - 0.5f -> "gesture bar island sits above the screen ($top)"
+                else -> null
+            }
+        }
+        val baseTop = IslandView::class.java.getDeclaredField("baseTop")
+            .apply { isAccessible = true }.getFloat(view)
+        val top = location[1] + view.shapeTop
+        val bottom = top + view.shapeHeight
         return when {
             baseTop < 0f -> "configured baseTop sits above the screen edge (baseTop=$baseTop)"
             top < windowTop -> "island starts above its window (top=$top windowTop=$windowTop)"
