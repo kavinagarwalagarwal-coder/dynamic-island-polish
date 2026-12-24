@@ -278,10 +278,14 @@ class IslandInteractionTest {
         val density = context.resources.displayMetrics.density
         val inset = 24f * density
 
-        // No gesture bar measurement yet: the style falls back to the pill.
-        instrumentation.runOnMainSync { v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR)) }
-        assertFalse("Unmeasured gesture bar must fall back to the pill", v.gestureBarActive())
+        // Button navigation: the style falls back to the pill.
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.clearGestureBarForTest()
+        }
+        assertFalse("Button navigation must fall back to the pill", v.gestureBarActive())
 
+        // Gesture navigation with a measured bottom inset: the style is active.
         instrumentation.runOnMainSync { v.setGestureBarForTest(inset) }
         assertTrue("Gesture bar style active after measurement", v.gestureBarActive())
 
@@ -368,6 +372,71 @@ class IslandInteractionTest {
             v.dispatchTouchEvent(up); up.recycle()
         }
         assertTrue("Long press on handle should open the stack: ${rec.events}", rec.events.contains("stack"))
+    }
+
+    @Test fun gestureBarZeroInsetStaysActiveAndFitsItsWindow() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            // Gesture navigation with the gesture hint off: the measured inset is 0.
+            v.setGestureBarForTest(0f)
+        }
+        assertTrue("Gesture nav with a zero inset must still show the bar", v.gestureBarActive())
+
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
+        settle(v); draw(v)
+        val bar = IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }.get(v) as RectF
+        val handle = IslandView::class.java.getDeclaredField("gestureHandleRect").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("Bar must have a visible height at density $density: ${bar.height()}", bar.height() >= 2f)
+        assertTrue("Bar width must stay in the spec range: ${bar.width() / density} dp",
+            bar.width() >= 108f * density - 0.5f && bar.width() <= 128f * density + 0.5f)
+        assertTrue("Bar must sit at the bottom edge of the view", bar.bottom > v.height - 10f * density && bar.bottom <= v.height)
+        assertTrue("Handle must sit above the bar", handle.bottom <= bar.top + 0.5f)
+        assertTrue("Bar must draw above the bottom edge, not off-screen", bar.top > 0f && bar.left > 0f && bar.right < v.width)
+
+        // The real window size for this state holds the bar, handle and open card.
+        val (compactW, compactH) = v.windowSizeFor(music, Presentation.COMPACT)
+        assertTrue("Compact window must be at least the bar width", compactW >= bar.width())
+        val needBarAndHandle = (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP +
+            IslandGestureBar.HANDLE_GAP_DP + IslandGestureBar.HANDLE_HEIGHT_DP) * density
+        assertTrue("Compact window must cover the bar and handle", compactH >= needBarAndHandle)
+        val (expandedW, expandedH) = v.windowSizeFor(music, Presentation.EXPANDED)
+        instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
+        settle(v); SystemClock.sleep(300); draw(v)
+        val card = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("Expanded window must hold the card, bar and handle", expandedH >= card.height() + needBarAndHandle)
+        assertTrue("Expanded window must hold the card width", expandedW >= card.width())
+        assertTrue("Expanded window must be taller than the compact one", expandedH > compactH)
+    }
+
+    @Test fun gestureBarFallsBackToVisiblePillOnButtonNav() {
+        val rec = Recorder()
+        val v = create(rec)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            // Three-button navigation: gesture bar style is off.
+            v.clearGestureBarForTest()
+        }
+        assertFalse("Button navigation must fall back to the pill", v.gestureBarActive())
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
+        settle(v); draw(v)
+        val b = bounds(v)
+        assertFalse("Fallback pill must have bounds", b.isEmpty)
+        assertTrue("Fallback pill must sit at the top, not stay at the bottom", b.top < 40f * context.resources.displayMetrics.density)
+        var visible = 0
+        instrumentation.runOnMainSync {
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(bmp))
+            for (y in 0 until bmp.height) for (x in 0 until bmp.width) {
+                if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 8) visible++
+            }
+            bmp.recycle()
+        }
+        assertTrue("Fallback pill must draw visible pixels", visible > 100)
     }
 
     @Test fun gestureBarActivityEndingMidOpenSettlesToIdle() {

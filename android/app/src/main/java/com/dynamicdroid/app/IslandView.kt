@@ -102,9 +102,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var lastBarActivity: LiveActivity? = null
     private var gestureNavInset = 0f
     private var gestureNavOverride: Boolean? = null
-    private val systemGestureNav by lazy {
-        runCatching { Settings.Secure.getInt(context.contentResolver, "navigation_mode", 0) == 2 }.getOrDefault(false)
-    }
+    private var gestureNavDetected: Boolean? = null
+    private var gestureFallbackLogged = false
     private val gestureBarRect = RectF()
     private val gestureHandleRect = RectF()
     private val gestureHandleHit = RectF()
@@ -353,15 +352,52 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     /** The camera ring is the compact look when that style is on and a top cutout exists. */
     fun ringModeActive() = features.islandStyle == IslandStyle.CAMERA_RING && hasCutout()
 
-    /** True when the phone uses gesture navigation and the bar height is known. */
-    fun gestureBarActive(): Boolean =
-        features.islandStyle == IslandStyle.GESTURE_BAR &&
-            (gestureNavOverride ?: (systemGestureNav && gestureNavInset > 0f))
+    /**
+     * True when the phone uses gesture navigation. A reported gesture mode is enough even when
+     * the measured bottom inset is 0: on real phones the "gesture hint" switch can be off, and
+     * overlay windows often have their navigation-bar inset consumed (delivered as 0).
+     */
+    fun gestureBarActive(): Boolean {
+        if (features.islandStyle != IslandStyle.GESTURE_BAR) return false
+        val active = gestureNavOverride ?: isGestureNavigation()
+        if (!active && gestureNavOverride == null && !gestureFallbackLogged) {
+            gestureFallbackLogged = true
+            android.util.Log.i(
+                "DDIsland",
+                "Island style gesture bar: button navigation detected; showing the pill instead",
+            )
+        }
+        return active
+    }
+
+    private fun readNavigationMode(): Int = runCatching {
+        Settings.Secure.getInt(context.contentResolver, "navigation_mode", -1)
+    }.getOrDefault(-1)
+
+    private fun readConfigNavigationMode(): Int = runCatching {
+        val id = resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
+        if (id != 0) resources.getInteger(id) else -1
+    }.getOrDefault(-1)
+
+    private fun isGestureNavigation(): Boolean = gestureNavDetected ?: detectGestureNavigation().also {
+        gestureNavDetected = it
+    }
+
+    private fun detectGestureNavigation(): Boolean {
+        val measured = if (gestureNavInset > 0f) gestureNavInset else systemDimen("navigation_bar_height")
+        return IslandGestureBar.isGestureNavigation(
+            settingsMode = readNavigationMode(),
+            resourceMode = readConfigNavigationMode(),
+            measuredInsetPx = measured,
+            density = resources.displayMetrics.density,
+        )
+    }
 
     /** Test hook: pretend the system uses gesture navigation with this bottom inset in px. */
     internal fun setGestureBarForTest(insetBottomPx: Float) {
         gestureNavOverride = true
         gestureNavInset = insetBottomPx
+        gestureNavDetected = true
         show(activity, presentation)
         kick()
         invalidate()
@@ -370,6 +406,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     internal fun clearGestureBarForTest() {
         gestureNavOverride = false
         gestureNavInset = 0f
+        gestureNavDetected = false
         show(activity, presentation)
         kick()
         invalidate()
@@ -378,25 +415,24 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     internal fun gestureBarFractionForTest(a: LiveActivity): Float? = gestureBarFraction(a)
 
     /**
-     * Places the gesture bar capsule at the bottom inset and the handle above it in the
-     * same way the system draws the bar: centred, a little above the screen edge.
+     * Places the gesture bar capsule at the bottom edge of its window and the handle above it.
+     * The window is bottom-anchored and fitted above the system navigation bar, so the bar sits
+     * just above (or on) the navigation area instead of behind the system bar.
      */
     private fun updateGestureGeometry() {
         val dm = resources.displayMetrics
-        // The window is centred and anchored to the bottom edge, so its own centre and bottom
-        // edge line up with the screen's bar and handle.
         val viewW = (if (width > 0) width else dm.widthPixels) / fit.scale
         val viewH = (if (height > 0) height else dm.heightPixels) / fit.scale
-        val inset = (gestureNavInset / fit.scale).coerceAtLeast(dp(16f))
-        val barW = min(max(dp(108f), min(dp(128f), viewW * 0.34f)), viewW - dp(24f))
-        val barH = dp(7f)
-        val bottomGap = ((inset - barH) / 2f).coerceAtLeast(dp(4f))
+        val screenW = dm.widthPixels / fit.scale
+        val barW = IslandGestureBar.barWidthPx(screenW, viewW, density)
+        val barH = IslandGestureBar.barHeightPx(density, fit.scale)
+        val bottomGap = dp(IslandGestureBar.BOTTOM_GAP_DP)
         val cx = viewW / 2f
         val barBottom = viewH - bottomGap
         gestureBarRect.set(cx - barW / 2f, barBottom - barH, cx + barW / 2f, barBottom)
-        val hw = dp(40f)
-        val hh = dp(10f)
-        val hBottom = gestureBarRect.top - dp(24f)
+        val hw = dp(IslandGestureBar.HANDLE_WIDTH_DP)
+        val hh = dp(IslandGestureBar.HANDLE_HEIGHT_DP)
+        val hBottom = gestureBarRect.top - dp(IslandGestureBar.HANDLE_GAP_DP)
         gestureHandleRect.set(cx - hw / 2f, hBottom - hh, cx + hw / 2f, hBottom)
         val hc = dp(24f)
         gestureHandleHit.set(
@@ -412,7 +448,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (stackCount == 0) gestureBadgeHit.setEmpty()
     }
 
-    private fun gestureCardWidth() = min(dp(320f), resources.displayMetrics.widthPixels / fit.scale - dp(32f))
+    private fun gestureCardWidth() = min(
+        dp(IslandGestureBar.CARD_WIDTH_MAX_DP),
+        resources.displayMetrics.widthPixels / fit.scale - dp(32f),
+    )
 
     private fun gestureCardHeight(a: LiveActivity?, p: Presentation): Float {
         if (p != Presentation.EXPANDED || a == null) return dp(10f)
@@ -429,7 +468,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
     }
 
-    private fun gestureCardBottom() = gestureHandleRect.top - dp(10f)
+    private fun gestureCardBottom() = gestureHandleRect.top - dp(IslandGestureBar.CARD_GAP_DP)
 
     /** Progress shown on the gesture bar; null means a steady glow with a slow pulse. */
     private fun gestureBarFraction(a: LiveActivity): Float? = when (a.mode) {
@@ -945,19 +984,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // The gesture bar sits at the bottom edge, so its window covers the screen. Touches
         // outside the handle and card pass through through the window touch region.
         if (gestureBarActive()) {
-            // A bottom-anchored window just big enough for the bar, handle and card. Touches
-            // outside it fall through, so apps and the system gesture area are not blocked.
+            // A bottom-anchored window just big enough for the bar, handle and card. The window
+            // is fitted above the navigation bar, so its bottom edge is the visible anchor.
+            // Touches outside it fall through, so apps and the system gesture area are not blocked.
             val dm = resources.displayMetrics
             val expanded = next != null && p == Presentation.EXPANDED
-            val wDp = if (expanded) gestureCardWidth() + dp(24f) else dp(160f)
-            val barH = dp(7f)
-            val inset = (gestureNavInset / fit.scale).coerceAtLeast(dp(16f))
-            val bottomGap = ((inset - barH) / 2f).coerceAtLeast(dp(4f))
-            val cardH = if (expanded) gestureCardHeight(next, p) else dp(10f)
-            val hDp = bottomGap + barH + dp(24f) + dp(10f) + cardH + dp(24f)
+            val cardW = if (expanded) gestureCardWidth() else 0f
+            val cardH = if (expanded) gestureCardHeight(next, p) else dp(IslandGestureBar.COMPACT_CARD_DP)
+            val wPx = IslandGestureBar.windowWidthPx(cardW, density)
+            val hPx = IslandGestureBar.windowHeightPx(cardH, density)
             return Pair(
-                (min(wDp, dm.widthPixels / fit.scale) * fit.scale).toInt().coerceAtLeast(1),
-                (min(hDp, dm.heightPixels / fit.scale) * fit.scale).toInt().coerceAtLeast(1),
+                (min(wPx, dm.widthPixels / fit.scale) * fit.scale).toInt().coerceAtLeast(1),
+                (min(hPx, dm.heightPixels / fit.scale) * fit.scale).toInt().coerceAtLeast(1),
             )
         }
         val effective = if (next == null) Presentation.IDLE else p
@@ -1248,6 +1286,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             if (nav != gestureNavInset.toInt()) {
                 gestureNavInset = nav.toFloat()
+                gestureNavDetected = null
                 navChanged = true
             }
         }
@@ -1278,7 +1317,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             show(activity, presentation)
             kick()
         }
-        if (navChanged && gestureBarActive()) {
+        if (navChanged && features.islandStyle == IslandStyle.GESTURE_BAR) {
             show(activity, presentation)
             kick()
             callbacks?.onSettled()
@@ -4013,4 +4052,74 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         private const val STACK_RADIUS_DP = 13f
         private const val STACK_GAP_DP = 4f
     }
+}
+
+/**
+ * Pure gesture-bar math and navigation-mode detection, shared by the overlay window placement
+ * and the unit tests.
+ *
+ * The goal is that the style never disappears or falls back silently on a real phone:
+ *  - A reported gesture navigation mode (2) wins even when the measured bottom inset is 0. The
+ *    "gesture hint" switch can be off, and overlay windows often have their navigation-bar
+ *    inset consumed (delivered as 0).
+ *  - A tall bottom inset (three-button bar) is button navigation, so the style falls back to
+ *    the pill (the service logs it).
+ *  - The bar is placed at the bottom edge of its own window. The window is bottom-anchored and
+ *    fitted above the system navigation bar, so the glow is visible next to the system bar
+ *    instead of behind it.
+ *  - Sizes stay at least a few physical pixels on low densities and small fit scales.
+ */
+internal object IslandGestureBar {
+    const val BAR_WIDTH_MIN_DP = 108f
+    const val BAR_WIDTH_MAX_DP = 128f
+    const val BAR_HEIGHT_DP = 7f
+    const val BOTTOM_GAP_DP = 5f
+    const val HANDLE_WIDTH_DP = 40f
+    const val HANDLE_HEIGHT_DP = 10f
+    const val HANDLE_GAP_DP = 24f
+    const val CARD_GAP_DP = 10f
+    const val WINDOW_PAD_DP = 24f
+    const val CARD_WIDTH_MAX_DP = 320f
+    const val WINDOW_WIDTH_DP = 160f
+    const val COMPACT_CARD_DP = 10f
+    /** A navigation bar taller than this is three-button navigation, not a gesture hint. */
+    const val BUTTON_NAV_DP = 30f
+    /** Smallest drawn bar height in physical pixels, whatever the density or fit scale. */
+    const val MIN_BAR_PX = 2f
+
+    fun isGestureNavigation(
+        settingsMode: Int,
+        resourceMode: Int,
+        measuredInsetPx: Float,
+        density: Float,
+    ): Boolean {
+        if (settingsMode == 2 || resourceMode == 2) return true
+        if (measuredInsetPx > BUTTON_NAV_DP * density) return false
+        if (measuredInsetPx > 0f) return true
+        // No measurement at all: the hint is off or the window consumed the inset. Trust the
+        // chosen style unless the system explicitly says button navigation is on.
+        return settingsMode < 0 && resourceMode < 0
+    }
+
+    /** Bar width in view pixels: 108-128 dp, about a third of the screen, kept inside the window. */
+    fun barWidthPx(screenWidthPx: Float, windowWidthPx: Float, density: Float): Float {
+        val minW = BAR_WIDTH_MIN_DP * density
+        val maxW = BAR_WIDTH_MAX_DP * density
+        val wanted = (screenWidthPx * 0.34f).coerceIn(minW, maxW)
+        val room = (windowWidthPx - 8f * density).coerceAtLeast(1f)
+        return wanted.coerceAtMost(room).coerceAtLeast(minOf(minW, room))
+    }
+
+    /** Bar height in view pixels (before the fit scale): 7 dp, never below the minimum pixels. */
+    fun barHeightPx(density: Float, fitScale: Float): Float =
+        max(BAR_HEIGHT_DP * density, MIN_BAR_PX / fitScale)
+
+    /** Window width for the style in view pixels: card width plus padding, or the compact width. */
+    fun windowWidthPx(cardWidthPx: Float, density: Float): Float =
+        if (cardWidthPx > 0f) cardWidthPx + WINDOW_PAD_DP * density else WINDOW_WIDTH_DP * density
+
+    /** Window height in view pixels for the bar, handle, card and padding. */
+    fun windowHeightPx(cardHeightPx: Float, density: Float): Float =
+        (BOTTOM_GAP_DP + BAR_HEIGHT_DP + HANDLE_GAP_DP + HANDLE_HEIGHT_DP + CARD_GAP_DP + WINDOW_PAD_DP) *
+            density + cardHeightPx
 }

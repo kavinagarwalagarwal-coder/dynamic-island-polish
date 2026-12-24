@@ -24,6 +24,7 @@ import android.graphics.Color
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -44,6 +45,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private var windowManager: WindowManager? = null
     private var island: IslandView? = null
     private var params: WindowManager.LayoutParams? = null
+    /** The window's original fit types, restored when the style returns to pill or ring. */
+    private val defaultFitTypes: Int =
+        if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams().fitInsetsTypes else 0
     private val handler = Handler(Looper.getMainLooper())
 
     /** Ongoing activities in arrival order; the ranked first one holds the pill. */
@@ -443,6 +447,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        applyGestureWindowMode(lp, view.gestureBarActive())
         params = lp
         if (runCatching { wm.addView(view, lp) }.isFailure) {
             island = null; params = null
@@ -832,12 +837,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             lp.height = hFinal
             changed = true
         }
-        val gravity = if (view.gestureBarActive()) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        else Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        if (lp.gravity != gravity) {
-            lp.gravity = gravity
-            changed = true
-        }
+        if (applyGestureWindowMode(lp, view.gestureBarActive())) changed = true
         // Idle island: the window still spans the top for the next intro, so let touches
         // fall through to the app underneath instead of deadening that strip.
         if ((a == null || view.isConcealed) && lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) {
@@ -856,13 +856,44 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val lp = params ?: return
         val (w, h) = view.windowSizeFor(view.activity, view.presentation)
         val target = if (need) maxOf(h, view.windowSizeFor(view.activity, Presentation.EXPANDED).second) else h
-        val gravity = if (view.gestureBarActive()) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        else Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        if (lp.width == w && lp.height == target && lp.gravity == gravity) return
+        val modeChanged = applyGestureWindowMode(lp, view.gestureBarActive())
+        if (lp.width == w && lp.height == target && !modeChanged) return
         lp.width = w
         lp.height = target
-        lp.gravity = gravity
         runCatching { windowManager?.updateViewLayout(view, lp) }
+    }
+
+    /**
+     * Gesture bar windows are bottom-anchored and fitted above the navigation bar: the system
+     * draws its own navigation bar above app overlays, so a glow drawn behind it is invisible.
+     * The pill and camera ring keep the top-anchored, no-limits layout behind the status bar.
+     */
+    private fun applyGestureWindowMode(lp: WindowManager.LayoutParams, gesture: Boolean): Boolean {
+        var changed = false
+        val noLimits = WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val flags = if (gesture) lp.flags and noLimits.inv() else lp.flags or noLimits
+        if (flags != lp.flags) {
+            lp.flags = flags
+            changed = true
+        }
+        val gravity = if (gesture) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        else Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        if (lp.gravity != gravity) {
+            lp.gravity = gravity
+            changed = true
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val fitTypes = if (gesture) WindowInsets.Type.navigationBars() else defaultFitTypes
+            if (lp.fitInsetsTypes != fitTypes) {
+                lp.fitInsetsTypes = fitTypes
+                changed = true
+            }
+        }
+        if (lp.y != 0) {
+            lp.y = 0
+            changed = true
+        }
+        return changed
     }
 
     // ---------------------------------------------------------------- window
@@ -876,17 +907,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         } else {
             max(lp.width, target.first) to max(lp.height, target.second)
         }
-        var flags = lp.flags
         // During the fly-in the window covers the screen, so let every touch pass through.
-        if (absorb) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (absorb) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         // Gesture bar style sits at the bottom edge; the pill and ring sit at the top.
-        val gravity = if (view.gestureBarActive()) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        else Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        if (lp.width == w && lp.height == h && lp.flags == flags && lp.gravity == gravity) return
+        // A full-screen absorb flies in from the top, so it keeps the top layout.
+        val gesture = view.gestureBarActive() && !absorb && !view.isAbsorbing
+        val modeChanged = applyGestureWindowMode(lp, gesture)
+        if (lp.width == w && lp.height == h && !modeChanged) return
         lp.width = w
         lp.height = h
-        lp.flags = flags
-        lp.gravity = gravity
         runCatching { windowManager?.updateViewLayout(view, lp) }
     }
 
@@ -955,6 +984,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
 
     companion object {
         @Volatile private var instance: IslandOverlayService? = null
+
+        /** True while the overlay service is alive and listening for live activities. */
+        fun isRunning(): Boolean = instance != null
 
         /** A screen capture started or stopped: the island's glass switches source. */
         fun onLiveCaptureStateChanged() {

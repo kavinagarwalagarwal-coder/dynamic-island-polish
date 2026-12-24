@@ -1,0 +1,86 @@
+package com.dynamicdroid.app
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IslandGestureBarTest {
+    @Test fun gestureModeWinsEvenWithZeroInset() {
+        assertTrue(IslandGestureBar.isGestureNavigation(2, -1, 0f, 2.625f))
+        assertTrue(IslandGestureBar.isGestureNavigation(2, 0, 0f, 3f))
+        assertTrue(IslandGestureBar.isGestureNavigation(-1, 2, 0f, 2f))
+    }
+
+    @Test fun gestureHintOffStillUsesGestureBar() {
+        // The gesture hint setting is off: the mode still says gesture, the inset is 0.
+        assertTrue(IslandGestureBar.isGestureNavigation(2, 2, 0f, 2.625f))
+        // The gesture hint is on: the measured inset is small (24 dp here).
+        assertTrue(IslandGestureBar.isGestureNavigation(2, 2, 63f, 2.625f))
+    }
+
+    @Test fun threeButtonNavigationFallsBackToPill() {
+        // A tall navigation bar (48 dp) is three-button navigation.
+        assertFalse(IslandGestureBar.isGestureNavigation(0, 0, 126f, 2.625f))
+        assertFalse(IslandGestureBar.isGestureNavigation(0, -1, 0f, 2.625f))
+        assertFalse(IslandGestureBar.isGestureNavigation(-1, 0, 0f, 2.625f))
+        assertFalse(IslandGestureBar.isGestureNavigation(-1, -1, 126f, 2.625f))
+    }
+
+    @Test fun unknownModeWithZeroInsetHonorsTheStyle() {
+        // Nothing says which navigation mode is on, and the window consumed the inset.
+        assertTrue(IslandGestureBar.isGestureNavigation(-1, -1, 0f, 2.625f))
+    }
+
+    @Test fun smallInsetWithUnreadableModeIsGestureNavigation() {
+        assertTrue(IslandGestureBar.isGestureNavigation(-1, -1, 40f, 2f)) // 20 dp
+        assertFalse(IslandGestureBar.isGestureNavigation(-1, -1, 96f, 2f)) // 48 dp
+    }
+
+    @Test fun barWidthStaysInRangeAcrossDensities() {
+        for (d in listOf(0.75f, 1f, 2f, 2.625f, 3.5f)) {
+            for (screenDp in listOf(320f, 360f, 411f, 480f, 600f)) {
+                val w = IslandGestureBar.barWidthPx(screenDp * d, 160f * d, d)
+                assertTrue(
+                    "width ${w / d} dp at density $d screen $screenDp dp",
+                    w >= 108f * d - 0.01f && w <= 128f * d + 0.01f,
+                )
+            }
+        }
+    }
+
+    @Test fun narrowWindowClampsBarInside() {
+        val d = 2f
+        val w = IslandGestureBar.barWidthPx(411f * d, 120f * d, d)
+        assertTrue("Bar must fit inside the window", w <= 112f * d + 0.01f)
+        assertTrue("Bar must keep a positive width", w > 0f)
+    }
+
+    @Test fun barIsNeverSubPixel() {
+        for (d in listOf(0.75f, 1f, 2.625f, 3.5f)) {
+            for (scale in listOf(0.7f, 1f, 1.3f)) {
+                val drawnPx = IslandGestureBar.barHeightPx(d, scale) * scale
+                assertTrue("bar is ${drawnPx}px at density $d scale $scale", drawnPx >= 2f - 0.001f)
+            }
+        }
+    }
+
+    @Test fun windowHoldsBarHandleAndCard() {
+        val d = 2.625f
+        val compact = IslandGestureBar.windowHeightPx(IslandGestureBar.COMPACT_CARD_DP * d, d)
+        val cardH = 164f * d
+        val expanded = IslandGestureBar.windowHeightPx(cardH, d)
+        val needBarAndHandle = (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP +
+            IslandGestureBar.HANDLE_GAP_DP + IslandGestureBar.HANDLE_HEIGHT_DP) * d
+        assertTrue("Compact window must hold the bar and handle", compact >= needBarAndHandle)
+        assertTrue("Expanded window adds the full card height", expanded - compact >= cardH - IslandGestureBar.COMPACT_CARD_DP * d - 0.01f)
+        val cardW = 320f * d
+        assertTrue(
+            "Expanded window must hold the card plus padding",
+            IslandGestureBar.windowWidthPx(cardW, d) >= cardW + IslandGestureBar.WINDOW_PAD_DP * d,
+        )
+        assertTrue(
+            "Compact window must hold the bar",
+            IslandGestureBar.WINDOW_WIDTH_DP * d >= 128f * d,
+        )
+    }
+}

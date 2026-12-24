@@ -359,3 +359,37 @@ New in `docs/images/polish/` (light and dark): `gesture-bar-live.png`, `gesture-
 - Whether the handle sits clear of the home gesture on a real phone, and that swipe up for home and side swipes for back still work.
 - The bottom-anchored window over apps: confirm touches beside the small window fall through and it does not block app content.
 - The grow-from-handle card animation and the stack list on a real host with the accessibility overlay.
+
+## 12. Gesture bar real-phone fix (2026-12-24)
+
+Kavin tested the gesture bar style (`4bf9b18`) on a real phone. Nothing showed during a live activity: no glow on the bar and no handle above it. It had worked on the Pixel 35 AVD only.
+
+### Cause
+
+- The style needed both `navigation_mode == 2` and a measured navigation-bar inset greater than 0. An overlay window is fitted to the navigation bar, so its `WindowInsets` navigation-bar inset is consumed and delivered as 0. On a real phone with "gesture hint" off, the inset is 0 as well. The style therefore fell back to the pill silently.
+- The gesture-bar tests only drove `IslandView` directly with a test inset. They never checked the real overlay window.
+- With an overlay window (`TYPE_APPLICATION_OVERLAY`) the system draws the navigation bar above the window. A glow placed inside the navigation-bar area can sit behind it on real phones.
+- Nothing started the overlay service when a notification arrived while Dynamic Droid was in the background and the service was not running.
+
+### Fix
+
+- Gesture navigation is now detected without requiring a measured inset: a reported gesture mode wins (`Settings.Secure "navigation_mode" == 2` or the framework `config_navBarInteractionMode == 2`). With inset 0 and gesture nav on, the style stays active at the standard gesture-bar height.
+- A tall bottom inset (more than 30 dp) or an explicit button-navigation mode falls back to the pill. The fallback is logged once as `DDIsland: Island style gesture bar: button navigation detected; showing the pill instead`, and the pill draws at the top as before.
+- The gesture-bar window is bottom-anchored and fitted above the navigation bar: `FLAG_LAYOUT_NO_LIMITS` is cleared and `fitInsetsTypes` is set to `navigationBars()` (the original fit types return for the pill and camera ring). The bar sits at the bottom of its own window, just above the system gesture bar, so it stays visible on phones that draw the navigation bar above overlays.
+- The window height holds the bar, handle, card and padding (`IslandGestureBar.windowHeightPx`), and its width holds the card plus padding. Bar sizes stay at least 2 physical pixels at every density and fit scale; the bar width stays 108-128 dp (about a third of the screen, clamped to the window).
+- `IslandNotificationListener` starts the foreground overlay service when a live notification (music, timer, download, hotspot, screen recording, stopwatch) arrives, the service is not running, overlay or accessibility access is granted, and the island switch is on. A failed background start is logged, not thrown.
+
+### Tests
+
+- New unit test `IslandGestureBarTest` (9 tests): gesture mode with inset 0, hint off, 3-button fallback, unknown mode with 0 inset, small and tall insets, bar width across densities, narrow windows, no sub-pixel bar, and window height/width math.
+- New instrumentation tests in `IslandInteractionTest`: `gestureBarZeroInsetStaysActiveAndFitsItsWindow` (bar, handle and expanded card fit the real window math) and `gestureBarFallsBackToVisiblePillOnButtonNav` (fallback pill sits at the top and draws visible pixels).
+- `:app:testStandardDebugUnitTest`: 101 tests pass.
+- Checked on the Pixel 35 AVD with `TYPE_APPLICATION_OVERLAY`: the window is `gr=BOTTOM CENTER`, frame ends at the top of the navigation bar (`2337` on a `2400` px screen), and the glow, handle and card are visible above the system gesture hint.
+
+### What to expect on a phone
+
+- Idle: nothing from Dynamic Droid at the bottom. Only the phone's own gesture bar shows.
+- Live activity (music, timer, call, download, charging, hotspot, recording, stopwatch): an accent glow capsule at the bottom just above the system gesture bar, with a handle 24 dp above it. Music, timer and downloads fill the bar as progress; other activities pulse. More than one activity adds a small count badge.
+- Tap the handle to open the 320 dp card above it. Tap outside, tap the card header or swipe down to close. Swipe up to dismiss. Long press the handle or badge to open the stack list.
+- On a 3-button navigation phone the style uses the normal top pill instead, and logs why.
+- If the phone still shows only the top pill, check the "Island style" setting is Gesture bar and check `adb logcat -s DDIsland` for the fallback line.

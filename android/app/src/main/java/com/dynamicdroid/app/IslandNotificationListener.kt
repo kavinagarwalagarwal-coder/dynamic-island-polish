@@ -3,6 +3,7 @@ package com.dynamicdroid.app
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadata
@@ -15,8 +16,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 
 /**
@@ -123,6 +126,7 @@ class IslandNotificationListener : NotificationListenerService() {
             (actions.any { it.label.equals("Resume", ignoreCase = true) || it.label.equals("Start", ignoreCase = true) } ||
                 text.contains("paused", ignoreCase = true))
         val now = System.currentTimeMillis()
+        ensureOverlayRunning()
         // Clock's timer notifications carry the deadline in `when`, not a chronometer.
         val deadline = n.`when`.takeIf { mode == IslandMode.TIMER && !paused && it > now }
         val base = when {
@@ -236,6 +240,7 @@ class IslandNotificationListener : NotificationListenerService() {
             artAccent = artBitmap?.let(AppStyle::fromBitmap)
         }
 
+        ensureOverlayRunning()
         IslandBus.post(LiveActivity(
             key = sbn.key,
             packageName = sbn.packageName,
@@ -256,6 +261,20 @@ class IslandNotificationListener : NotificationListenerService() {
             durationMs = duration,
             hasMediaSession = controller != null,
         ))
+    }
+
+    /**
+     * Music, timers, downloads, hotspot and screen recording notifications arrive while another
+     * app is in front. If the overlay service is not running (not opened since boot, or killed),
+     * bring it up so the live activity actually reaches the screen.
+     */
+    private fun ensureOverlayRunning() {
+        if (IslandOverlayService.isRunning()) return
+        if (!IslandPreferences.readSettings(this).overlayOn) return
+        if (!Settings.canDrawOverlays(this) && !IslandAccessibilityService.isEnabled(this)) return
+        runCatching {
+            ContextCompat.startForegroundService(this, Intent(this, IslandOverlayService::class.java))
+        }.onFailure { android.util.Log.i("DDIsland", "Could not start the overlay from the notification listener: ${it.message}") }
     }
 
     private fun largeIcon(n: Notification): Bitmap? = runCatching {
