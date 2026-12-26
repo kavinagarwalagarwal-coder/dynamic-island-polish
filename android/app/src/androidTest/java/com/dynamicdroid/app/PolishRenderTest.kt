@@ -53,10 +53,26 @@ class PolishRenderTest {
         val context = instrumentation.targetContext
         val intent = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         fun action(label: String) = IslandAction(label, intent)
+        // A 96 px album cover, the same size the media listener keeps per track.
+        fun albumCover(): Bitmap {
+            val b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            c.drawColor(Color.rgb(28, 18, 54))
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            p.color = Color.rgb(240, 76, 126)
+            c.drawRect(0f, 0f, 96f, 68f, p)
+            p.color = Color.rgb(255, 176, 66)
+            c.drawCircle(68f, 32f, 26f, p)
+            p.color = Color.rgb(70, 214, 216)
+            c.drawRect(0f, 80f, 96f, 96f, p)
+            return b
+        }
+        val cover = albumCover()
         // Real installed app icons, like the now playing chip: YouTube Music, Clock, Chrome, Phone.
         val music = LiveActivity("polish-music", "com.google.android.apps.youtube.music", IslandMode.MUSIC, "Midnight City", "M83",
-            "YouTube Music", AppStyle.icon(context, "com.google.android.apps.youtube.music"), null, Color.WHITE,
+            "YouTube Music", AppStyle.icon(context, "com.google.android.apps.youtube.music"), cover, Color.WHITE,
             isPlaying = true, durationMs = 240_000, positionMs = 62_000)
+        val musicNoArt = music.copy(key = "polish-music-no-art", title = "No Cover", artwork = null)
         val timer = LiveActivity("polish-timer", "com.google.android.deskclock", IslandMode.TIMER, "Tea", "Steeping",
             "Clock", AppStyle.icon(context, "com.google.android.deskclock"), null, Color.YELLOW, chronometerCountDown = true,
             clockBaseElapsed = SystemClock.elapsedRealtime() + 180_000,
@@ -68,6 +84,14 @@ class PolishRenderTest {
             actions = listOf(action("Accept"), action("Decline")))
         val charging = LiveActivity("polish-charging", "test.battery", IslandMode.CHARGING, "78%", "Charging",
             "Battery", null, null, AppStyle.GREEN, batteryPercent = 78, chargeMinutes = 72)
+        val stopwatch = timer.copy(key = "polish-stopwatch", title = "Lap 5", chronometerCountDown = false,
+            clockBaseElapsed = SystemClock.elapsedRealtime() - 61_000)
+        val hotspot = LiveActivity("polish-hotspot", "test.hotspot", IslandMode.HOTSPOT, "Hotspot", "On",
+            "Tethering", null, null, Color.WHITE)
+        val recording = LiveActivity("polish-recording", "test.recording", IslandMode.RECORDING, "Recording", "",
+            "Screen recorder", null, null, Color.WHITE, chronometerCountDown = false,
+            clockBaseElapsed = SystemClock.elapsedRealtime() - 42_000,
+            actions = listOf(action("Stop")))
 
         val scenes = listOf(
             // No cutout in view: the compact look falls back to the pill.
@@ -89,10 +113,14 @@ class PolishRenderTest {
             Scene("gesture-bar-stack", music, Presentation.EXPANDED, stack = 2, style = IslandStyle.GESTURE_BAR, gesture = true,
                 stackItems = listOf(music, timer, download)),
             Scene("expanded-music", music, Presentation.EXPANDED),
+            Scene("expanded-music-no-art", musicNoArt, Presentation.EXPANDED),
             Scene("expanded-timer", timer, Presentation.EXPANDED),
+            Scene("expanded-stopwatch", stopwatch, Presentation.EXPANDED),
             Scene("expanded-call", call, Presentation.EXPANDED),
             Scene("expanded-download", download, Presentation.EXPANDED),
             Scene("expanded-charging", charging, Presentation.EXPANDED),
+            Scene("expanded-hotspot", hotspot, Presentation.EXPANDED),
+            Scene("expanded-recording", recording, Presentation.EXPANDED),
             Scene("stack-list", music, Presentation.EXPANDED, stack = 2, stackItems = listOf(music, timer, download)),
         )
         val backgrounds = listOf("" to Color.rgb(24, 24, 26), "-light" to Color.rgb(244, 244, 246))

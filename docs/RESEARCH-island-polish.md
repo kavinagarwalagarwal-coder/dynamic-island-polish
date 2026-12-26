@@ -477,3 +477,86 @@ Kavin tested the gesture bar style on a real phone with gesture navigation. The 
 - That the bar no longer blinks in on unlock or on scrolling, and that keyboard open/close does not restart it.
 - A long up swipe on the open card, a down swipe to collapse, and a side swipe to cycle with two live activities.
 - Dismissing through the notification's own action and swiping the notification away, since in-island swipes no longer dismiss.
+
+---
+
+## 15. Album cover identity for live activities (2026-12-26)
+
+Kavin asked for the music pill to take on the album cover look, with function first. The island stays compact, centre-only, under the status bar, and pure black in the body.
+
+### Album art path
+
+- `IslandNotificationListener` reads the current media session metadata and notification large icon. It decodes the cover once for a track, crops it square, downscales it to a 96 px thumb, and keeps the last 8 thumbs in a per-track cache. Playback updates reuse the cached thumb; they do not decode or scale again.
+- `ArtworkStyle` pulls three colours from the thumb (vibrant, light muted, dark variant), lifts or lowers them into a readable brightness window, and builds a 12 x 12 softened wash thumb once per track. The cache is keyed by the bitmap. Nothing in this path runs from `onDraw`.
+- The strongest colour drives the gesture bar fill and glow, the round handle, the camera ring arc, the card progress bar and the pill waveform. On a track change the colour blends from the old track to the new track over a short spring.
+- The gesture bar handle is now a 20 dp round disc that holds a 14.5 dp album thumb, or a small contrast dot when no cover exists. It sits 40 dp above the bar and keeps its 48 dp touch box clear of the bottom 48 dp gesture zone, as fixed in section 14.
+- The blurred cover wash sits behind the expanded card header and the gesture-bar card header only. It fades to black at the header edge; the card body stays solid black.
+- The pill shows the album thumb at the left and a small waveform in the artwork colour at the right. The music card shows the cover on the left, title and artist, the artwork-coloured progress bar and three 48 dp transport controls.
+- No artwork: the music tile uses the app icon on a tinted tile, then a small music note on a tinted tile if the app has no icon. The tint falls back from the cover, to the app icon colour, to the Material You accent. There is never an empty placeholder.
+
+### Quiet activity identity
+
+The same leading icon grid and soft header wash now cover the other frequent activities, each with one stable tint:
+
+| Activity | Tint | Leading icon |
+| --- | --- | --- |
+| Timer countdown | amber | clock |
+| Stopwatch | blue | clock |
+| Download progress | blue | download arrow |
+| Charging | green | bolt |
+| Hotspot | teal | broadcast |
+| Screen recording | red | record dot |
+
+The tint is used on the small leading tile, the header wash, progress bars and rings. Title, status text and body copy stay white or grey, so the identity is quiet and uncluttered. Calls, messages and the remaining modes keep their existing layout.
+
+### Camera ring and gesture bar
+
+- The camera ring arc and notch use the activity colour (the album cover colour for music). A thin dark backing stroke sits under the arc so it stays readable on light wallpapers as well as dark ones.
+- The gesture bar uses the same colour for its glow, track and fill, and the round handle carries the album thumb. The gesture rules from section 14 are unchanged: up expands, down collapses, side cycles, no swipe dismisses, and dismiss comes only from a notification action or swipe-away.
+
+### Response timings
+
+`IslandMotion` timings are unchanged and `IslandResponseTimingTest` still passes with the 3b36fed values (shape 0.30 s, content gate 25 + 110 ms, bar fade 520 / 0.82, press snap 760 / 0.62). On the Pixel 35 AVD (API 35, x86_64, swiftshader):
+
+| Response step | Result |
+| --- | --- |
+| Live start to glow/handle visible | 211 ms |
+| Bar fade-in | 11 frames, avg 0.11 ms, p95 0.14 ms |
+| Touch-down press feedback | first frame 1.0 to 0.94 |
+| Tap handle to card fully visible | 382 ms |
+| Tap outside to card gone | 207 ms |
+| Swipe down to card gone | 208 ms |
+| Activity end to gone | 212 ms |
+| Bar pulse / bar fill / stack list draw | avg 0.03 / 0.03 / 0.09 ms |
+
+`IslandFrameTimingTest` on the same AVD:
+
+| Phase | Frames | avg | p95 | max |
+| --- | --- | --- | --- | --- |
+| Compact draw | 30 | 0.06 ms | 0.15 ms | 0.43 ms |
+| Expand morph | 28 | 0.98 ms | 1.57 ms | 10.22 ms |
+| Expanded draw | 30 | 0.30 ms | 0.91 ms | 1.99 ms |
+| Collapse morph | 28 | 0.19 ms | 0.26 ms | 0.35 ms |
+| Swap cross-fade | 24 | 0.26 ms | 0.33 ms | 0.35 ms |
+
+### Tests
+
+- `:app:testStandardDebugUnitTest`: 117 tests pass, including 4 new `IslandIdentityTest` tests for fallback order, the six quiet tints, and the readable contrast window.
+- `IslandInteractionTest.musicArtworkColoursBarHandleRingAndCrossfadesOnTrackChange`: checks colour extraction caching, the 12 px wash thumb, the artwork colour on the live bar, the handle touch box clearance, the track-change colour blend, the no-art fallback, and the timer tint.
+- `IslandInteractionTest`, `IslandFrameTimingTest` and `IslandResponseTimingTest`: 19 tests pass on the Pixel 35 AVD.
+- `PolishRenderTest`: 3 tests pass. The render scenes now use a 96 px album cover and include no-cover, stopwatch, hotspot and recording cards.
+- `bash android/tests/run.sh`: pass.
+
+### Screenshots
+
+Refreshed in `docs/images/polish/` (dark and light): `compact`, `no-cutout-pill`, `one-card-plus-one`, `three-activity-stack`, `ring-live`, `ring-progress`, `ring-stack`, `ring-expanded`, `gesture-bar-live`, `gesture-bar-progress`, `gesture-bar-handle`, `gesture-bar-card`, `gesture-bar-timer-card`, `gesture-bar-stack`, `expanded-music`, `expanded-timer`, `expanded-call`, `expanded-download`, `expanded-charging` and `stack-list`.
+
+New in `docs/images/polish/` (dark and light): `expanded-music-no-art`, `expanded-stopwatch`, `expanded-hotspot` and `expanded-recording`.
+
+### Needs a real phone
+
+- Real media sessions from Spotify, YouTube Music and other players: check that artwork arrives as a bitmap, URI or notification large icon and that the 96 px thumb is sharp enough at 40 dp and 44 dp.
+- The artwork colours on real light and dark wallpapers, especially very dark covers and white covers, and the camera ring arc contrast around the real cutout.
+- Long titles and artist names, and a track change while the bar or card stays open (colour cross-fade plus content cross-fade).
+- The round handle and its touch box against the phone's real home/recents gesture zone, with a thumb and with two stacked activities.
+- Battery and frame behaviour over a long music session, since colour extraction runs once per track on the main thread.

@@ -442,7 +442,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             gestureHandleRect.centerX() + hc, hitY + hc,
         )
         val br = dp(9f)
-        val bx = gestureHandleRect.right + dp(10f)
+        val bx = gestureHandleRect.right + dp(4f)
         val by = gestureHandleRect.centerY()
         gestureBadgeRect.set(bx - br, by - br, bx + br, by + br)
         val bhr = dp(IslandGestureBar.HANDLE_TOUCH_DP / 2f)
@@ -564,18 +564,67 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         (dynamic ?: neutralAccent).also { wallpaperAccent = it }
     }
     private var accent = systemAccent()
-    private var accentSoft = 0xFFB3B3B3.toInt()
-    private var waveColor = accent
+    // The live activity's own colour. A track change blends the old and new colour over a short
+    // spring instead of cutting; the bar, handle, ring, wash and progress use tintNow().
+    private var tintFrom = accent
+    private var tintTo = accent
+    private val tintMix = Spring(1f, 320f, 0.9f, 0.002f)
+    private var tintKey: String? = null
     // The shell is always the screen's off-pixel black (#000000), in both themes and looks.
     private val baseColor = Color.BLACK
 
     fun applyTheme(theme: IslandTheme) {
         val t = theme.safe()
         accent = systemAccent()
-        waveColor = accent
-        accentSoft = if (t.enabled) t.secondary else 0xFFB3B3B3.toInt()
+        tintKey = null
+        prepareIdentity(activity, null)
         invalidate()
     }
+
+    /** Album art, then app icon, then Material You for music; quiet mode tints for the rest. */
+    private fun modeTintFor(a: LiveActivity): Int {
+        if (a.mode == IslandMode.MUSIC) {
+            val artColor = ArtworkStyle.of(a.artwork)?.primary
+            val iconColor = if (artColor == null) ArtworkStyle.colorOf(a.appIcon) else null
+            return IslandIdentity.readable(IslandIdentity.musicTint(artColor, iconColor, accent))
+        }
+        val identity = IslandIdentity.modeTint(a.mode, a.chronometerCountDown)
+        return if (identity != null) IslandIdentity.readable(identity) else accent
+    }
+
+    private fun identityKey(a: LiveActivity?): String = if (a == null) "" else
+        "${a.mode}|${a.key}|${a.title}|${a.subtitle}|${a.chronometerCountDown}|" +
+            "${System.identityHashCode(a.artwork)}|${System.identityHashCode(a.appIcon)}"
+
+    /**
+     * Runs from show(), never from onDraw. ArtworkStyle caches colours and the wash per bitmap,
+     * so this only does string work except on a real track change.
+     */
+    private fun prepareIdentity(next: LiveActivity?, previous: LiveActivity?) {
+        if (next == null) { tintKey = null; return }
+        val key = identityKey(next)
+        if (key == tintKey) return
+        val newTint = modeTintFor(next)
+        val trackChanged = previous != null && next.mode == IslandMode.MUSIC &&
+            (previous.artwork !== next.artwork || previous.title != next.title || previous.subtitle != next.subtitle)
+        if (tintKey != null && trackChanged && !reduceMotion) {
+            tintFrom = tintNow()
+            tintTo = newTint
+            tintMix.snap(0f)
+            tintMix.target = 1f
+        } else {
+            tintFrom = newTint
+            tintTo = newTint
+            tintMix.snap(1f)
+        }
+        tintKey = key
+    }
+
+    private fun tintNow(): Int =
+        ColorUtils.blendARGB(tintFrom, tintTo, tintMix.value.coerceIn(0f, 1f))
+
+    private fun tintFor(a: LiveActivity?): Int =
+        if (a != null && a.key == activity?.key) tintNow() else a?.let(::modeTintFor) ?: accent
 
     /** Hide (fullscreen media) or bring back the island with a shrink-and-fade. */
     var isConcealed = false
@@ -658,7 +707,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var swapFade = false
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
-        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, stackS, ringFade, barFade,
+        pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, stackS, ringFade, barFade, tintMix,
     )
     // Content trails the shell: out before the shape shrinks, in 150 ms after a 60 ms beat.
     private var contentShownAt = 0L
@@ -666,6 +715,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val washPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val washFadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var washFade: LinearGradient? = null
+    private var washFadeTop = Float.NaN
+    private var washFadeBottom = Float.NaN
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     // System type, at the sizes the status bar and notification shade use: 16 sp medium titles,
     // 14 sp body, 12 sp labels and the 28 sp clock.
@@ -791,6 +845,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             pendingTap?.let { removeCallbacks(it) }; pendingTap = null
         }
         activity = next
+        prepareIdentity(next, previousActivity)
         presentation = p
         // Nothing waits beside a resting or empty island.
         if (next == null && stackCount != 0) {
@@ -1503,7 +1558,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 rect.top = cardTop + band
                 if (stackList != null) {
                     drawStackList(canvas, alpha)
-                } else when (a.mode) {
+                } else {
+                    drawHeaderWash(canvas, a, headerWashHeight(a), alpha)
+                    when (a.mode) {
                     // Secondary elements (progress, buttons) trail the header by a beat.
                     IslandMode.MUSIC -> drawMusicExpanded(canvas, a, alpha, stagger(ea, 0.3f))
                     IslandMode.MESSAGE -> drawMessageExpanded(canvas, a, alpha, stagger(ea, 0.22f))
@@ -1517,6 +1574,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     IslandMode.LIVE, IslandMode.NAVIGATION, IslandMode.HOTSPOT ->
                         drawExtraExpanded(canvas, a, alpha, stagger(ea, 0.22f))
                     else -> drawGenericExpanded(canvas, a, alpha)
+                    }
                 }
                 rect.top = cardTop
             }
@@ -1617,6 +1675,59 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.drawRoundRect(rect, r, r, sheenPaint)
     }
 
+    private fun headerWashHeight(a: LiveActivity): Float = when (a.mode) {
+        IslandMode.MUSIC -> dp(70f)
+        IslandMode.TIMER -> dp(60f)
+        else -> dp(64f)
+    }
+
+    /**
+     * Soft colour wash behind the card header only. Music uses the blurred album art at low
+     * opacity; other activities use their quiet mode tint. The bottom fades to pure black so the
+     * card body stays solid black and text keeps its contrast.
+     */
+    private fun drawHeaderWash(canvas: Canvas, a: LiveActivity, headerH: Float, alpha: Int) {
+        if (alpha <= 2 || headerH <= 1f) return
+        val l = rect.left
+        val r = rect.right
+        val top = rect.top
+        val bottom = top + headerH
+        if (r <= l || bottom <= top) return
+        val tint = tintNow()
+        val style = if (a.mode == IslandMode.MUSIC) ArtworkStyle.of(a.artwork) else null
+        canvas.save()
+        canvas.clipRect(l, top, r, bottom)
+        if (style != null) {
+            val sh = shaders.getOrPut(style.wash) { BitmapShader(style.wash, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            matrix.reset()
+            matrix.setScale((r - l) / style.wash.width.toFloat(), headerH / style.wash.height.toFloat())
+            matrix.postTranslate(l, top)
+            sh.setLocalMatrix(matrix)
+            washPaint.shader = sh
+            washPaint.alpha = (alpha * 0.42f).toInt()
+            canvas.drawRect(l, top, r, bottom, washPaint)
+            washPaint.shader = null
+            fillPaint.color = withAlpha(style.secondary, (alpha * 0.12f).toInt())
+            canvas.drawRect(l, top, r, bottom, fillPaint)
+        } else {
+            fillPaint.color = withAlpha(tint, (alpha * 0.15f).toInt())
+            canvas.drawRect(l, top, r, bottom, fillPaint)
+        }
+        if (washFade == null || washFadeTop != top || washFadeBottom != bottom) {
+            washFade = LinearGradient(
+                0f, top, 0f, bottom,
+                intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.BLACK),
+                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP,
+            )
+            washFadeTop = top
+            washFadeBottom = bottom
+        }
+        washFadePaint.shader = washFade
+        washFadePaint.alpha = alpha
+        canvas.drawRect(l, top, r, bottom, washFadePaint)
+        canvas.restore()
+    }
+
     /**
      * Compact reads like the phone's own status row: one leading glyph, a short label, and one
      * trailing value, on one baseline with status-bar type (13 sp). The camera hole stays clear:
@@ -1636,15 +1747,22 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val gap = dp(6f)
         val baseline = cy + dp(4.6f)
         val leadX = if (mirrored) rect.right - pad - glyph / 2f else rect.left + pad + glyph / 2f
-        // Like Android's now playing chip: the activity's own app icon leads the row. Without one,
-        // the mode draws its system glyph (clock, phone, download) or artwork fallback.
+        // Music leads with the album thumb; the quiet system activities lead with their own
+        // tinted glyph. Other activities keep their app icon, then the mode glyph.
         val appIcon = a.appIcon
-        if (appIcon != null) {
-            drawImage(canvas, appIcon, leadX - glyph / 2f, cy - glyph / 2f, glyph, dp(4.5f), alpha)
-        } else if (a.mode == IslandMode.MUSIC && usesDots(a)) {
-            advanceDots(a)
-            compactDots.drawRecord(canvas, fillPaint, leadX, cy, dp(9f), a.isPlaying, alpha)
-        } else drawCompactGlyph(canvas, a, leadX, cy, glyph, alpha)
+        when {
+            a.mode == IslandMode.MUSIC && a.artwork != null ->
+                drawImage(canvas, a.artwork, leadX - glyph / 2f, cy - glyph / 2f, glyph, dp(4.5f), alpha)
+            IslandIdentity.usesGlyph(a.mode) && a.mode != IslandMode.TIMER ->
+                drawIdentityTile(canvas, a, leadX, cy, glyph, alpha)
+            appIcon != null ->
+                drawImage(canvas, appIcon, leadX - glyph / 2f, cy - glyph / 2f, glyph, dp(4.5f), alpha)
+            a.mode == IslandMode.MUSIC && usesDots(a) -> {
+                advanceDots(a)
+                compactDots.drawRecord(canvas, fillPaint, leadX, cy, dp(9f), a.isPlaying, alpha)
+            }
+            else -> drawCompactGlyph(canvas, a, leadX, cy, glyph, alpha)
+        }
         val value = compactValue(a)
         val wave = value == null && compactWave(a)
         val waveW = if (wave) dp(22f) else 0f
@@ -1658,7 +1776,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             text(canvas, value, vx, baseline, trailW + dp(2f), vp,
                 if (compactBright(a)) Color.WHITE else GREY, alpha)
         } else if (wave) {
-            val wc = accent
+            val wc = tintNow()
             val wcx = if (mirrored) trailEdge + waveW / 2f else trailEdge - waveW / 2f
             drawWave(canvas, wcx - waveW / 2f, cy, waveW, dp(13f), wc, compactWaveActive(a), alpha)
         }
@@ -1696,10 +1814,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun compactValue(a: LiveActivity): String? = when (a.mode) {
-        IslandMode.MUSIC -> {
-            val d = a.durationMs
-            if (d > 0L) formatDuration((d - a.livePositionMs()).coerceAtLeast(0L)) else null
-        }
+        // The music pill shows the artwork-coloured waveform instead of a countdown.
+        IslandMode.MUSIC -> null
         IslandMode.CALL -> a.chronometerText()
         IslandMode.TIMER -> a.chronometerText()
         IslandMode.DOWNLOAD -> a.progress?.let { "${(it * 100f + 0.5f).toInt()}%" }
@@ -1760,12 +1876,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val sweep = 360f * ringFraction(a) * sweepIn
         arcRect.set(g.cx - g.radius, g.cy - g.radius, g.cx + g.radius, g.cy + g.radius)
         val stroke = dp(3f)
+        val ringTint = tintFor(a)
+        // A thin dark backing keeps the coloured arc readable on light wallpapers.
+        cameraRingPaint.strokeWidth = stroke + dp(5f)
+        cameraRingPaint.color = withAlpha(Color.BLACK, (alpha * 0.42f).toInt())
+        if (sweep >= 359.5f) canvas.drawCircle(g.cx, g.cy, g.radius, cameraRingPaint)
+        else canvas.drawArc(arcRect, -90f, sweep, false, cameraRingPaint)
         // A quiet glow under the pure accent line.
         cameraRingPaint.strokeWidth = stroke + dp(4f)
-        cameraRingPaint.color = withAlpha(accent, (alpha * 0.28f).toInt())
+        cameraRingPaint.color = withAlpha(ringTint, (alpha * 0.28f).toInt())
         canvas.drawArc(arcRect, -90f, sweep, false, cameraRingPaint)
         cameraRingPaint.strokeWidth = stroke
-        cameraRingPaint.color = withAlpha(accent, alpha)
+        cameraRingPaint.color = withAlpha(ringTint, alpha)
         if (sweep >= 359.5f) canvas.drawCircle(g.cx, g.cy, g.radius, cameraRingPaint)
         else canvas.drawArc(arcRect, -90f, sweep, false, cameraRingPaint)
         // Stack notch on the lower right of the ring; long press or the notch opens the list.
@@ -1774,7 +1896,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val nx = g.cx + kotlin.math.cos(ang) * (g.radius + dp(2f))
             val ny = g.cy + sin(ang) * (g.radius + dp(2f))
             val dot = dp(8f)
-            fillPaint.color = withAlpha(accent, alpha)
+            fillPaint.color = withAlpha(ringTint, alpha)
             canvas.drawCircle(nx, ny, dot, fillPaint)
             val label = if (stackCount > 9) "9+" else "$stackCount"
             smallPaint.textSize = dp(9f)
@@ -1811,7 +1933,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         gestureCardRect.setEmpty()
         val alpha = (255 * fade * conceal).toInt()
         drawGestureBarCapsule(canvas, shown, alpha)
-        drawGestureHandleCapsule(canvas, alpha)
+        drawGestureHandleCapsule(canvas, shown, alpha)
         val a = activity
         if (a != null && heightS.value > dp(12f)) {
             val press = pressS.value
@@ -1856,39 +1978,48 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val r = b.height() / 2f
         val pulse = gesturePulse()
         val frac = gestureBarFraction(a)
-        // Soft accent glow around the bar, stronger on the pulse.
-        fillPaint.color = withAlpha(accent, (alpha * (0.10f + 0.12f * pulse)).toInt())
+        val tint = tintFor(a)
+        // Soft glow in the activity colour, stronger on the pulse.
+        fillPaint.color = withAlpha(tint, (alpha * (0.10f + 0.12f * pulse)).toInt())
         canvas.drawRoundRect(b.left - dp(10f), b.top - dp(7f), b.right + dp(10f), b.bottom + dp(7f),
             r + dp(7f), r + dp(7f), fillPaint)
-        fillPaint.color = withAlpha(accent, (alpha * (0.16f + 0.16f * pulse)).toInt())
+        fillPaint.color = withAlpha(tint, (alpha * (0.16f + 0.16f * pulse)).toInt())
         canvas.drawRoundRect(b.left - dp(5f), b.top - dp(4f), b.right + dp(5f), b.bottom + dp(4f),
             r + dp(4f), r + dp(4f), fillPaint)
         if (frac != null) {
-            fillPaint.color = withAlpha(accent, (alpha * 0.30f).toInt())
+            fillPaint.color = withAlpha(tint, (alpha * 0.30f).toInt())
             canvas.drawRoundRect(b, r, r, fillPaint)
-            fillPaint.color = withAlpha(accent, alpha)
+            fillPaint.color = withAlpha(tint, alpha)
             val fillW = max(b.height(), b.width() * frac)
             canvas.drawRoundRect(b.left, b.top, b.left + fillW, b.bottom, r, r, fillPaint)
         } else {
-            fillPaint.color = withAlpha(accent, (alpha * pulse).toInt())
+            fillPaint.color = withAlpha(tint, (alpha * pulse).toInt())
             canvas.drawRoundRect(b, r, r, fillPaint)
         }
     }
 
-    private fun drawGestureHandleCapsule(canvas: Canvas, alpha: Int) {
+    /** Small round handle: a tiny album thumb when music is playing, else a colour dot. */
+    private fun drawGestureHandleCapsule(canvas: Canvas, a: LiveActivity?, alpha: Int) {
         val hr = gestureHandleRect
-        val r = hr.height() / 2f
-        fillPaint.color = withAlpha(accent, (alpha * 0.22f).toInt())
-        canvas.drawRoundRect(hr.left - dp(4f), hr.top - dp(4f), hr.right + dp(4f), hr.bottom + dp(4f),
-            r + dp(4f), r + dp(4f), fillPaint)
-        fillPaint.color = withAlpha(accent, alpha)
-        canvas.drawRoundRect(hr, r, r, fillPaint)
-        fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.45f).toInt())
-        canvas.drawRoundRect(hr.left + dp(6f), hr.centerY() - dp(1.5f), hr.right - dp(6f), hr.centerY() + dp(1.5f),
-            dp(1.5f), dp(1.5f), fillPaint)
+        val cx = hr.centerX()
+        val cy = hr.centerY()
+        val r = min(hr.width(), hr.height()) / 2f
+        val tint = tintFor(a)
+        fillPaint.color = withAlpha(tint, (alpha * 0.22f).toInt())
+        canvas.drawCircle(cx, cy, r + dp(4f), fillPaint)
+        fillPaint.color = withAlpha(tint, alpha)
+        canvas.drawCircle(cx, cy, r, fillPaint)
+        val art = if (a?.mode == IslandMode.MUSIC) a.artwork else null
+        if (art != null) {
+            val d = r * 1.45f
+            drawImage(canvas, art, cx - d / 2f, cy - d / 2f, d, d / 2f, alpha)
+        } else {
+            fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.86f).toInt())
+            canvas.drawCircle(cx, cy, r * 0.30f, fillPaint)
+        }
         if (stackCount > 0) {
             val b = gestureBadgeRect
-            fillPaint.color = withAlpha(accent, alpha)
+            fillPaint.color = withAlpha(tint, alpha)
             canvas.drawCircle(b.centerX(), b.centerY(), b.width() / 2f, fillPaint)
             val label = if (stackCount > 9) "9+" else "$stackCount"
             smallPaint.textSize = dp(9f)
@@ -1941,14 +2072,20 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             drawStackList(canvas, alpha)
             return
         }
+        drawHeaderWash(canvas, a, dp(78f), alpha)
         val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
         val top = rect.top
         val icon = dp(40f)
-        val img = if (a.mode == IslandMode.MUSIC) a.artwork ?: a.appIcon else a.artwork ?: a.appIcon
-        if (img != null) drawImage(canvas, img, l, top + dp(16f), icon, dp(10f), alpha)
-        else drawCompactGlyph(canvas, a, l + icon / 2f, top + dp(16f) + icon / 2f, dp(24f), alpha)
+        val img = a.artwork ?: a.appIcon
+        when {
+            a.mode == IslandMode.MUSIC -> drawArtwork(canvas, a, l, top + dp(16f), icon, dp(10f), alpha)
+            IslandIdentity.usesGlyph(a.mode) ->
+                drawIdentityTile(canvas, a, l + icon / 2f, top + dp(16f) + icon / 2f, icon, alpha)
+            img != null -> drawImage(canvas, img, l, top + dp(16f), icon, dp(10f), alpha)
+            else -> drawCompactGlyph(canvas, a, l + icon / 2f, top + dp(16f) + icon / 2f, dp(24f), alpha)
+        }
         val tx = l + icon + dp(12f)
         val value = gestureValue(a)
         val valueW = if (value != null) dp(64f) else 0f
@@ -1970,7 +2107,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             drawTransport(canvas, cx - dp(64f), cy, IslandBus.MEDIA_PREVIOUS, tr, late) {
                 drawSkip(canvas, cx - dp(64f), cy, false, it)
             }
-            drawTransport(canvas, cx, cy, IslandBus.MEDIA_TOGGLE, dp(52f), late) {
+            drawTransport(canvas, cx, cy, IslandBus.MEDIA_TOGGLE, dp(48f), late) {
                 drawPlayPause(canvas, cx, cy, a.isPlaying, it)
             }
             drawTransport(canvas, cx + dp(64f), cy, IslandBus.MEDIA_NEXT, tr, late) {
@@ -2119,8 +2256,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
             IslandMode.RECORDING -> drawRecordDot(canvas, cx, cy, s * 0.28f, alpha)
             IslandMode.MUSIC -> {
-                val img = a.appIcon
-                if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, dp(4.5f), alpha)
+                val img = a.artwork ?: a.appIcon
+                if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, if (a.artwork != null) dp(6f) else dp(4.5f), alpha)
                 else drawArtwork(canvas, a, cx - s / 2, cy - s / 2, s, dp(6f), alpha)
             }
             IslandMode.CALL -> {
@@ -2133,7 +2270,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (img != null) drawImage(canvas, img, cx - s / 2, cy - s / 2, s, dp(4.5f), alpha)
                 else drawClockGlyph(canvas, cx, cy, s * 0.84f, alpha)
             }
-            IslandMode.CHARGING -> drawBolt(canvas, cx, cy, s * 0.64f, withAlpha(accentSoft, alpha))
+            IslandMode.CHARGING -> drawBolt(canvas, cx, cy, s * 0.64f, withAlpha(tintNow(), alpha))
             IslandMode.NAVIGATION -> drawTurnArrow(canvas, cx, cy, s * 0.72f, withAlpha(Color.WHITE, alpha))
             IslandMode.FACE_ID, IslandMode.FACE_FAIL, IslandMode.AIRPODS, IslandMode.WATCH,
             IslandMode.AIRDROP, IslandMode.RECORDING, IslandMode.HOTSPOT, IslandMode.CONNECT,
@@ -2156,9 +2293,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val glyphPath = Path()
 
     /** System clock glyph for the timer: same stroke weight as the status bar icons. */
-    private fun drawClockGlyph(canvas: Canvas, cx: Float, cy: Float, s: Float, alpha: Int) {
+    private fun drawClockGlyph(
+        canvas: Canvas, cx: Float, cy: Float, s: Float, alpha: Int, color: Int = Color.WHITE,
+    ) {
         val r = s / 2f
-        glyphStroke.color = withAlpha(Color.WHITE, alpha)
+        glyphStroke.color = withAlpha(color, alpha)
         glyphStroke.strokeWidth = max(dp(1.8f), s * 0.11f)
         canvas.drawCircle(cx, cy, r, glyphStroke)
         canvas.drawLine(cx, cy, cx, cy - r * 0.55f, glyphStroke)
@@ -2182,9 +2321,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     /** One-glyph system pings: Face ID, AirPods, AirDrop, recording, hotspot, connect, silent, unlock. */
-    private fun drawScenarioGlyph(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, s: Float, alpha: Int) {
+    private fun drawScenarioGlyph(
+        canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, s: Float, alpha: Int,
+        color: Int = Color.WHITE,
+    ) {
         val r = s / 2f
-        val white = withAlpha(Color.WHITE, alpha)
+        val white = withAlpha(color, alpha)
         val red = withAlpha(0xFFFF453A.toInt(), alpha)
         fillPaint.color = white
         fillPaint.alpha = 255
@@ -2379,7 +2521,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.22f).toInt())
         canvas.drawRoundRect(left, cy - rr, right, cy + rr, rr, rr, fillPaint)
         val fill = (right - left) * a.level.coerceIn(0f, 1f)
-        fillPaint.color = withAlpha(accent, alpha)
+        fillPaint.color = withAlpha(tintNow(), alpha)
         canvas.drawRoundRect(left, cy - rr, left + max(fill, h), cy + rr, rr, rr, fillPaint)
         fillPaint.color = Color.WHITE
     }
@@ -2490,8 +2632,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 text(canvas, a.subtitle.ifBlank { "Sleep" }, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
             }
             IslandMode.HOTSPOT -> {
-                drawHeaderRow(canvas, a, a.title.ifBlank { "Hotspot" }, a.subtitle.ifBlank { "On" }, alpha, late, icon = false)
-                drawScenarioGlyph(canvas, a, l + dp(18f), top + dp(36f), dp(22f), alpha)
+                drawHeaderRow(canvas, a, a.title.ifBlank { "Hotspot" }, a.subtitle.ifBlank { "On" }, alpha, late)
                 text(canvas, a.appLabel.ifBlank { "Tethering" }, l, top + dp(80f), rr - l, bodyPaint, GREY, alpha)
                 if (actions.isNotEmpty()) drawActions(canvas, a, l, actionY, rr, late)
             }
@@ -2531,18 +2672,40 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.drawRoundRect(left, y - h / 2, right, y + h / 2, h / 2, h / 2, fillPaint)
         val f = fraction.coerceIn(0f, 1f)
         if (f <= 0f) return
-        fillPaint.color = withAlpha(accent, alpha)
+        fillPaint.color = withAlpha(tintNow(), alpha)
         canvas.drawRoundRect(left, y - h / 2, left + (right - left) * f, y + h / 2, h / 2, h / 2, fillPaint)
     }
 
     /** A small accent tile with a simple symbol, shared by the system cards. */
+    /** Small tinted tile with the activity's own quiet glyph, shared by the pill and cards. */
+    private fun drawIdentityTile(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, diameter: Float, alpha: Int) {
+        val tint = withAlpha(tintNow(), alpha)
+        fillPaint.color = withAlpha(tintNow(), alpha * 42 / 255)
+        canvas.drawCircle(cx, cy, diameter / 2f, fillPaint)
+        val g = diameter * 0.58f
+        when (a.mode) {
+            IslandMode.TIMER -> drawClockGlyph(canvas, cx, cy, g, alpha, tint)
+            IslandMode.DOWNLOAD -> drawDownloadGlyph(canvas, cx, cy, g, tint)
+            IslandMode.CHARGING -> drawBolt(canvas, cx, cy, g, tint)
+            IslandMode.HOTSPOT, IslandMode.RECORDING -> drawScenarioGlyph(canvas, a, cx, cy, g, alpha, tintNow())
+            else -> drawCompactGlyph(canvas, a, cx, cy, g, alpha)
+        }
+        fillPaint.color = Color.WHITE
+    }
+
     private fun drawModeIcon(canvas: Canvas, a: LiveActivity, cx: Float, cy: Float, size: Float, alpha: Int) {
-        fillPaint.color = withAlpha(a.accent, alpha * 32 / 255)
+        val tint = tintNow()
+        fillPaint.color = withAlpha(tint, alpha * 32 / 255)
         canvas.drawCircle(cx, cy, size * 0.95f, fillPaint)
-        val color = withAlpha(a.accent, alpha)
+        val color = withAlpha(tint, alpha)
         fillPaint.color = color
         val s = size * 0.5f
         when (a.mode) {
+            IslandMode.HOTSPOT, IslandMode.RECORDING -> drawScenarioGlyph(canvas, a, cx, cy, size * 0.74f, alpha, tint)
+            IslandMode.TIMER, IslandMode.CHARGING -> {
+                if (a.mode == IslandMode.TIMER) drawClockGlyph(canvas, cx, cy, size * 0.86f, alpha, color)
+                else drawBolt(canvas, cx, cy, size * 0.8f, color)
+            }
             IslandMode.TORCH -> drawBolt(canvas, cx, cy, size, color)
             IslandMode.DOWNLOAD -> {
                 iconPath.reset()
@@ -2655,7 +2818,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 val acy = t + art / 2f
                 fillPaint.style = Paint.Style.FILL
                 cardDots.drawRing(canvas, fillPaint, acx, acy, art / 2f - dp(1.5f), dp(2.4f), dp(1f),
-                    3, waveColor, a.isPlaying, alpha)
+                    3, tintNow(), a.isPlaying, alpha)
                 cardDots.drawRecord(canvas, fillPaint, acx, acy, art / 2f - dp(4f), a.isPlaying, alpha)
             } else drawArtwork(canvas, a, l, t, art, dp(14f), alpha)
         }
@@ -2685,9 +2848,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         val thick = if (seeking) dp(6f) else dp(3f)
         val fraction = if (a.durationMs > 0L) (pos.toFloat() / a.durationMs).coerceIn(0f, 1f) else 0f
-        fillPaint.color = withAlpha(waveColor, late * 50 / 255)
+        val artTint = tintNow()
+        fillPaint.color = withAlpha(artTint, late * 50 / 255)
         canvas.drawRoundRect(barLeft, barY - thick / 2, barRight, barY + thick / 2, thick / 2, thick / 2, fillPaint)
-        fillPaint.color = withAlpha(waveColor, late)
+        fillPaint.color = withAlpha(artTint, late)
         if (fraction > 0f) canvas.drawRoundRect(
             barLeft, barY - thick / 2, barLeft + (barRight - barLeft) * fraction, barY + thick / 2,
             thick / 2, thick / 2, fillPaint
@@ -2698,7 +2862,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (!narrow) drawTransport(canvas, cx - dp(72f), cy, IslandBus.MEDIA_PREVIOUS, dp(48f), late) {
             drawSkip(canvas, cx - dp(72f), cy, false, it)
         }
-        drawTransport(canvas, cx, cy, IslandBus.MEDIA_TOGGLE, dp(52f), late) {
+        drawTransport(canvas, cx, cy, IslandBus.MEDIA_TOGGLE, dp(48f), late) {
             drawPlayPause(canvas, cx, cy, a.isPlaying, it)
         }
         if (!narrow) drawTransport(canvas, cx + dp(72f), cy, IslandBus.MEDIA_NEXT, dp(48f), late) {
@@ -2744,7 +2908,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val level = 0.3f + 0.7f * abs(sin(phase * Math.PI.toFloat()))
             val bh = h * level
             val x = cx - total / 2f + i * (bw + gap)
-            fillPaint.color = withAlpha(accent, alpha)
+            fillPaint.color = withAlpha(tintNow(), alpha)
             canvas.drawRoundRect(x, cy - bh / 2, x + bw, cy + bh / 2, bw / 2, bw / 2, fillPaint)
         }
     }
@@ -2772,9 +2936,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val l = rect.left + pad
         val t = rect.top
         val rr = rect.right - pad
-        // Header row: red dot, title, app label as status.
-        drawRecordDot(canvas, l + dp(7f), t + dp(36f), dp(6.5f), alpha)
-        text(canvas, "Recording", l + dp(22f), t + dp(41f), rr - l - dp(110f), titlePaint, Color.WHITE, alpha)
+        // Header row: tinted recording tile, title, app label as status.
+        val tint = tintNow()
+        fillPaint.color = withAlpha(tint, alpha * 32 / 255)
+        canvas.drawCircle(l + dp(18f), t + dp(36f), dp(19f), fillPaint)
+        drawRecordDot(canvas, l + dp(18f), t + dp(36f), dp(6.5f), alpha)
+        text(canvas, "Recording", l + dp(46f), t + dp(41f), rr - l - dp(110f), titlePaint, Color.WHITE, alpha)
         text(canvas, a.appLabel.ifBlank { "Screen" }, rr, t + dp(40f), dp(100f), smallPaint, GREY, alpha, alignRight = true)
         text(canvas, a.chronometerText() ?: "0:00", l, t + dp(90f), dp(160f), bigPaint, Color.WHITE, alpha)
         drawStopButton(canvas, alpha)
@@ -2899,9 +3066,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val pct = (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull() ?: 50)
             .coerceIn(0, 100)
         // Header row: bolt tile, title, percent.
-        fillPaint.color = withAlpha(AppStyle.GREEN, alpha * 32 / 255)
+        val tint = tintNow()
+        fillPaint.color = withAlpha(tint, alpha * 32 / 255)
         canvas.drawCircle(l + dp(18f), t + dp(36f), dp(19f), fillPaint)
-        drawBolt(canvas, l + dp(18f), t + dp(36f), dp(18f), withAlpha(AppStyle.GREEN, alpha))
+        drawBolt(canvas, l + dp(18f), t + dp(36f), dp(18f), withAlpha(tint, alpha))
         text(canvas, "Charging", l + dp(46f), t + dp(41f), rr - l - dp(110f), titlePaint, Color.WHITE, alpha)
         text(canvas, "$pct%", rr, t + dp(41f), dp(70f), titlePaint, Color.WHITE, alpha, alignRight = true)
         // Body row: the battery on the right, time to full on the left.
@@ -2911,7 +3079,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val by = t + dp(62f)
         fillPaint.color = withAlpha(Color.WHITE, alpha * 55 / 255)
         canvas.drawRoundRect(bl, by, rr, by + bh, dp(5f), dp(5f), fillPaint)
-        fillPaint.color = withAlpha(AppStyle.GREEN, alpha)
+        fillPaint.color = withAlpha(tint, alpha)
         val inset = dp(2f)
         val fill = (bw - inset * 2) * pct / 100f
         if (fill > 0f) canvas.drawRoundRect(
@@ -2937,9 +3105,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         // Header row: clock tile, title, state.
         val hx = l + dp(18f)
         val hy = rect.top + dp(36f)
-        fillPaint.color = withAlpha(a.accent, alpha * 32 / 255)
+        val tint = tintNow()
+        fillPaint.color = withAlpha(tint, alpha * 32 / 255)
         canvas.drawCircle(hx, hy, dp(19f), fillPaint)
-        ringPaint.color = withAlpha(a.accent, alpha)
+        ringPaint.color = withAlpha(tint, alpha)
         ringPaint.strokeWidth = dp(2f)
         canvas.drawCircle(hx, hy, dp(8f), ringPaint)
         canvas.drawLine(hx, hy, hx, hy - dp(5f), ringPaint)
@@ -2970,12 +3139,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val iconSize = dp(18f)
         val iconX = if (mirrored) rect.right - compactPad - iconSize / 2f else rect.left + compactPad + iconSize / 2f
         val iconAlpha = (alpha * (1f - m)).toInt()
-        if (iconAlpha > 2) {
-            val img = a.appIcon
-            if (img != null) {
-                drawImage(canvas, img, iconX - iconSize / 2f, rect.centerY() - iconSize / 2f, iconSize, dp(4.5f), iconAlpha)
-            } else drawClockGlyph(canvas, iconX, rect.centerY(), iconSize * 0.84f, iconAlpha)
-        }
+        if (iconAlpha > 2) drawIdentityTile(canvas, a, iconX, rect.centerY(), iconSize, iconAlpha)
         val lead = if (mirrored) rect.right - compactPad - dp(56f) else rect.left + compactPad + dp(56f)
         val trail = if (mirrored) rect.left + compactPad + dp(8.5f) else rect.right - compactPad - dp(8.5f)
         val ringX = lerp(
@@ -3003,10 +3167,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawRing(canvas: Canvas, cx: Float, cy: Float, r: Float, stroke: Float, fraction: Float, alpha: Int) {
         ringPaint.strokeWidth = stroke
         arcRect.set(cx - r, cy - r, cx + r, cy + r)
-        ringPaint.color = withAlpha(accent, alpha * 70 / 255)
+        ringPaint.color = withAlpha(tintNow(), alpha * 70 / 255)
         canvas.drawOval(arcRect, ringPaint)
         if (fraction > 0.001f) {
-            ringPaint.color = withAlpha(accent, alpha)
+            ringPaint.color = withAlpha(tintNow(), alpha)
             canvas.drawArc(arcRect, -90f, 360f * fraction, false, ringPaint)
         }
     }
@@ -3057,12 +3221,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val w = p.measureText(s)
             val old = if (sameShape) prev[i] else ch
             if (old != ch && e < 1f) {
-                p.color = withAlpha(accent, (alpha * (1f - e)).toInt())
+                p.color = withAlpha(tintNow(), (alpha * (1f - e)).toInt())
                 canvas.drawText(old.toString(), x, baseline + dir * e * shift, p)
-                p.color = withAlpha(accent, (alpha * e).toInt())
+                p.color = withAlpha(tintNow(), (alpha * e).toInt())
                 canvas.drawText(s, x, baseline - dir * (1f - e) * shift, p)
             } else {
-                p.color = withAlpha(accent, alpha)
+                p.color = withAlpha(tintNow(), alpha)
                 canvas.drawText(s, x, baseline, p)
             }
             x += w
@@ -3160,21 +3324,26 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawArtwork(canvas: Canvas, a: LiveActivity, l: Float, t: Float, size: Float, radius: Float, alpha: Int) {
         val art = a.artwork
         if (art != null) { drawImage(canvas, art, l, t, size, radius, alpha); return }
-        val key = l * 3.1f + t * 7.7f + size * 1.3f
-        var shader = artShader
-        if (shader == null || key != artShaderKey) {
-            shader = LinearGradient(
-                l, t, l + size, t + size, Color.WHITE,
-                ColorUtils.blendARGB(Color.WHITE, Color.BLACK, 0.6f), Shader.TileMode.CLAMP,
-            )
-            artShader = shader
-            artShaderKey = key
-        }
-        fillPaint.shader = shader
-        fillPaint.alpha = alpha
+        // No cover: keep the app icon, then a tinted tile with a music note. Never an empty box.
+        val tint = tintNow()
+        fillPaint.color = withAlpha(tint, alpha * 54 / 255)
         canvas.drawRoundRect(l, t, l + size, t + size, radius, radius, fillPaint)
-        fillPaint.shader = null
-        a.appIcon?.let { drawImage(canvas, it, l + size * 0.22f, t + size * 0.22f, size * 0.56f, size * 0.16f, alpha) }
+        val icon = a.appIcon
+        if (icon != null) {
+            val inset = size * 0.14f
+            drawImage(canvas, icon, l + inset, t + inset, size - inset * 2f, radius * 0.8f, alpha)
+            return
+        }
+        val cx = l + size / 2f
+        val cy = t + size / 2f
+        fillPaint.color = withAlpha(tint, alpha)
+        canvas.drawCircle(cx - size * 0.15f, cy + size * 0.20f, size * 0.10f, fillPaint)
+        canvas.drawCircle(cx + size * 0.15f, cy + size * 0.13f, size * 0.10f, fillPaint)
+        glyphStroke.color = withAlpha(tint, alpha)
+        glyphStroke.strokeWidth = max(dp(1.4f), size * 0.07f)
+        canvas.drawLine(cx + size * 0.02f, cy + size * 0.16f, cx + size * 0.02f, cy - size * 0.20f, glyphStroke)
+        canvas.drawLine(cx + size * 0.26f, cy + size * 0.08f, cx + size * 0.26f, cy - size * 0.26f, glyphStroke)
+        canvas.drawLine(cx + size * 0.02f, cy - size * 0.20f, cx + size * 0.26f, cy - size * 0.26f, glyphStroke)
     }
 
     /** Sender / caller photo with the app's icon as a badge, like iOS communication notifications. */
@@ -4063,6 +4232,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      * the real draw cost of expand, collapse and swap at a fixed cadence.
      */
     @androidx.annotation.VisibleForTesting
+    internal fun activeTintForTest(): Int = tintNow()
+
+    @androidx.annotation.VisibleForTesting
+    internal fun tintProgressForTest(): Float = tintMix.value
+
+    @androidx.annotation.VisibleForTesting
     internal fun advanceForTest(dtSeconds: Float) {
         for (s in springs) s.step(dtSeconds)
         settled = springs.all { it.isAtRest }
@@ -4124,8 +4299,8 @@ internal object IslandGestureBar {
     const val BAR_WIDTH_MAX_DP = 128f
     const val BAR_HEIGHT_DP = 7f
     const val BOTTOM_GAP_DP = 5f
-    const val HANDLE_WIDTH_DP = 40f
-    const val HANDLE_HEIGHT_DP = 10f
+    const val HANDLE_WIDTH_DP = 20f
+    const val HANDLE_HEIGHT_DP = 20f
     const val HANDLE_GAP_DP = 40f
     /** Height kept clear of the bottom edge for the home/recents gesture zone. */
     const val GESTURE_ZONE_CLEAR_DP = 48f

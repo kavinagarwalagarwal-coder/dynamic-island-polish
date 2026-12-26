@@ -614,4 +614,62 @@ class IslandInteractionTest {
         assertNull(v.activity)
         instrumentation.runOnMainSync { v.setStackList(null); assertEquals(0, v.stackCount) }
     }
+
+    private fun cover(primary: Int, accent: Int): Bitmap {
+        val b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(Color.rgb(22, 18, 40))
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = primary
+        c.drawRect(0f, 0f, 96f, 66f, p)
+        p.color = accent
+        c.drawCircle(68f, 30f, 25f, p)
+        p.color = Color.rgb(70, 210, 220)
+        c.drawRect(0f, 80f, 96f, 96f, p)
+        return b
+    }
+
+    @Test fun musicArtworkColoursBarHandleRingAndCrossfadesOnTrackChange() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val art1 = cover(Color.rgb(238, 72, 128), Color.rgb(255, 172, 64))
+        val art2 = cover(Color.rgb(40, 112, 238), Color.rgb(80, 218, 172))
+        val style1 = ArtworkStyle.of(art1)!!
+        val style2 = ArtworkStyle.of(art2)!!
+        assertSame("Artwork colours must be cached per bitmap", style1, ArtworkStyle.of(art1))
+        assertEquals("Wash thumb is built once", 12, style1.wash.width)
+        val music1 = live("m", IslandMode.MUSIC, "Track One", duration = 240_000L).copy(artwork = art1)
+        val music2 = live("m", IslandMode.MUSIC, "Track Two", duration = 180_000L).copy(artwork = art2)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+            v.show(music1, Presentation.COMPACT)
+        }
+        settle(v); draw(v)
+        assertEquals("Album art colour drives the live bar", style1.primary, v.activeTintForTest())
+        val handleHit = IslandView::class.java.getDeclaredField("gestureHandleHit").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("Round handle must keep its 48 dp hit box clear of the gesture zone",
+            handleHit.bottom <= v.height - 48f * density + 0.5f)
+        // Same notification key, new track: the colour cross-fades instead of cutting.
+        instrumentation.runOnMainSync { v.show(music2, Presentation.COMPACT) }
+        var mid = 0f
+        instrumentation.runOnMainSync {
+            v.advanceForTest(1f / 60f)
+            mid = v.tintProgressForTest()
+        }
+        assertTrue("Track change must cross-fade the colour, progress=$mid", mid > 0f && mid < 1f)
+        settle(v)
+        assertEquals(style2.primary, v.activeTintForTest())
+        // No artwork: the next fallback is used, never an empty value.
+        val noArt = live("m2", IslandMode.MUSIC, "No Cover", duration = 120_000L)
+        instrumentation.runOnMainSync { v.show(noArt, Presentation.COMPACT) }
+        settle(v)
+        assertTrue("Music without art still has a colour", v.activeTintForTest() != 0)
+        // A quiet system activity has its own fixed tint.
+        val timer = live("t", IslandMode.TIMER, "Tea")
+        instrumentation.runOnMainSync { v.show(timer, Presentation.COMPACT) }
+        settle(v)
+        assertEquals(IslandIdentity.readable(IslandIdentity.TIMER), v.activeTintForTest())
+    }
 }

@@ -38,9 +38,13 @@ class IslandNotificationListener : NotificationListenerService() {
     private var mediaNotification: StatusBarNotification? = null
     private var controller: MediaController? = null
 
-    private var artKey: String? = null
     private var artBitmap: Bitmap? = null
     private var artAccent: Int? = null
+    private var artCheckedKey: String? = null
+    // One 96 px thumb per track; a later position/playback update reuses it without decoding.
+    private val artCache = object : LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 8
+    }
 
     private val publishMedia = Runnable { publishCurrentMedia() }
 
@@ -232,12 +236,22 @@ class IslandNotificationListener : NotificationListenerService() {
         val state = controller?.playbackState
         val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0L } ?: 0L
 
-        // Artwork + its colour only change with the track, so cache them.
-        val key = "$title|$artist"
-        if (key != artKey || artBitmap == null) {
-            artKey = key
-            artBitmap = mediaArtwork(metadata, n)
-            artAccent = artBitmap?.let(AppStyle::fromBitmap)
+        // Artwork only changes with the track. Decode it once, downscale to a 96 px thumb and
+        // keep it per track; the colour sits beside it so neither runs on a normal update.
+        val artUri = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ART_URI).orEmpty()
+        val hasArt = metadata?.containsKey(MediaMetadata.METADATA_KEY_ALBUM_ART) == true ||
+            metadata?.containsKey(MediaMetadata.METADATA_KEY_ART) == true ||
+            metadata?.containsKey(MediaMetadata.METADATA_KEY_DISPLAY_ICON) == true ||
+            artUri.isNotEmpty() || n.getLargeIcon() != null
+        val key = "$title|$artist|$artUri|$hasArt"
+        if (key != artCheckedKey) {
+            artCheckedKey = key
+            val cached = artCache[key]
+            artBitmap = if (cached != null && !cached.isRecycled) cached else {
+                mediaArtwork(metadata, n)?.also { thumb -> if (!thumb.isRecycled) artCache[key] = thumb }
+            }
+            artAccent = artBitmap?.let { ArtworkStyle.of(it)?.primary } ?: artBitmap?.let(AppStyle::fromBitmap)
         }
 
         ensureOverlayRunning()
@@ -288,10 +302,19 @@ class IslandNotificationListener : NotificationListenerService() {
             ?: artworkFromUri(metadata)
             ?: largeIcon(n)
             ?: return null
-        return runCatching {
-            val soft = if (raw.config == Bitmap.Config.HARDWARE) raw.copy(Bitmap.Config.ARGB_8888, false) else raw
-            if (soft.width > 320 || soft.height > 320) Bitmap.createScaledBitmap(soft, 320, 320, true) else soft
-        }.getOrNull()
+        return runCatching { thumb(raw) }.getOrNull()
+    }
+
+    /** Square centre crop, then one downscale to the 96 px thumb the island draws. */
+    private fun thumb(raw: Bitmap, px: Int = 96): Bitmap {
+        val soft = if (raw.config == Bitmap.Config.HARDWARE) raw.copy(Bitmap.Config.ARGB_8888, false) else raw
+        if (soft.width <= px && soft.height <= px) return soft
+        val side = minOf(soft.width, soft.height)
+        val crop = if (soft.width == side && soft.height == side) soft
+        else Bitmap.createBitmap(soft, (soft.width - side) / 2, (soft.height - side) / 2, side, side)
+        val out = Bitmap.createScaledBitmap(crop, px, px, true)
+        if (crop !== soft && crop !== raw && !crop.isRecycled) crop.recycle()
+        return out
     }
 
     private fun artworkFromUri(metadata: MediaMetadata?): Bitmap? {
@@ -303,7 +326,7 @@ class IslandNotificationListener : NotificationListenerService() {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 400) sample *= 2
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 192) sample *= 2
             val options = BitmapFactory.Options().apply { inSampleSize = sample }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         }.getOrNull()
