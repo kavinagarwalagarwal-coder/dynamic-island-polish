@@ -434,8 +434,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val hh = dp(IslandGestureBar.HANDLE_HEIGHT_DP)
         val hBottom = gestureBarRect.top - dp(IslandGestureBar.HANDLE_GAP_DP)
         gestureHandleRect.set(cx - hw / 2f, hBottom - hh, cx + hw / 2f, hBottom)
-        val hc = dp(24f)
-        val hitY = min(gestureHandleRect.centerY(), gestureBarRect.top - dp(8f) - hc)
+        val hc = dp(IslandGestureBar.HANDLE_TOUCH_DP / 2f)
+        // Keep the whole 48 dp touch box above the bottom home/recents gesture zone.
+        val hitY = min(gestureHandleRect.centerY(), viewH - dp(IslandGestureBar.GESTURE_ZONE_CLEAR_DP) - hc)
         gestureHandleHit.set(
             gestureHandleRect.centerX() - hc, hitY - hc,
             gestureHandleRect.centerX() + hc, hitY + hc,
@@ -444,8 +445,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val bx = gestureHandleRect.right + dp(10f)
         val by = gestureHandleRect.centerY()
         gestureBadgeRect.set(bx - br, by - br, bx + br, by + br)
-        val bhr = dp(24f)
-        val badgeHitY = min(by, gestureBarRect.top - dp(8f) - bhr)
+        val bhr = dp(IslandGestureBar.HANDLE_TOUCH_DP / 2f)
+        val badgeHitY = min(by, viewH - dp(IslandGestureBar.GESTURE_ZONE_CLEAR_DP) - bhr)
         gestureBadgeHit.set(bx - bhr, badgeHitY - bhr, bx + bhr, badgeHitY + bhr)
         if (stackCount == 0) gestureBadgeHit.setEmpty()
     }
@@ -889,7 +890,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Screen went off: collapse into an invisible dot so the next wake can grow out of it. */
     fun hideForIntro() {
-        if (gestureBarActive()) {
+        if (!IslandGestureBar.introAllowed(gestureBarActive())) {
             finishTouch()
             removeCallbacks(introWiden)
             introHoldUntil = 0L
@@ -922,7 +923,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      *     and a sheen sweeps across.
      */
     fun playIntro() {
-        if (gestureBarActive()) {
+        if (!IslandGestureBar.introAllowed(gestureBarActive())) {
             introS.snap(1f)
             introHoldUntil = 0L
             show(activity, presentation)
@@ -945,6 +946,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     private fun widenIntro() {
+        if (!IslandGestureBar.introAllowed(gestureBarActive())) {
+            introHoldUntil = 0L
+            return
+        }
         introHoldUntil = 0L
         val spec = specFor(presentation, activity)
         widthS.stiffness = 150f; widthS.dampingRatio = 0.6f
@@ -4103,6 +4108,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 internal object IslandGestureBar {
     enum class Swipe { NONE, EXPAND, COLLAPSE, CYCLE }
 
+    /** The wake intro belongs to the top pill; the bottom gesture bar only fades with activity. */
+    fun introAllowed(gestureBarActive: Boolean): Boolean = !gestureBarActive
+
     /** Dominant-axis swipes never dismiss a live activity. Distances are logical dp. */
     fun swipe(dx: Float, dy: Float, canCycle: Boolean): Swipe = when {
         !dx.isFinite() || !dy.isFinite() -> Swipe.NONE
@@ -4118,7 +4126,10 @@ internal object IslandGestureBar {
     const val BOTTOM_GAP_DP = 5f
     const val HANDLE_WIDTH_DP = 40f
     const val HANDLE_HEIGHT_DP = 10f
-    const val HANDLE_GAP_DP = 24f
+    const val HANDLE_GAP_DP = 40f
+    /** Height kept clear of the bottom edge for the home/recents gesture zone. */
+    const val GESTURE_ZONE_CLEAR_DP = 48f
+    const val HANDLE_TOUCH_DP = 48f
     const val CARD_GAP_DP = 10f
     const val WINDOW_PAD_DP = 24f
     const val CARD_WIDTH_MAX_DP = 320f
@@ -4136,11 +4147,12 @@ internal object IslandGestureBar {
         density: Float,
     ): Boolean {
         if (settingsMode == 2 || resourceMode == 2) return true
+        if (settingsMode == 0 || resourceMode == 0) return false
         if (measuredInsetPx > BUTTON_NAV_DP * density) return false
         if (measuredInsetPx > 0f) return true
         // No measurement at all: the hint is off or the window consumed the inset. Trust the
         // chosen style unless the system explicitly says button navigation is on.
-        return settingsMode < 0 && resourceMode < 0
+        return true
     }
 
     /** Bar width in view pixels: 108-128 dp, about a third of the screen, kept inside the window. */

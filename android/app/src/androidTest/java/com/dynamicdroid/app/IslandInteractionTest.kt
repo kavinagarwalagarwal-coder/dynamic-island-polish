@@ -106,6 +106,9 @@ class IslandInteractionTest {
 
     private fun bounds(v: IslandView) = RectF().also(v::islandBounds)
 
+    private fun handleRectFor(v: IslandView) =
+        IslandView::class.java.getDeclaredField("gestureHandleRect").apply { isAccessible = true }.get(v) as RectF
+
     @Test fun tapPillExpandsThenHeaderTapCollapses() {
         val rec = Recorder()
         val v = create(rec)
@@ -298,6 +301,8 @@ class IslandInteractionTest {
         val handle = IslandView::class.java.getDeclaredField("gestureHandleHit").apply { isAccessible = true }.get(v) as RectF
         val bar = IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }.get(v) as RectF
         assertTrue("Handle must offer a 48 dp hit area", handle.width() >= 48f * density - 1f && handle.height() >= 48f * density - 1f)
+        assertTrue("Handle touch box must clear the bottom gesture zone", handle.bottom <= v.height - 48f * density + 0.5f)
+        assertTrue("Handle stays tappable inside its touch box", handle.contains(handleRectFor(v).centerX(), handleRectFor(v).centerY()))
         assertTrue("Bar must sit at the bottom inset", bar.bottom > v.height - inset - 1f && bar.bottom <= v.height)
         val frac = v.gestureBarFractionForTest(music)
         assertNotNull("Music shows progress on the bar", frac)
@@ -377,8 +382,13 @@ class IslandInteractionTest {
         settle(v); draw(v)
         val fade = IslandView::class.java.getDeclaredField("barFade").apply { isAccessible = true }.get(v) as Spring
         val beforeWake = fade.value
-        instrumentation.runOnMainSync { v.hideForIntro(); v.playIntro() }
+        instrumentation.runOnMainSync {
+            v.hideForIntro(); v.playIntro()
+            IslandView::class.java.getDeclaredMethod("widenIntro").apply { isAccessible = true }.invoke(v)
+        }
         assertEquals("Wake preserves bar visibility", beforeWake, fade.value, 0.001f)
+        val introS = IslandView::class.java.getDeclaredField("introS").apply { isAccessible = true }.get(v) as Spring
+        assertEquals("Gesture bar skips the wake intro", 1f, introS.value, 0.001f)
 
         // Long press on the handle opens the stack list too.
         rec.events.clear()
@@ -537,6 +547,8 @@ class IslandInteractionTest {
         assertEquals("Resize keeps distance from bottom", gap, v.height - card.bottom, 0.01f)
         assertEquals("Relayout does not snap shape springs", height, card.height(), 0.01f)
         assertEquals("Inset changes do not restart fade", before, fade.value, 0.001f)
+        assertEquals("Nav inset changes keep the detected style", true,
+            IslandView::class.java.getDeclaredField("gestureNavDetected").apply { isAccessible = true }.get(v) as Boolean?)
         assertEquals(music.key, v.activity?.key)
         assertEquals(Presentation.EXPANDED, v.presentation)
         assertFalse(rec.events.any { it.startsWith("dismiss:") })

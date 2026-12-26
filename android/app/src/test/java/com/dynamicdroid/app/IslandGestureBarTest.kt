@@ -28,6 +28,46 @@ class IslandGestureBarTest {
         assertEquals(IslandGestureBar.Swipe.NONE, IslandGestureBar.swipe(Float.NaN, -60f, true))
     }
 
+    @Test fun introIsSkippedInGestureBarMode() {
+        assertFalse("Gesture bar must not play the wake intro", IslandGestureBar.introAllowed(true))
+        assertTrue("Other styles keep the wake intro", IslandGestureBar.introAllowed(false))
+    }
+
+    @Test fun navModeStaysStableAcrossInsetChanges() {
+        val density = 2.625f
+        // Gesture navigation reported: keyboard and bar insets must not flip the style.
+        for (insetDp in listOf(0f, 12f, 24f, 48f, 96f)) {
+            assertTrue(
+                "Gesture mode must stay active at inset $insetDp dp",
+                IslandGestureBar.isGestureNavigation(2, 2, insetDp * density, density),
+            )
+        }
+        // Button navigation reported: insets must not flip it to the gesture bar either.
+        for (insetDp in listOf(0f, 12f, 24f, 48f, 96f)) {
+            assertFalse(
+                "Button mode must stay button at inset $insetDp dp",
+                IslandGestureBar.isGestureNavigation(0, 0, insetDp * density, density),
+            )
+        }
+    }
+
+    @Test fun handleTouchBoxClearsBottomGestureZone() {
+        val density = 3f
+        val viewH = 900f
+        val barTop = viewH - (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP) * density
+        val hBottom = barTop - IslandGestureBar.HANDLE_GAP_DP * density
+        val handleCenter = hBottom - IslandGestureBar.HANDLE_HEIGHT_DP * density / 2f
+        val half = IslandGestureBar.HANDLE_TOUCH_DP * density / 2f
+        val hitY = minOf(handleCenter, viewH - IslandGestureBar.GESTURE_ZONE_CLEAR_DP * density - half)
+        val hitBottom = hitY + half
+        assertTrue("Touch box must clear the gesture zone", hitBottom <= viewH - 48f * density + 0.01f)
+        assertTrue("Touch box must stay 48 dp tall", hitBottom - (hitY - half) == 48f * density)
+        assertTrue(
+            "Handle must stay inside the touch box",
+            handleCenter >= hitY - half && handleCenter <= hitY + half,
+        )
+    }
+
     @Test fun gestureModeWinsEvenWithZeroInset() {
         assertTrue(IslandGestureBar.isGestureNavigation(2, -1, 0f, 2.625f))
         assertTrue(IslandGestureBar.isGestureNavigation(2, 0, 0f, 3f))

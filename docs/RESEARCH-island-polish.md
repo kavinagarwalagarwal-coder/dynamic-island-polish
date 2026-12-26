@@ -330,14 +330,14 @@ New in `docs/images/polish/` (light and dark): `ring-live.png`, `ring-progress.p
 - Idle draws nothing: no pill, no shell. The phone's own gesture bar stays visible. The window stays touch-through.
 - Live: the view reads the bottom navigation bar inset and draws a capsule where the system gesture bar sits. It is about 128 dp wide (108 to 144 dp range, clamped to the screen), 7 dp tall, capped at the ends, in the Material You accent with a soft layered glow.
 - Timer, download and music fill the bar left to right as progress. Other activities draw a steady accent bar with a slow 2.4 s pulse.
-- The handle is a 40 x 10 dp accent capsule centred 24 dp above the bar, with a 48 dp hit area. It fades in with the live activity and out with the last one. A small count badge sits at its right end when more than one activity is live.
+- The handle is a 40 x 10 dp accent capsule centred 40 dp above the bar, with a 48 dp hit area that clears the bottom home/recents gesture zone. It fades in with the live activity and out with the last one. A small count badge sits at its right end when more than one activity is live.
 - The bar is display only. The gesture bar window is bottom-anchored and only as large as the bar, handle and open card, so touches elsewhere fall through. Touches in the bar area are ignored by the view.
 
 ### Compact card
 
 - Tap the handle: a black card grows up from the handle. It is 320 dp wide (or screen width minus 32 dp), sits just above the handle, has 28 dp corners and the same black shell.
 - The card holds the same content as the expanded card in a smaller layout: leading app icon or artwork, title, status line, accent progress line, and a 48 dp control row. Music has previous, play/pause and next. Timer, download and other activities show their notification actions (pause, resume, cancel, stop and so on).
-- While the card is open the gesture bar keeps its glow and progress. Tap outside, tap the card header or swipe down on the card closes it back to the bar and handle. Swipe up on the card dismisses the activity. A side swipe on the card or a tap in the stack list picks another stacked activity.
+- While the card is open the gesture bar keeps its glow and progress. Tap outside, tap the card header or swipe down on the card closes it back to the bar and handle. Swipe up on the handle or badge expands the card; an up swipe on the open card does nothing. A side swipe cycles the stacked activities, and a tap in the stack list picks one. Swipes never dismiss an activity; dismissal comes from the notification's own action or swiping the notification away.
 - Long press on the handle or the badge, or a tap on the badge, opens the stack list in the card. An activity that ends mid-open or mid-close, with or without a stack, settles to idle.
 - The window is anchored to the bottom edge in this style. When its height changes, the shape springs shift by the same amount so the card and bar stay in place.
 
@@ -389,8 +389,8 @@ Kavin tested the gesture bar style (`4bf9b18`) on a real phone. Nothing showed d
 ### What to expect on a phone
 
 - Idle: nothing from Dynamic Droid at the bottom. Only the phone's own gesture bar shows.
-- Live activity (music, timer, call, download, charging, hotspot, recording, stopwatch): an accent glow capsule at the bottom just above the system gesture bar, with a handle 24 dp above it. Music, timer and downloads fill the bar as progress; other activities pulse. More than one activity adds a small count badge.
-- Tap the handle to open the 320 dp card above it. Tap outside, tap the card header or swipe down to close. Swipe up to dismiss. Long press the handle or badge to open the stack list.
+- Live activity (music, timer, call, download, charging, hotspot, recording, stopwatch): an accent glow capsule at the bottom just above the system gesture bar, with a handle 40 dp above it. Music, timer and downloads fill the bar as progress; other activities pulse. More than one activity adds a small count badge.
+- Tap the handle or swipe up on it to open the 320 dp card above it. Tap outside, tap the card header or swipe down on the card to close. Side swipe cycles activities; swipes never dismiss. Long press the handle or badge to open the stack list.
 - On a 3-button navigation phone the style uses the normal top pill instead, and logs why.
 - If the phone still shows only the top pill, check the "Island style" setting is Gesture bar and check `adb logcat -s DDIsland` for the fallback line.
 
@@ -449,3 +449,31 @@ Notes: the warm service post-to-glow step reads 882–1496 ms after the change b
 - The shorter launch flourish and page transitions on a real device.
 - That the idle service shows no battery drain: the sleep poll is now gone, but only a real phone can confirm standby drain.
 - Everything from section 12 (bar placement, real gesture bar overlay, handle vs home gesture).
+
+## 14. Gesture bar real-phone bug fix (2026-12-26)
+
+Kavin tested the gesture bar style on a real phone with gesture navigation. The bar kept spawning in, and it vanished when he scrolled up. The agreed gesture set is: swipe up on the handle to expand the card, swipe down on the open card to collapse it, side swipe left/right to cycle activities, and dismiss an activity only with a deliberate swipe-away or a button.
+
+### Fixed by 1bb3d1f
+
+- Gesture bar swipes are non-destructive: an up swipe expands, a down swipe collapses, a side swipe cycles, and no gesture calls `onDismiss`. `IslandGestureBar.swipe` owns the pure decision and unit tests cover all four outcomes.
+- A swipe up on the handle drags the card up live before release.
+- The wake intro guards are in `IslandView`; in gesture bar mode the bar fade follows only activity arrive/end, with no snap to zero and back.
+- The bottom gesture bar window keeps bottom gravity during activity updates and absorb, and the card top is derived from the bottom anchor instead of snapping `topS` in `onSizeChanged`.
+- `onApplyWindowInsets` no longer resets the detected navigation mode or calls `show()` / `onSettled()` on every inset change, so the keyboard and hidden system bars cannot restart the bar.
+- `onSettled()` no longer flips `FLAG_NOT_TOUCHABLE` on its own; visibility sets the final flag once.
+
+### Follow-up in this pass
+
+- `widenIntro()` is also skipped in gesture bar mode (it was the one intro stage still running). All three intro entry points share `IslandGestureBar.introAllowed`. `barFade` follows only activity arrive/end.
+- An explicit button navigation mode now wins over a small measured inset in `IslandGestureBar.isGestureNavigation`, so a keyboard or transient nav inset cannot flip a button-navigation phone to the gesture bar.
+- The handle's 48 dp touch box is raised clear of the bottom 48 dp home/recents gesture zone. The handle sits 40 dp above the bar and the touch box extends upward from the handle, so the handle stays inside its target and tappable. The badge touch box follows the same clearance.
+- Regression tests added: `IslandGestureBarTest.introIsSkippedInGestureBarMode`, `IslandGestureBarTest.navModeStaysStableAcrossInsetChanges`, `IslandGestureBarTest.handleTouchBoxClearsBottomGestureZone`; the instrumented gesture-bar test now checks the box clears the gesture zone, the handle is inside it, `widenIntro()` is a no-op in gesture bar mode, and `gestureNavDetected` survives repeated nav inset changes.
+- `IslandResponseTimingTest` keeps the 3b36fed timings (shape response 0.30 s, content gate 25 + 110 ms, bar fade 520/0.82, press snap 760/0.62).
+
+### Needs a real phone
+
+- The raised handle and its touch box against the phone's actual home/recents gesture zone: swipe up for Home from the handle area, and check that the handle still opens the card.
+- That the bar no longer blinks in on unlock or on scrolling, and that keyboard open/close does not restart it.
+- A long up swipe on the open card, a down swipe to collapse, and a side swipe to cycle with two live activities.
+- Dismissing through the notification's own action and swiping the notification away, since in-island swipes no longer dismiss.
