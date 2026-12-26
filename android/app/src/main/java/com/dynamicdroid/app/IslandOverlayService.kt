@@ -564,8 +564,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             }
         }
         if (absorb) android.util.Log.println(android.util.Log.INFO, "IslandHandoff", "Native return started")
-        growWindow(view.windowSizeFor(a, p), absorb)
-        view.show(a, p, absorb)
+        // The camera fly-in belongs to the top island, not the bottom gesture bar.
+        val flyIn = absorb && !view.gestureBarActive()
+        growWindow(view.windowSizeFor(a, p), flyIn)
+        view.show(a, p, flyIn)
         syncKeyguardPolling()
     }
 
@@ -827,10 +829,11 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val a = view.activity
         val (w, h) = view.windowSizeFor(a, view.presentation)
         var changed = false
-        if (lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) {
-            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            changed = true
-        }
+        val touchable = (a != null || (features.idlePill && features.homeCard &&
+            !view.ringModeActive() && !view.gestureBarActive())) && !view.isConcealed
+        val flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (lp.flags != flags) { lp.flags = flags; changed = true }
         val hFinal = if (dragSpace) maxOf(h, view.windowSizeFor(a, Presentation.EXPANDED).second) else h
         if (lp.width != w || lp.height != hFinal) {
             lp.width = w
@@ -838,12 +841,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             changed = true
         }
         if (applyGestureWindowMode(lp, view.gestureBarActive())) changed = true
-        // Idle island: the window still spans the top for the next intro, so let touches
-        // fall through to the app underneath instead of deadening that strip.
-        if ((a == null || view.isConcealed) && lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) {
-            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            changed = true
-        }
         if (changed) runCatching { windowManager?.updateViewLayout(view, lp) }
     }
 
@@ -855,11 +852,14 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val view = island ?: return
         val lp = params ?: return
         val (w, h) = view.windowSizeFor(view.activity, view.presentation)
-        val target = if (need) maxOf(h, view.windowSizeFor(view.activity, Presentation.EXPANDED).second) else h
+        // Reserve both axes for the drag preview; release only after the springs settle.
+        val expanded = view.windowSizeFor(view.activity, Presentation.EXPANDED)
+        val targetW = if (need) maxOf(lp.width, w, expanded.first) else maxOf(lp.width, w)
+        val targetH = if (need) maxOf(lp.height, h, expanded.second) else maxOf(lp.height, h)
         val modeChanged = applyGestureWindowMode(lp, view.gestureBarActive())
-        if (lp.width == w && lp.height == target && !modeChanged) return
-        lp.width = w
-        lp.height = target
+        if (lp.width == targetW && lp.height == targetH && !modeChanged) return
+        lp.width = targetW
+        lp.height = targetH
         runCatching { windowManager?.updateViewLayout(view, lp) }
     }
 
@@ -910,8 +910,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         // During the fly-in the window covers the screen, so let every touch pass through.
         if (absorb) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         // Gesture bar style sits at the bottom edge; the pill and ring sit at the top.
-        // A full-screen absorb flies in from the top, so it keeps the top layout.
-        val gesture = view.gestureBarActive() && !absorb && !view.isAbsorbing
+        // Never flip a bottom island to top gravity during activity updates.
+        val gesture = view.gestureBarActive()
         val modeChanged = applyGestureWindowMode(lp, gesture)
         if (lp.width == w && lp.height == h && !modeChanged) return
         lp.width = w

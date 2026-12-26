@@ -4,10 +4,13 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
 import android.graphics.Color
 import android.graphics.RectF
+import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.WindowInsets
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -307,6 +310,11 @@ class IslandInteractionTest {
         SystemClock.sleep(100)
         assertTrue("Handle tap should expand: ${rec.events}", rec.events.contains("expand"))
 
+        rec.events.clear()
+        touch(v, handle.centerX(), handle.centerY(), handle.centerX(), handle.centerY() - 60f * density)
+        assertTrue("Swipe up on handle expands: ${rec.events}", rec.events.contains("expand"))
+        assertFalse("Swipe up must not dismiss", rec.events.any { it.startsWith("dismiss:") })
+
         // Card: about 320 dp wide, above the handle, with 48 dp transport controls.
         instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
         settle(v); SystemClock.sleep(300); draw(v)
@@ -342,13 +350,14 @@ class IslandInteractionTest {
         SystemClock.sleep(100)
         assertTrue("Swipe down on card should collapse: ${rec.events}", rec.events.contains("collapse"))
 
-        // Swipe up on the card dismisses the activity.
+        // Scrolling up on the card must never dismiss the activity.
         instrumentation.runOnMainSync { v.show(timer, Presentation.EXPANDED) }
         settle(v); draw(v)
         val card3 = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
         touch(v, card3.centerX(), card3.top + 70f * density, card3.centerX(), card3.top + 10f * density)
         SystemClock.sleep(100)
-        assertTrue("Swipe up on card should dismiss: ${rec.events}", rec.events.contains("dismiss:t"))
+        assertFalse("Swipe up on card must not dismiss: ${rec.events}", rec.events.contains("dismiss:t"))
+        assertEquals("Activity remains available", timer.key, v.activity?.key)
 
         // Stack badge: a tap opens the stack list, and the badge shows only with a stack.
         instrumentation.runOnMainSync { v.setStack(2); v.show(music, Presentation.COMPACT) }
@@ -358,6 +367,18 @@ class IslandInteractionTest {
         touch(v, badge.centerX(), badge.centerY())
         SystemClock.sleep(100)
         assertTrue("Badge tap should open the stack list: ${rec.events}", rec.events.contains("stack"))
+
+        rec.events.clear()
+        touch(v, handle.centerX(), handle.centerY(), handle.centerX() + 60f * density, handle.centerY())
+        assertTrue("Sideways swipe cycles: ${rec.events}", rec.events.contains("cycle"))
+        assertFalse("Sideways swipe must not dismiss", rec.events.any { it.startsWith("dismiss:") })
+
+        // Wake must not hide an existing bottom bar or move it to the camera.
+        settle(v); draw(v)
+        val fade = IslandView::class.java.getDeclaredField("barFade").apply { isAccessible = true }.get(v) as Spring
+        val beforeWake = fade.value
+        instrumentation.runOnMainSync { v.hideForIntro(); v.playIntro() }
+        assertEquals("Wake preserves bar visibility", beforeWake, fade.value, 0.001f)
 
         // Long press on the handle opens the stack list too.
         rec.events.clear()
@@ -485,6 +506,40 @@ class IslandInteractionTest {
         val fade = barFade.javaClass.getMethod("getValue").invoke(barFade) as Float
         assertTrue("Bar handle must be visible after an intro-arrival: fade=$fade", fade > 0.99f)
         draw(v)
+    }
+
+    @Test fun gestureBarInsetsAndResizePreserveActivityAndBottomAnchor() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+            v.show(music, Presentation.EXPANDED)
+        }
+        settle(v); draw(v)
+        val card = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
+        val gap = v.height - card.bottom
+        val height = card.height()
+        val fade = IslandView::class.java.getDeclaredField("barFade").apply { isAccessible = true }.get(v) as Spring
+        val before = fade.value
+        instrumentation.runOnMainSync {
+            if (Build.VERSION.SDK_INT >= 30) {
+                for (bottom in listOf(0, (48 * density).toInt(), 0, (24 * density).toInt())) {
+                    v.onApplyWindowInsets(WindowInsets.Builder()
+                        .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, bottom)).build())
+                }
+            }
+            v.layout(0, 0, v.width, v.height + (50 * density).toInt())
+        }
+        draw(v)
+        assertEquals("Resize keeps distance from bottom", gap, v.height - card.bottom, 0.01f)
+        assertEquals("Relayout does not snap shape springs", height, card.height(), 0.01f)
+        assertEquals("Inset changes do not restart fade", before, fade.value, 0.001f)
+        assertEquals(music.key, v.activity?.key)
+        assertEquals(Presentation.EXPANDED, v.presentation)
+        assertFalse(rec.events.any { it.startsWith("dismiss:") })
     }
 
     @Test fun gestureBarTouchDownSnapsPressInSameFrame() {

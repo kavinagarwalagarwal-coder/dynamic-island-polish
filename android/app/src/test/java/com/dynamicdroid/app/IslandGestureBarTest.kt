@@ -1,10 +1,33 @@
 package com.dynamicdroid.app
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IslandGestureBarTest {
+    @Test fun swipeUpExpandsInsteadOfDismissing() {
+        assertEquals(IslandGestureBar.Swipe.EXPAND, IslandGestureBar.swipe(3f, -60f, false))
+    }
+
+    @Test fun swipeDownCollapses() {
+        assertEquals(IslandGestureBar.Swipe.COLLAPSE, IslandGestureBar.swipe(2f, 60f, false))
+    }
+
+    @Test fun sidewaysSwipesCycleBothWays() {
+        assertEquals(IslandGestureBar.Swipe.CYCLE, IslandGestureBar.swipe(-60f, 5f, true))
+        assertEquals(IslandGestureBar.Swipe.CYCLE, IslandGestureBar.swipe(60f, -5f, true))
+    }
+
+    @Test fun horizontalSwipeWithoutStackDoesNothing() {
+        assertEquals(IslandGestureBar.Swipe.NONE, IslandGestureBar.swipe(60f, -28f, false))
+    }
+
+    @Test fun smallOrInvalidMotionDoesNothing() {
+        assertEquals(IslandGestureBar.Swipe.NONE, IslandGestureBar.swipe(5f, -20f, true))
+        assertEquals(IslandGestureBar.Swipe.NONE, IslandGestureBar.swipe(Float.NaN, -60f, true))
+    }
+
     @Test fun gestureModeWinsEvenWithZeroInset() {
         assertTrue(IslandGestureBar.isGestureNavigation(2, -1, 0f, 2.625f))
         assertTrue(IslandGestureBar.isGestureNavigation(2, 0, 0f, 3f))

@@ -435,16 +435,18 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val hBottom = gestureBarRect.top - dp(IslandGestureBar.HANDLE_GAP_DP)
         gestureHandleRect.set(cx - hw / 2f, hBottom - hh, cx + hw / 2f, hBottom)
         val hc = dp(24f)
+        val hitY = min(gestureHandleRect.centerY(), gestureBarRect.top - dp(8f) - hc)
         gestureHandleHit.set(
-            gestureHandleRect.centerX() - hc, gestureHandleRect.centerY() - hc,
-            gestureHandleRect.centerX() + hc, gestureHandleRect.centerY() + hc,
+            gestureHandleRect.centerX() - hc, hitY - hc,
+            gestureHandleRect.centerX() + hc, hitY + hc,
         )
         val br = dp(9f)
         val bx = gestureHandleRect.right + dp(10f)
         val by = gestureHandleRect.centerY()
         gestureBadgeRect.set(bx - br, by - br, bx + br, by + br)
         val bhr = dp(24f)
-        gestureBadgeHit.set(bx - bhr, by - bhr, bx + bhr, by + bhr)
+        val badgeHitY = min(by, gestureBarRect.top - dp(8f) - bhr)
+        gestureBadgeHit.set(bx - bhr, badgeHitY - bhr, bx + bhr, badgeHitY + bhr)
         if (stackCount == 0) gestureBadgeHit.setEmpty()
     }
 
@@ -831,7 +833,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             if (reduceMotion) outgoingS.snap(0f) else { outgoingS.snap(1f); outgoingS.target = 0f }
         }
 
-        if (absorb && next != null) {
+        if (absorb && next != null && !gestureBarActive()) {
             removeCallbacks(introWiden); introHoldUntil = 0L; introS.snap(1f)
             val dm = resources.displayMetrics
             widthS.snap(dm.widthPixels * 0.84f)
@@ -887,6 +889,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Screen went off: collapse into an invisible dot so the next wake can grow out of it. */
     fun hideForIntro() {
+        if (gestureBarActive()) {
+            finishTouch()
+            removeCallbacks(introWiden)
+            introHoldUntil = 0L
+            introS.snap(1f)
+            return
+        }
         Choreographer.getInstance().removeFrameCallback(this)
         running = false; delayedFrame = false; lastFrame = 0L
         tracking = false; seeking = false
@@ -913,6 +922,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
      *     and a sheen sweeps across.
      */
     fun playIntro() {
+        if (gestureBarActive()) {
+            introS.snap(1f)
+            introHoldUntil = 0L
+            show(activity, presentation)
+            kick()
+            return
+        }
         if (isAbsorbing) return
         hideForIntro()
         val spec = specFor(presentation, activity)
@@ -1264,16 +1280,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!gestureBarActive() || oldw <= 0 || oldh <= 0) return
-        val dy = (h - oldh) / fit.scale
-        val dx = (w - oldw) / 2f / fit.scale
-        if (dy != 0f) {
-            topS.snap(topS.value + dy)
-            topS.target += dy
-        }
-        if (dx != 0f) {
-            centerS.snap(centerS.value + dx)
-            centerS.target += dx
-        }
+        // Geometry follows the bottom anchor directly; never snap moving springs on relayout.
+        updateGestureGeometry()
         invalidate()
     }
 
@@ -1283,6 +1291,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     }
 
     override fun onDetachedFromWindow() {
+        finishTouch()
+        removeCallbacks(gestureLongPress)
         pendingTap?.let { removeCallbacks(it) }; pendingTap = null
         removeCallbacks(introWiden); introHoldUntil = 0L
         Choreographer.getInstance().removeFrameCallback(this)
@@ -1298,7 +1308,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             if (nav != gestureNavInset.toInt()) {
                 gestureNavInset = nav.toFloat()
-                gestureNavDetected = null
                 navChanged = true
             }
         }
@@ -1326,13 +1335,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 cornerRadius = max(tl, tr).toFloat()
             }
             updateAnchor()
-            show(activity, presentation)
+            if (!gestureBarActive()) show(activity, presentation)
             kick()
         }
         if (navChanged && features.islandStyle == IslandStyle.GESTURE_BAR) {
-            show(activity, presentation)
-            kick()
-            callbacks?.onSettled()
+            // Visibility/IME insets are not navigation-mode changes or new activities.
+            updateGestureGeometry()
             invalidate()
         }
         // Videos, photos and games hide the system status bar; overlays see that in their insets.
@@ -1802,11 +1810,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val a = activity
         if (a != null && heightS.value > dp(12f)) {
             val press = pressS.value
-            val cx = IslandFit.center(width.toFloat() / fit.scale, widthS.value, centerS.value, dp(4f))
-            val w = widthS.value * press
-            val h = max(dp(1f), heightS.value + stretchS.value) * press
-            val top = topS.value
-            rect.set(cx - w / 2f, top, cx + w / 2f, top + h)
+            gestureCardNow(rect)
             gestureCardRect.set(rect)
             val r = min(radiusS.value * press, dp(28f))
             shapePaint.color = Color.BLACK
@@ -3351,10 +3355,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun gestureCardNow(out: RectF) {
         val press = pressS.value
-        val cx = IslandFit.center(width.toFloat() / fit.scale, widthS.value, centerS.value, dp(4f))
+        val cx = viewCenter()
         val w = widthS.value * press
         val h = max(dp(1f), heightS.value + stretchS.value) * press
-        out.set(cx - w / 2f, topS.value, cx + w / 2f, topS.value + h)
+        val bottom = gestureCardBottom()
+        out.set(cx - w / 2f, bottom - h, cx + w / 2f, bottom)
     }
 
     /** Touches in gesture bar style: only the handle, badge and open card act; the bar ignores them. */
@@ -3414,7 +3419,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     removeCallbacks(gestureLongPress)
                 }
                 if (dragging) {
-                    if (gestureDownCard) {
+                    if (gestureDownHandle && presentation != Presentation.EXPANDED && dy < 0f && abs(dy) > abs(dx)) {
+                        callbacks?.onDragSpace(true)
+                        previewExpand((-dy / dp(100f)).coerceIn(0f, 1f))
+                    } else if (gestureDownCard) {
                         if (abs(dx) > abs(dy) && stackCount > 0) {
                             cycleS.snap(-dp(34f) * kotlin.math.tanh(dx / dp(34f)))
                         } else stretchS.snap(rubber(dy))
@@ -3433,11 +3441,21 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 gestureDownHandle = false; gestureDownBadge = false; gestureDownCard = false
                 val dx = e.x - downX
                 val dy = e.y - downY
+                cycleS.target = 0f
+                if (dragging && wasHandle) show(activity, presentation)
+                val swipe = IslandGestureBar.swipe(dx / density, dy / density, stackCount > 0)
                 when {
                     cancelled || gestureLongFired -> Unit
                     wasHandle || wasBadge -> {
                         if (dragging) {
-                            if (dy < -dp(26f)) swipeUp()
+                            when (swipe) {
+                                IslandGestureBar.Swipe.EXPAND -> { feedback.tick(); callbacks?.onExpandRequest() }
+                                IslandGestureBar.Swipe.CYCLE -> { feedback.tick(); callbacks?.onCycle() }
+                                IslandGestureBar.Swipe.COLLAPSE -> if (presentation == Presentation.EXPANDED) {
+                                    feedback.tick(); callbacks?.onCollapseRequest()
+                                }
+                                IslandGestureBar.Swipe.NONE -> Unit
+                            }
                         } else if (!gestureLongFired && e.actionMasked == MotionEvent.ACTION_UP &&
                             SystemClock.uptimeMillis() - gestureDownAt >= LONG_PRESS_MS) {
                             // The delayed runnable also fires on a live window; this keeps a
@@ -3455,11 +3473,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         }
                     }
                     wasCard -> {
-                        if (dragging && abs(dx) > dp(36f) && abs(dx) > abs(dy) && stackCount > 0) {
+                        if (dragging && swipe == IslandGestureBar.Swipe.CYCLE) {
                             feedback.tick()
                             callbacks?.onCycle()
-                        } else if (dragging && dy < -dp(26f)) swipeUp()
-                        else if (dragging && dy > dp(26f)) {
+                        } else if (dragging && swipe == IslandGestureBar.Swipe.COLLAPSE) {
                             feedback.tick()
                             callbacks?.onCollapseRequest()
                         } else if (!dragging) {
@@ -3730,6 +3747,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         tracking = false
         pressedAction = null; pressedMedia = null; pressedRow = null
         removeCallbacks(longPress)
+        removeCallbacks(gestureLongPress)
+        cycleS.target = 0f
         pressS.target = 1f
         stretchS.target = 0f
         settled = false
@@ -4082,6 +4101,17 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
  *  - Sizes stay at least a few physical pixels on low densities and small fit scales.
  */
 internal object IslandGestureBar {
+    enum class Swipe { NONE, EXPAND, COLLAPSE, CYCLE }
+
+    /** Dominant-axis swipes never dismiss a live activity. Distances are logical dp. */
+    fun swipe(dx: Float, dy: Float, canCycle: Boolean): Swipe = when {
+        !dx.isFinite() || !dy.isFinite() -> Swipe.NONE
+        abs(dx) > abs(dy) -> if (canCycle && abs(dx) > 36f) Swipe.CYCLE else Swipe.NONE
+        dy < -26f -> Swipe.EXPAND
+        dy > 26f -> Swipe.COLLAPSE
+        else -> Swipe.NONE
+    }
+
     const val BAR_WIDTH_MIN_DP = 108f
     const val BAR_WIDTH_MAX_DP = 128f
     const val BAR_HEIGHT_DP = 7f

@@ -1,4 +1,6 @@
 # Current work
+- [x] Update gesture-bar swipes, wake/inset handling, and bottom anchoring; 23 focused Kotlin gesture/spring tests passed.
+- [ ] Run the new gesture-bar interaction, wake, and resize/inset checks on Android; blocked by no Android SDK/device/emulator here.
 - [ ] Diagnose and fix current preview/build errors, then check native app paths for interaction and animation regressions.
 - [ ] Apply the selected cricket priority: India matches and IPL franchise matches first.
 - [ ] Refine native motion and touch feedback, and run focused regression tests.
