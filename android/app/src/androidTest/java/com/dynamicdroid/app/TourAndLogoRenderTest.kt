@@ -77,7 +77,7 @@ class TourAndLogoRenderTest {
                 tour.enter()
             }
             // Each page gets time for its scripted gesture to land before the screenshot.
-            val waits = listOf(3_000L, 1_900L, 1_850L, 1_750L, 2_400L, 1_600L, 1_500L)
+            val waits = listOf(3_000L, 1_900L, 1_850L, 1_750L, 2_400L, 1_500L)
             waits.forEachIndexed { page, wait ->
                 SystemClock.sleep(wait)
                 capture("tour-page-${page + 1}")
