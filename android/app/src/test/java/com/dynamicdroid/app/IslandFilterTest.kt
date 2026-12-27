@@ -29,7 +29,7 @@ class IslandFilterTest {
     @Test fun quietHoursKeepOnlyCalls() {
         for (mode in listOf(IslandMode.MUSIC, IslandMode.TIMER, IslandMode.DOWNLOAD, IslandMode.MESSAGE,
             IslandMode.NAVIGATION, IslandMode.LIVE, IslandMode.EVENT, IslandMode.CHARGING,
-            IslandMode.HOTSPOT, IslandMode.RECORDING, IslandMode.VOLUME, IslandMode.BRIGHTNESS)) {
+            IslandMode.HOTSPOT, IslandMode.RECORDING, IslandMode.BRIGHTNESS)) {
             assertEquals("$mode must wait for quiet hours to end",
                 IslandFilterRules.Drop.QUIET_HOURS, reason(mode = mode, quiet = true))
         }

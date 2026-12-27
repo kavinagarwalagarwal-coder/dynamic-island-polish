@@ -329,20 +329,10 @@ class MainActivity : AppCompatActivity() {
         override fun onCollapseRequest() { demo?.let { showDemo(it, Presentation.COMPACT) } }
         override fun onDismiss(activity: LiveActivity) = onCollapseRequest()
         override fun onReply(activity: LiveActivity) = toast(getString(R.string.demo_reply_toast))
-        override fun onVolumeChange(fraction: Float) {
-            demo?.takeIf { it.mode == IslandMode.VOLUME }?.let { showDemo(it.copy(progress = fraction), Presentation.EXPANDED) }
-        }
         // The preview only acts out the change; it never touches the phone's real ringer.
         override fun onRingerMode(state: RingerState) {
             val d = demo ?: return
-            when {
-                d.mode == IslandMode.VOLUME -> showDemo(when (state) {
-                    RingerState.DND_ON -> d.copy(dndOn = true)
-                    RingerState.DND_OFF -> d.copy(dndOn = false)
-                    else -> d.copy(ringer = state)
-                }, Presentation.EXPANDED)
-                d.mode == IslandMode.RINGER -> showDemo(demoRinger(state), Presentation.EXPANDED)
-            }
+            if (d.mode == IslandMode.RINGER) showDemo(demoRinger(state), Presentation.EXPANDED)
         }
     }
 
@@ -368,13 +358,6 @@ class MainActivity : AppCompatActivity() {
         actions = listOf(IslandAction("Mark as read", selfIntent())),
         reply = if (features.inlineReply) ReplyAction(getString(R.string.island_reply), selfIntent(),
             android.app.RemoteInput.Builder("demo_reply").setLabel(getString(R.string.island_reply_hint)).build()) else null,
-    )
-
-    internal fun demoVolume(level: Float = .6f) = LiveActivity(
-        key = "demo-volume", packageName = packageName, mode = IslandMode.VOLUME,
-        title = getString(R.string.island_volume_media), subtitle = "", appLabel = "Volume",
-        appIcon = null, artwork = null, accent = NothingStyle.foreground, progress = level,
-        ringer = IslandFeatures.read(this).let { if (it.ringer && it.ringerControls) RingerState.RING else null },
     )
 
     internal fun demoRinger(state: RingerState) = LiveActivity(
@@ -964,7 +947,6 @@ class MainActivity : AppCompatActivity() {
         IslandMode.NAVIGATION -> R.string.mode_navigation
         IslandMode.CHARGING -> R.string.mode_charging
         IslandMode.MESSAGE -> R.string.mode_message
-        IslandMode.VOLUME -> R.string.mode_volume
         IslandMode.DEVICE -> R.string.mode_device
         IslandMode.DOWNLOAD -> R.string.mode_download
         IslandMode.ALARM -> R.string.mode_alarm

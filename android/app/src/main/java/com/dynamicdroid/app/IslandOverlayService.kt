@@ -270,28 +270,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         attachWindow()
         IslandBus.listener = this
         signals = SystemSignals(this, ::onActivity) { key -> onRemoved(key) }.also { it.start() }
-        IslandAccessibilityService.onVolumeKey = { up -> handleVolumeKey(up) }
         // Settings are read on the hot paths (every render, dwell, activity); parse them once off
         // the main thread so nothing on the unlock path ever touches disk.
         Thread { IslandPreferences.warm(this) }.start()
     }
 
     private var signals: SystemSignals? = null
-
-    private fun handleVolumeKey(up: Boolean): Boolean {
-        if (!features.volume) return false
-        val am = getSystemService(AudioManager::class.java) ?: return false
-        val stream = when {
-            am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION ->
-                AudioManager.STREAM_VOICE_CALL
-            am.isMusicActive -> AudioManager.STREAM_MUSIC
-            else -> AudioManager.STREAM_RING
-        }
-        val direction = if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-        am.adjustStreamVolume(stream, direction, 0)
-        signals?.notifyVolume(stream)
-        return true
-    }
     private var lastLocked = false
     private var keyguardPolling = false
 
@@ -577,7 +561,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (!IslandPreferences.readSettings(this).allows(activity.mode)) return
         // A late score post from a stopped feed must never bring the cricket pill back.
         if (!features.cricketPill && activity.key == CricketScores.KEY) return
-        if (activity.mode == IslandMode.VOLUME && !features.volume) return
         if (activity.mode == IslandMode.BRIGHTNESS && !features.brightness) return
         // The user's own filter: block list, quiet hours and the 60-second cooldown.
         if (filtered(activity)) return
@@ -963,7 +946,6 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (IslandBus.listener === this) IslandBus.listener = null
         IslandBus.probe = null
         IslandAccessibilityService.onChanged = null
-        IslandAccessibilityService.onVolumeKey = null
         watcher?.stop()
         handler.removeCallbacksAndMessages(null)
         detachWindow()
@@ -1019,7 +1001,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         private const val NOTIFICATION_ID = 7104
         private const val EXPANDED_TIMEOUT_MS = 6_000L
         private const val KEYGUARD_POLL_MS = 700L
-        /** Volume and brightness bars clear in about 1.5 s. */
+        /** The brightness bar clears in about 1.5 s. */
         private const val BAR_DWELL_MS = 1_500L
         /** Apple dwells ~3 s on an alert before collapsing back to compact. */
         private const val MESSAGE_TIMEOUT_MS = 3_000L

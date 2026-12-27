@@ -42,7 +42,6 @@ class OnboardingOverlay(
         Step(R.string.onb_hold_title, R.string.onb_hold_body),
         Step(R.string.onb_up_title, R.string.onb_up_body),
         Step(R.string.onb_side_title, R.string.onb_side_body),
-        Step(R.string.onb_volume_title, R.string.onb_volume_body),
         if (connected) Step(R.string.onb_ready_title, R.string.onb_ready_body)
         else Step(R.string.onb_finish_title, R.string.onb_finish_body),
     )
@@ -83,9 +82,6 @@ class OnboardingOverlay(
         }
         override fun onMedia(activity: LiveActivity, command: String, positionMs: Long?) {
             if (command == IslandBus.MEDIA_TOGGLE) demo?.let { show(it.copy(isPlaying = !it.isPlaying), island.presentation) }
-        }
-        override fun onVolumeChange(fraction: Float) {
-            demo?.takeIf { it.mode == IslandMode.VOLUME }?.let { show(it.copy(progress = fraction), Presentation.EXPANDED) }
         }
     }
 
@@ -323,15 +319,6 @@ class OnboardingOverlay(
                 at(3_900L) { aimAtIsland(.32f, .5f) }
                 at(4_500L) { drag(dp(110f), 0f) }
                 at(6_800L) { runStep() }
-            }
-            5 -> {
-                var level = .3f
-                show(host.demoVolume(level), Presentation.EXPANDED)
-                for (i in 1..5) at(500L + i * 230L) { level += .08f; show(host.demoVolume(level), Presentation.EXPANDED) }
-                for (i in 1..3) at(2_000L + i * 230L) { level -= .08f; show(host.demoVolume(level), Presentation.EXPANDED) }
-                at(3_200L) { show(host.demoDevice(false), Presentation.EXPANDED) }
-                at(5_000L) { show(host.demoAlarm(), Presentation.EXPANDED) }
-                at(7_000L) { runStep() }
             }
             else -> {
                 show(null, Presentation.IDLE)

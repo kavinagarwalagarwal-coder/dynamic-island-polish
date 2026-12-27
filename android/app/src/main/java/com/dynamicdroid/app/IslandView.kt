@@ -71,7 +71,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         /** Another app went fullscreen (video, photos, games) or came back out of it. */
         fun onFullscreenChanged(fullscreen: Boolean) {}
         fun onReply(activity: LiveActivity) {}
-        fun onVolumeChange(fraction: Float) {}
         fun onRingerMode(state: RingerState) {}
         fun onSwitchActivity() {}
         /** Tapped the resting pill: show the home card (time, date, battery). */
@@ -2274,7 +2273,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             IslandMode.NAVIGATION -> drawTurnArrow(canvas, cx, cy, s * 0.72f, withAlpha(Color.WHITE, alpha))
             IslandMode.FACE_ID, IslandMode.FACE_FAIL, IslandMode.AIRPODS, IslandMode.WATCH,
             IslandMode.AIRDROP, IslandMode.RECORDING, IslandMode.HOTSPOT, IslandMode.CONNECT,
-            IslandMode.SILENT, IslandMode.UNLOCK, IslandMode.VOLUME, IslandMode.BRIGHTNESS,
+            IslandMode.SILENT, IslandMode.UNLOCK, IslandMode.BRIGHTNESS,
             IslandMode.CAR, IslandMode.STANDBY, IslandMode.CAST ->
                 drawScenarioGlyph(canvas, a, cx, cy, s, alpha)
             else -> {
@@ -2457,20 +2456,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 canvas.drawRoundRect(cx - r * 0.55f, cy - r * 0.02f, cx + r * 0.55f, cy + r * 0.62f, r * 0.16f, r * 0.16f, glyphStroke)
                 canvas.drawArc(cx - r * 0.34f, cy - r * 0.62f, cx + r * 0.34f, cy + r * 0.1f, 180f, 160f, false, glyphStroke)
             }
-            IslandMode.VOLUME -> {
-                glyphPath.reset()
-                glyphPath.moveTo(cx - r * 0.5f, cy - r * 0.18f)
-                glyphPath.lineTo(cx - r * 0.24f, cy - r * 0.18f)
-                glyphPath.lineTo(cx + r * 0.02f, cy - r * 0.5f)
-                glyphPath.lineTo(cx + r * 0.02f, cy + r * 0.5f)
-                glyphPath.lineTo(cx - r * 0.24f, cy + r * 0.18f)
-                glyphPath.lineTo(cx - r * 0.5f, cy + r * 0.18f)
-                glyphPath.close()
-                canvas.drawPath(glyphPath, fillPaint)
-                glyphStroke.strokeWidth = max(dp(1.6f), s * 0.06f)
-                canvas.drawArc(cx - r * 0.28f, cy - r * 0.3f, cx + r * 0.28f, cy + r * 0.3f, -50f, 100f, false, glyphStroke)
-                canvas.drawArc(cx - r * 0.16f, cy - r * 0.52f, cx + r * 0.5f, cy + r * 0.52f, -40f, 80f, false, glyphStroke)
-            }
             IslandMode.CAMERA -> {
                 fillPaint.color = withAlpha(0xFF32D74B.toInt(), alpha)
                 canvas.drawCircle(cx, cy, r * 0.56f, fillPaint)
@@ -2509,7 +2494,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         fillPaint.color = Color.WHITE
     }
 
-    /** Volume / brightness: leading glyph, thin level bar across the trailing area. */
+    /** Brightness: leading glyph, thin level bar across the trailing area. */
     private fun drawHardwareBar(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val cy = rect.centerY()
         val slot = compactSlot()

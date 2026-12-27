@@ -38,13 +38,10 @@ class IslandSignalsTest {
         assertTrue(IslandSignals.progressWorthPosting(0.995f, 1f))
     }
 
-    @Test fun percentAndVolumeSteps() {
+    @Test fun percentStaysInsideZeroToOne() {
         assertEquals(0, IslandSignals.percent(-1f))
         assertEquals(47, IslandSignals.percent(7f / 15f))
         assertEquals(100, IslandSignals.percent(2f))
-        assertEquals(15, IslandSignals.stepVolume(15, 15, up = true))
-        assertEquals(0, IslandSignals.stepVolume(0, 15, up = false))
-        assertEquals(8, IslandSignals.stepVolume(7, 15, up = true))
     }
 
     @Test fun featureSettingsStayInBounds() {

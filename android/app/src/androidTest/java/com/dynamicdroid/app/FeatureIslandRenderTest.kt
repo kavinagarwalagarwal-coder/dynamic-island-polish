@@ -79,7 +79,6 @@ class FeatureIslandRenderTest {
                 Scoreboard.Team("NZ", "368"), Scoreboard.Team("IND", "75/1", "22 ov", batting = true, previous = "411"),
                 "Stumps", "India lead by 118 runs", "India tour of New Zealand"))
         val scenes = listOf(
-            Triple("feature-volume", activity("volume", IslandMode.VOLUME, "Media", "", progress = .6f), Presentation.EXPANDED),
             Triple("feature-headphones", activity("ear", IslandMode.DEVICE, "Nothing Ear (a)", "Connected", progress = .73f), Presentation.EXPANDED),
             Triple("feature-bt-lost", activity("lost", IslandMode.DEVICE, "Nothing Ear (a)", "Disconnected", lost = true), Presentation.EXPANDED),
             Triple("feature-download-expanded", activity("dl", IslandMode.DOWNLOAD, "holiday-photos.zip", "48 MB of 106 MB", "Chrome", .45f), Presentation.EXPANDED),
@@ -89,7 +88,6 @@ class FeatureIslandRenderTest {
             Triple("feature-calling-compact", activity("calling", IslandMode.CALL, "Mom", "", "Phone", callState = CallState.CALLING), Presentation.COMPACT),
             Triple("feature-message-medium", activity("msg", IslandMode.MESSAGE, "Maya", "Liked your photo and left a comment", "Instagram", withReply = true), Presentation.COMPACT),
             Triple("feature-message-reply", activity("msg", IslandMode.MESSAGE, "Maya", "Liked your photo and left a comment", "Instagram", actions = listOf("Like"), withReply = true), Presentation.EXPANDED),
-            Triple("feature-volume-controls", activity("volume2", IslandMode.VOLUME, "Media", "", progress = .45f).copy(ringer = RingerState.VIBRATE, dndOn = true), Presentation.EXPANDED),
             Triple("feature-ringer-silent", activity("ringer", IslandMode.RINGER, "Silent", "").copy(ringer = RingerState.SILENT), Presentation.EXPANDED),
             Triple("feature-ringer-vibrate", activity("ringer2", IslandMode.RINGER, "Vibrate", "").copy(ringer = RingerState.VIBRATE), Presentation.EXPANDED),
             Triple("feature-ringer-ring", activity("ringer3", IslandMode.RINGER, "Ring", "").copy(ringer = RingerState.RING), Presentation.EXPANDED),

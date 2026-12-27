@@ -6,7 +6,7 @@
 
 **Your camera hole, now alive.**
 
-A Dynamic Island for Android that grows out of your punch-hole camera: music, calls, messages, timers, volume and more, with smooth spring animations.
+A Dynamic Island for Android that grows out of your punch-hole camera: music, calls, messages, timers and more, with smooth spring animations.
 
 [**⬇ Download the latest APK**](https://github.com/kavinagarwalagarwal-coder/dynamic-island-polish/releases/latest/download/DynamicDroid.apk) · Android 8.0+ · Optional network access for live cricket scores · 13 languages · [Scanned on VirusTotal](https://www.virustotal.com/gui/file/c50be41732d9fc2e0f18ace848ac84a409a7076c78df656a861284666c909476)
 
@@ -20,7 +20,7 @@ A Dynamic Island for Android that grows out of your punch-hole camera: music, ca
 
 - **It lives in the camera.** When nothing is happening, the island hides inside the punch-hole. When something happens, it springs out of it, then tucks back in.
 - **It moves like the real thing.** Width, height, corners and position all run on springs you can interrupt mid-motion. Numbers roll, bars glide, and a second activity drips off as its own little bubble.
-- **It replaces clutter.** The volume slider, the phone's notification pop-ups and the ring/silent toast all move into the island, so you only look in one place.
+- **It replaces clutter.** The phone's notification pop-ups and the ring/silent toast move into the island, so you only look in one place. Volume stays with the phone.
 - **It's private.** Live cricket scores are the only feature that uses the network. Notification details stay on your phone and are never sent to the score service.
 
 ## What it shows
@@ -31,8 +31,7 @@ A Dynamic Island for Android that grows out of your punch-hole camera: music, ca
 <td width="50%" align="center"><img src="docs/images/island-timer.png" alt="Timer island counting down" width="100%"><br><b>Timers</b><br>Live countdown with pause, resume and cancel.</td>
 </tr>
 <tr>
-<td align="center"><img src="docs/images/island-volume.png" alt="Volume island with a level bar" width="100%"><br><b>Volume</b><br>Replaces the system slider. Drag it, or hold a volume key to keep going.</td>
-<td align="center"><img src="docs/images/island-alarm.png" alt="Alarm island with Snooze and Dismiss" width="100%"><br><b>Alarms</b><br>Snooze or dismiss without opening the clock app.</td>
+<td width="50%" align="center"><img src="docs/images/island-alarm.png" alt="Alarm island with Snooze and Dismiss" width="100%"><br><b>Alarms</b><br>Snooze or dismiss without opening the clock app.</td>
 </tr>
 <tr>
 <td align="center"><img src="docs/images/island-headphones.png" alt="Headphones connected island with battery" width="100%"><br><b>Headphones</b><br>Connects with a battery level, and warns you when a device drops.</td>
@@ -50,7 +49,7 @@ Also: **music** with artwork, a waveform, seeking and controls; **calls** with a
 <img src="docs/images/island-dnd.png" alt="Do Not Disturb island" height="56">
 </p>
 
-Switch the phone between Ring, Vibrate, Silent and Do Not Disturb with the buttons under the volume slider, or tap the ring/silent island to step to the next mode. Whenever the mode changes, the island shows it with a little animation: the bell swings, the phone buzzes, a slash draws across the bell.
+Tap the ring/silent island to step between Ring, Vibrate, Silent and Do Not Disturb. Whenever the mode changes, the island shows it with a little animation: the bell swings, the phone buzzes, a slash draws across the bell.
 
 ### Two things at once
 
@@ -97,7 +96,7 @@ Every island has a demo in the **Playground**, and a short guided tour teaches t
 1. **Download** the APK from [Releases](https://github.com/kavinagarwalagarwal-coder/dynamic-island-polish/releases) and install it. You may need to allow installs from your browser or file manager.
 2. **Open Dynamic Droid** and follow Setup:
    - **Notification access** lets the island see your music, messages, timers and calls.
-   - **Allow tapping over the status bar** (accessibility) puts the island above the status bar and lets the volume keys drive it.
+   - **Allow tapping over the status bar** (accessibility) puts the island above the status bar.
    - **Display over other apps** is the fallback if you skip the accessibility step.
    - **Optional:** usage access (spotting which app is open), Bluetooth (headphone battery) and Do Not Disturb access (Silent and Do Not Disturb from the island).
 3. **Take the tour**, then try each island in the Playground.

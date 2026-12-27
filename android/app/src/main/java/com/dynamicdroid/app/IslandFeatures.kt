@@ -26,8 +26,7 @@ enum class HapticGesture { TAP, HOLD, SWIPE, UP }
  * Everything defaults on except the lock screen and outlines, which change how the phone behaves.
  */
 data class IslandFeatureSet(
-    val volume: Boolean = true,
-    /** Volume and brightness bars on the island. Brightness is off by default: it fires on every auto-brightness step. */
+    /** Brightness bar on the island. Off by default: it fires on every auto-brightness step. */
     val brightness: Boolean = false,
     val headphones: Boolean = true,
     val bluetoothLost: Boolean = true,
@@ -36,9 +35,7 @@ data class IslandFeatureSet(
     val inlineReply: Boolean = true,
     /** Ring / vibrate / silent and Do Not Disturb changes show on the island. */
     val ringer: Boolean = true,
-    /** Ring / vibrate / silent / Do Not Disturb buttons under the volume slider. */
-    val ringerControls: Boolean = true,
-    /** Opened islands (messages, volume, devices) span the screen instead of sitting at the camera. */
+    /** Opened islands (messages, devices) span the screen instead of sitting at the camera. */
     val fullWidthOpen: Boolean = true,
     /** While a song plays, the pill's background is its album cover, blurred and dimmed. */
     val artworkBackdrop: Boolean = false,
@@ -129,7 +126,6 @@ data class IslandFeatureSet(
         IslandMode.CHARGING -> charging
         IslandMode.DOWNLOAD -> downloads
         IslandMode.ALARM -> alarms
-        IslandMode.VOLUME -> volume
         IslandMode.BRIGHTNESS -> brightness
         IslandMode.RINGER -> ringer
         IslandMode.DEVICE -> true
@@ -167,7 +163,6 @@ object IslandFeatures {
         val look = runCatching { IslandLook.valueOf(p.getString("look", d.look.name) ?: d.look.name) }
             .getOrDefault(d.look)
         return IslandFeatureSet(
-            volume = p.getBoolean("volume", d.volume),
             brightness = p.getBoolean("brightness", d.brightness),
             headphones = p.getBoolean("headphones", d.headphones),
             bluetoothLost = p.getBoolean("bluetooth_lost", d.bluetoothLost),
@@ -175,7 +170,6 @@ object IslandFeatures {
             alarms = p.getBoolean("alarms", d.alarms),
             inlineReply = p.getBoolean("inline_reply", d.inlineReply),
             ringer = p.getBoolean("ringer", d.ringer),
-            ringerControls = p.getBoolean("ringer_controls", d.ringerControls),
             fullWidthOpen = p.getBoolean("full_width_open", d.fullWidthOpen),
             artworkBackdrop = p.getBoolean("artwork_backdrop", d.artworkBackdrop),
             idlePill = p.getBoolean("idle_pill", d.idlePill),
@@ -333,10 +327,6 @@ object IslandSignals {
     fun progressWorthPosting(previous: Float?, next: Float): Boolean =
         previous == null || next >= 1f || percent(next) != percent(previous)
 
-    /** Whole-percent label for volume and progress islands. */
+    /** Whole-percent label for progress islands. */
     fun percent(fraction: Float): Int = (fraction.coerceIn(0f, 1f) * 100f + 0.5f).toInt()
-
-    /** Volume key steps go through the stream's own range, so a 15-step phone lands on exact steps. */
-    fun stepVolume(current: Int, max: Int, up: Boolean): Int =
-        (current + if (up) 1 else -1).coerceIn(0, max.coerceAtLeast(0))
 }

@@ -201,7 +201,7 @@ In `docs/images/polish/`: `compact.png`, `one-card-plus-one.png`, `three-activit
 
 - Charging, ongoing hotspot, screen recording and stopwatch show their own cards. Hotspot is ongoing, not a ping or alert.
 - The notification fallback mode uses the same rules for recording and hotspot.
-- Quiet hours keep only calls, and the filter list names charging, hotspot, recording, volume and brightness.
+- Quiet hours keep only calls, and the filter list names charging, hotspot, recording and brightness.
 
 ### Block-list picker
 
@@ -256,7 +256,7 @@ In `docs/images/polish/`: `compact.png`, `compact-light.png`, `one-card-plus-one
 
 - Progress fills and waveforms use the Material You primary colour. It comes from `dynamicDarkColorScheme(context).primary`, the same system dynamic colour source the app's Material 3 theme uses.
 - A neutral grey (`#B3B3B3`) is the fallback when the phone has no dynamic colour.
-- The accent paints only the music progress line and fill, the timer ring, the download and system progress bars, the volume level bar and the level meter. The shell stays pure `#000000`.
+- The accent paints only the music progress line and fill, the timer ring, the download and system progress bars, the brightness bar and the level meter. The shell stays pure `#000000`.
 
 ### Shape check
 
@@ -486,13 +486,20 @@ Kavin asked for the music pill to take on the album cover look, with function fi
 
 ### Album art path
 
-- `IslandNotificationListener` reads the current media session metadata and notification large icon. It decodes the cover once for a track, crops it square, downscales it to a 96 px thumb, and keeps the last 8 thumbs in a per-track cache. Playback updates reuse the cached thumb; they do not decode or scale again.
+- `IslandNotificationListener` reads the current media session and notification. It tries the session bitmap art, the session artwork URI (`ContentResolver.loadThumbnail` on Android 10+, then a plain stream), the notification large icon, then the display icon. It decodes the cover once for a track, crops it square, downscales it to a 96 px thumb, and keeps the last 8 thumbs in a per-track cache. Playback updates reuse the cached thumb; they do not decode or scale again.
+- A failed lookup is not cached as checked. The next metadata or playback update tries again, so a session that starts late can still supply its cover.
 - `ArtworkStyle` pulls three colours from the thumb (vibrant, light muted, dark variant), lifts or lowers them into a readable brightness window, and builds a 12 x 12 softened wash thumb once per track. The cache is keyed by the bitmap. Nothing in this path runs from `onDraw`.
 - The strongest colour drives the gesture bar fill and glow, the round handle, the camera ring arc, the card progress bar and the pill waveform. On a track change the colour blends from the old track to the new track over a short spring.
 - The gesture bar handle is now a 20 dp round disc that holds a 14.5 dp album thumb, or a small contrast dot when no cover exists. It sits 40 dp above the bar and keeps its 48 dp touch box clear of the bottom 48 dp gesture zone, as fixed in section 14.
 - The blurred cover wash sits behind the expanded card header and the gesture-bar card header only. It fades to black at the header edge; the card body stays solid black.
 - The pill shows the album thumb at the left and a small waveform in the artwork colour at the right. The music card shows the cover on the left, title and artist, the artwork-coloured progress bar and three 48 dp transport controls.
 - No artwork: the music tile uses the app icon on a tinted tile, then a small music note on a tinted tile if the app has no icon. The tint falls back from the cover, to the app icon colour, to the Material You accent. There is never an empty placeholder.
+
+### Real-phone cause and fix (2026-12-27)
+
+Kavin saw no cover, thumb or cover colour on his phone while the emulator showed them. The cause was in the listener, not the drawing code. It marked a track as artwork-checked before a decode succeeded. A real player often posts its notification before the session metadata is ready, and a real cover URL can refuse a plain stream read. The miss was then cached under the same track key, so every later update skipped the decode. The view correctly fell back to the app icon and the Material You accent, which is what Kavin saw.
+
+The fix tries all real sources in order: session bitmap art, session artwork URI through `loadThumbnail` then stream, notification large icon, then display icon. A miss retries on the next update. The listener also watches active media sessions, so a controller that appears after the notification is attached. The per-track thumb cache and the bitmap-keyed colour cache stay. `ArtworkSourcesTest` locks the source order and the art, icon, accent fallbacks.
 
 ### Quiet activity identity
 
@@ -555,7 +562,7 @@ New in `docs/images/polish/` (dark and light): `expanded-music-no-art`, `expande
 
 ### Needs a real phone
 
-- Real media sessions from Spotify, YouTube Music and other players: check that artwork arrives as a bitmap, URI or notification large icon and that the 96 px thumb is sharp enough at 40 dp and 44 dp.
+- Real media sessions from Spotify, YouTube Music and other players: check that artwork arrives as a bitmap, URI or notification large icon and that the 96 px thumb is sharp enough at 40 dp and 44 dp. If a cover is still missing, the logcat tag `DDIsland` prints `art track=... source=found|none` with the URI and whether a large icon exists.
 - The artwork colours on real light and dark wallpapers, especially very dark covers and white covers, and the camera ring arc contrast around the real cutout.
 - Long titles and artist names, and a track change while the bar or card stays open (colour cross-fade plus content cross-fade).
 - The round handle and its touch box against the phone's real home/recents gesture zone, with a thumb and with two stacked activities.

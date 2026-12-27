@@ -83,7 +83,7 @@ Foreground detection now checks the unfiltered activity shelf (the owner's activ
 
 Everything here can be switched on or off on the new **Features** page, and each new island has a Playground demo.
 
-- **Volume island.** Volume keys show a level bar in the island instead of the system slider; drag the bar to set the level. The accessibility service filters key events but only ever looks at the two volume keys. The system slider still handles the keys when the screen is off, while locked (unless the island shows on the lock screen), while the phone is ringing, or when the island window is not attached. After updating, Android may need the accessibility service switched off and on once before it delivers key events.
+- **Volume stays with the phone.** The island does not intercept volume keys or draw a volume bar. Pressing a volume key shows the phone's own volume panel, unchanged.
 - **Headphones and Bluetooth lost.** When Bluetooth headphones or a wearable connect, a medium island shows the name and battery; when one drops away, a red one says so. This uses only the system's connection broadcasts and asks for the Nearby devices permission on Android 12+. Battery comes from Android's battery broadcast, which most but not all devices send.
 - **Downloads.** Any notification with a determinate progress bar becomes a progress island (ring and percent when small, bar when expanded). Updates are coalesced to whole percents.
 - **Alarms.** A ringing alarm (a Clock notification with Snooze) opens an amber island using the clock app's own Snooze and Dismiss buttons. It stays open until handled and shows over fullscreen apps.
@@ -99,7 +99,7 @@ Everything here can be switched on or off on the new **Features** page, and each
 
 - **Mark.** An original logo drawn in code: a red camera dot, the island pill growing out of it, and a droplet pinching off, the same story the island tells. It is also the adaptive launcher icon, with a themed (monochrome) version.
 - **Launch flourish.** The mark builds itself, the dot-matrix name sweeps in, then the sheet lifts away while the screen rises into place. The system splash uses the same black, so there is no white flash. It plays on a real launch, not on rotation.
-- **Guided tour.** Shown on first run and from *How to use the island* in Playground and Setup. Each page drives a real island with synthetic touches (tap, hold, swipe up, side swipe, then the volume, headphones and alarm islands), so it behaves exactly as on the phone. Touching the island pauses the demo so people can try it.
+- **Guided tour.** Shown on first run and from *How to use the island* in Playground and Setup. Each page drives a real island with synthetic touches (tap, hold, swipe up, side swipe, then the headphones and alarm islands), so it behaves exactly as on the phone. Touching the island pauses the demo so people can try it.
 - **Motion.** The header logo rebuilds on every page; pages stagger in; buttons spring; dialogs and new windows grow in. Everything follows the system animation scale. Instrumented tests run through `IslandTestRunner`, which skips the flourish and the tour; `TourAndLogoRenderTest` captures the logo frames and every tour page.
 
 ### Hide the phone's own pop-ups
@@ -115,12 +115,11 @@ adb shell pm grant io.github.kavinagarwalagarwal.dynamicdroid android.permission
 
 ### Ring, vibrate and silent from the island (2.0)
 
-- The volume island has a row of Ring, Vibrate, Silent and Do Not Disturb buttons; one highlight slides between the ringer modes. Tapping the ring/silent island steps to the next mode.
-- Ringer and Do Not Disturb changes show a small island with a glyph that moves once (bell swing, buzz, slash, moon). While the volume island is open its buttons update instead.
+- Tapping the ring/silent island steps to the next ringer mode.
+- Ringer and Do Not Disturb changes show a small island with a glyph that moves once (bell swing, buzz, slash, moon).
 - Silent and Do Not Disturb use Do Not Disturb access (`ACCESS_NOTIFICATION_POLICY`); without it the island opens that setting.
-- Holding a volume key keeps stepping: the accessibility key filter takes the press before Android would generate repeats, so the service repeats it itself.
-- Messages, volume, device and ringer islands open across the full width, centred on the screen, rather than at the (possibly nudged) camera position. Optional soft edge glow.
-- `VolumeAndRingerTest` and `PhonePopupTest` cover these on the API 36 emulator.
+- Messages, device and ringer islands open across the full width, centred on the screen, rather than at the (possibly nudged) camera position. Optional soft edge glow.
+- `PhonePopupTest` covers these on the API 36 emulator.
 
 ### Dot music (2.1)
 

@@ -223,7 +223,6 @@ private fun MainActivity.HomePage(flow: Flow) {
                 preview.setStack(0)
                 showDemo(demoMessage(), if (features.messagesMediumFirst) Presentation.COMPACT else Presentation.EXPANDED)
             }
-            PillChip(stringResource(R.string.demo_volume)) { preview.setStack(0); showDemo(demoVolume(), Presentation.EXPANDED) }
             PillChip(stringResource(R.string.demo_ringer)) {
                 val states = listOf(RingerState.SILENT, RingerState.VIBRATE, RingerState.RING, RingerState.DND_ON)
                 preview.setStack(0)
@@ -326,7 +325,6 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         toggle(R.string.feature_show_navigation, "show_navigation", f.navigation),
         toggle(R.string.feature_live, "show_live", f.liveUpdates, R.string.feature_live_note),
         toggle(R.string.feature_recording, "show_recording", f.recording, R.string.feature_recording_note),
-        toggle(R.string.feature_volume, "volume", f.volume, R.string.feature_volume_note),
         toggle(R.string.feature_ringer, "ringer", f.ringer, R.string.feature_ringer_note),
         toggle(R.string.feature_torch, "show_torch", f.torch, R.string.feature_torch_note),
         toggle(R.string.feature_sleep, "show_sleep", f.sleep, R.string.feature_sleep_note),

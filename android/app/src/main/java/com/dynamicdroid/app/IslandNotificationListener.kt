@@ -14,6 +14,8 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.util.Log
+import android.util.Size
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
@@ -40,11 +42,12 @@ class IslandNotificationListener : NotificationListenerService() {
 
     private var artBitmap: Bitmap? = null
     private var artAccent: Int? = null
-    private var artCheckedKey: String? = null
+    private var artKey: String? = null
     // One 96 px thumb per track; a later position/playback update reuses it without decoding.
     private val artCache = object : LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 8
     }
+    private var sessions: MediaSessionManager? = null
 
     private val publishMedia = Runnable { publishCurrentMedia() }
 
@@ -62,6 +65,15 @@ class IslandNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         IslandBus.mediaControl = ::handleMedia
+        // A notification can arrive before its media session is active, or without a session
+        // token. Watch the active sessions too, so the controller is attached when it appears.
+        runCatching {
+            val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            manager.addOnActiveSessionsChangedListener(
+                activeSessionsChanged, ComponentName(this, IslandNotificationListener::class.java)
+            )
+            sessions = manager
+        }
         runCatching { activeNotifications }.getOrNull()
             ?.sortedBy { it.postTime }
             ?.filter { it.isOngoing }
@@ -70,6 +82,7 @@ class IslandNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         IslandBus.mediaControl = null
+        stopSessionWatch()
         super.onListenerDisconnected()
     }
 
@@ -171,6 +184,7 @@ class IslandNotificationListener : NotificationListenerService() {
 
     override fun onDestroy() {
         instance = null
+        stopSessionWatch()
         setController(null)
         IslandBus.mediaControl = null
         main.removeCallbacksAndMessages(null)
@@ -221,6 +235,23 @@ class IslandNotificationListener : NotificationListenerService() {
         next?.registerCallback(controllerCallback, main)
     }
 
+    private val activeSessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+        val pkg = mediaNotification?.packageName ?: return@OnActiveSessionsChangedListener
+        val next = controllers.orEmpty()
+            .filter { it.packageName == pkg }
+            .sortedByDescending { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            .firstOrNull() ?: return@OnActiveSessionsChangedListener
+        if (next.sessionToken != controller?.sessionToken) {
+            setController(next)
+            schedulePublish()
+        }
+    }
+
+    private fun stopSessionWatch() {
+        runCatching { sessions?.removeOnActiveSessionsChangedListener(activeSessionsChanged) }
+        sessions = null
+    }
+
     private fun publishCurrentMedia() {
         val sbn = mediaNotification ?: return
         val n = sbn.notification
@@ -236,22 +267,23 @@ class IslandNotificationListener : NotificationListenerService() {
         val state = controller?.playbackState
         val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0L } ?: 0L
 
-        // Artwork only changes with the track. Decode it once, downscale to a 96 px thumb and
-        // keep it per track; the colour sits beside it so neither runs on a normal update.
-        val artUri = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ART_URI).orEmpty()
-        val hasArt = metadata?.containsKey(MediaMetadata.METADATA_KEY_ALBUM_ART) == true ||
-            metadata?.containsKey(MediaMetadata.METADATA_KEY_ART) == true ||
-            metadata?.containsKey(MediaMetadata.METADATA_KEY_DISPLAY_ICON) == true ||
-            artUri.isNotEmpty() || n.getLargeIcon() != null
-        val key = "$title|$artist|$artUri|$hasArt"
-        if (key != artCheckedKey) {
-            artCheckedKey = key
-            val cached = artCache[key]
-            artBitmap = if (cached != null && !cached.isRecycled) cached else {
-                mediaArtwork(metadata, n)?.also { thumb -> if (!thumb.isRecycled) artCache[key] = thumb }
+        // Artwork only changes with the track. Decode it once and keep the 96 px thumb per
+        // track. A miss is never cached as "checked": real players often publish the
+        // notification before the session metadata, so the next update must try again.
+        val key = "$title|$artist"
+        if (key != artKey || artBitmap == null) {
+            artKey = key
+            val cached = artCache[key]?.takeIf { !it.isRecycled }
+            artBitmap = cached ?: mediaArtwork(metadata, n)?.also { thumb ->
+                if (!thumb.isRecycled) artCache[key] = thumb
             }
-            artAccent = artBitmap?.let { ArtworkStyle.of(it)?.primary } ?: artBitmap?.let(AppStyle::fromBitmap)
+            artAccent = artBitmap?.let { ArtworkStyle.of(it)?.primary }
+            if (cached == null) Log.i(
+                "DDIsland",
+                "art track=$key source=${if (artBitmap != null) "found" else "none"} " +
+                    "uri=${metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)?.take(60) ?: "none"} " +
+                    "large=${n.getLargeIcon() != null}",
+            )
         }
 
         ensureOverlayRunning()
@@ -296,13 +328,28 @@ class IslandNotificationListener : NotificationListenerService() {
     }.getOrNull()
 
     private fun mediaArtwork(metadata: MediaMetadata?, n: Notification): Bitmap? {
-        val raw = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        val bitmapArt = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-            ?: artworkFromUri(metadata)
-            ?: largeIcon(n)
-            ?: return null
-        return runCatching { thumb(raw) }.getOrNull()
+        val uri = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ART_URI)
+        val display = metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val order = ArtworkSources.order(
+            hasMetadataArt = bitmapArt != null,
+            hasMetadataUri = !uri.isNullOrBlank(),
+            hasLargeIcon = n.getLargeIcon() != null,
+            hasDisplayIcon = display != null,
+        )
+        for (source in order) {
+            val raw = when (source) {
+                ArtworkSource.METADATA_ART -> bitmapArt
+                ArtworkSource.METADATA_URI -> artworkFromUri(uri)
+                ArtworkSource.LARGE_ICON -> largeIcon(n)
+                ArtworkSource.DISPLAY_ICON -> display
+            } ?: continue
+            val result = runCatching { thumb(raw) }.getOrNull()
+            if (result != null) return result
+        }
+        return null
     }
 
     /** Square centre crop, then one downscale to the 96 px thumb the island draws. */
@@ -317,11 +364,16 @@ class IslandNotificationListener : NotificationListenerService() {
         return out
     }
 
-    private fun artworkFromUri(metadata: MediaMetadata?): Bitmap? {
-        val uriText = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ART_URI)
-            ?: return null
+    private fun artworkFromUri(uriText: String?): Bitmap? {
+        if (uriText.isNullOrBlank()) return null
         val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return null
+        // Player providers often block plain openInputStream but still answer loadThumbnail.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val loaded = runCatching {
+                contentResolver.loadThumbnail(uri, Size(256, 256), null)
+            }.getOrNull()
+            if (loaded != null) return loaded
+        }
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }

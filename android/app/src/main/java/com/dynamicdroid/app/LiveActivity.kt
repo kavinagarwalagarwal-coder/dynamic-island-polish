@@ -8,7 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 
 enum class IslandMode {
-    MUSIC, CALL, TIMER, NAVIGATION, CHARGING, MESSAGE, VOLUME, DEVICE, DOWNLOAD, ALARM, RINGER,
+    MUSIC, CALL, TIMER, NAVIGATION, CHARGING, MESSAGE, DEVICE, DOWNLOAD, ALARM, RINGER,
     /** A short system notice: Wi-Fi, low battery, unplugged, airplane mode, USB, alarm set, paid. */
     EVENT,
     /** The flashlight is on. */
@@ -38,8 +38,7 @@ object IslandScenarios {
         mode == IslandMode.FACE_FAIL || mode == IslandMode.WATCH || mode == IslandMode.CAR ||
         mode == IslandMode.STANDBY || mode == IslandMode.CAST
 
-    fun isBar(mode: IslandMode): Boolean =
-        mode == IslandMode.VOLUME || mode == IslandMode.BRIGHTNESS
+    fun isBar(mode: IslandMode): Boolean = mode == IslandMode.BRIGHTNESS
 
     fun isAlert(mode: IslandMode): Boolean = mode == IslandMode.RECORDING ||
         mode == IslandMode.AIRDROP || mode == IslandMode.FACE_ID ||
@@ -95,7 +94,7 @@ data class LiveActivity(
     val clockBaseElapsed: Long? = chronometerBase?.let {
         SystemClock.elapsedRealtime() + (it - System.currentTimeMillis())
     },
-    /** 0..1 for downloads, volume and device battery; null when unknown or indeterminate. */
+    /** 0..1 for downloads and device battery; null when unknown or indeterminate. */
     val progress: Float? = null,
     val callState: CallState? = null,
     val reply: ReplyAction? = null,
@@ -103,8 +102,6 @@ data class LiveActivity(
     val lost: Boolean = false,
     /** Ringer islands: which state the phone just switched to. */
     val ringer: RingerState? = null,
-    /** Volume island: Do Not Disturb is on (shown on its button). */
-    val dndOn: Boolean = false,
     /** Event islands: which picture to show. */
     val glyph: Glyph? = null,
     /** Sleep island: when the alarm rings (wall clock, ms). */
@@ -115,7 +112,7 @@ data class LiveActivity(
     val shortText: String? = null,
     /** A two-team match: drawn as a sports scoreboard, one team each side of the camera. */
     val scoreboard: Scoreboard? = null,
-    /** 0..1 fill for the volume/brightness bar and the recording level meter. */
+    /** 0..1 fill for the brightness bar and the recording level meter. */
     val level: Float = 0f,
     /** Battery charge for the charging card, straight from BatteryManager. */
     val batteryPercent: Int? = null,
@@ -127,7 +124,7 @@ data class LiveActivity(
     val isAlert: Boolean get() = IslandScenarios.isAlert(mode)
 
     val isTransient: Boolean get() = mode == IslandMode.MESSAGE || mode == IslandMode.CHARGING ||
-        mode == IslandMode.VOLUME || mode == IslandMode.DEVICE || mode == IslandMode.RINGER ||
+        mode == IslandMode.DEVICE || mode == IslandMode.RINGER ||
         mode == IslandMode.EVENT || mode == IslandMode.HOME || isPing || isBar
 
     fun livePositionMs(now: Long = SystemClock.elapsedRealtime()): Long {

@@ -26,7 +26,7 @@ import java.util.concurrent.Executor
 /**
  * Real OS sources for the system-catalogue pings, so they fire without the debug receiver.
  *
- * - volume / brightness: a ContentObserver on the settings provider (hardware keys write there)
+ * - brightness: a ContentObserver on the settings provider (the brightness slider writes there)
  * - Bluetooth / AirPods connect and disconnect: ACL broadcasts
  * - microphone in use: AudioManager's recording callback (orange privacy dot)
  * - camera in use: CameraManager availability (green privacy dot)
@@ -53,9 +53,7 @@ class SystemSignals(
     private val resolver = context.contentResolver
     private val audio = context.getSystemService(AudioManager::class.java)
 
-    private val lastVolumes = intArrayOf(-1, -1, -1)
     private var lastBrightness = -1
-    private var volumeReceiverRegistered = false
     private var lastRinger = -1
     private var micOn = false
     private var cameraOn = false
@@ -90,43 +88,7 @@ class SystemSignals(
 
     private val settingsObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
-            readVolume()
             readBrightness()
-        }
-    }
-
-    // Fallback for devices where the settings ContentObserver is not notified on volume changes.
-    private val volumeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != "android.media.VOLUME_CHANGED_ACTION") return
-            val stream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
-            val value = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
-            if (stream < 0 || value < 0) return
-            notifyVolume(stream, value)
-        }
-    }
-
-    private fun readVolume() {
-        val am = audio ?: return
-        // Volume keys may target the music, ring or system stream depending on what is active, so
-        // watch all three: a change in any of them shows the volume bar instead of missing it.
-        val streams = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING, AudioManager.STREAM_SYSTEM)
-        for (i in streams.indices) {
-            val stream = streams[i]
-            val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
-            val settingKey = when (stream) {
-                AudioManager.STREAM_MUSIC -> "volume_music"
-                AudioManager.STREAM_RING -> "volume_ring"
-                else -> "volume_system"
-            }
-            val setting = runCatching { Settings.System.getInt(resolver, settingKey, -1) }.getOrDefault(-1)
-            val v = if (setting >= 0) setting else am.getStreamVolume(stream)
-            if (lastVolumes[i] < 0) { lastVolumes[i] = v; continue }
-            if (v == lastVolumes[i]) continue
-            lastVolumes[i] = v
-            val pct = Math.round(v * 100f / max)
-            post(ping("volume", IslandMode.VOLUME, "Volume", "$pct%", v / max.toFloat()))
-            return
         }
     }
 
@@ -147,27 +109,6 @@ class SystemSignals(
         lastBrightness = v
         val level = (v / 255f).coerceIn(0f, 1f)
         post(ping("brightness", IslandMode.BRIGHTNESS, "Brightness", "${Math.round(level * 100)}%", level))
-    }
-
-    /**
-     * Pushes a volume bar for an arbitrary stream. Used by the accessibility key handler and the
-     * VOLUME_CHANGED broadcast fallback so the island follows a key press even when the settings
-     * observer is not notified.
-     */
-    fun notifyVolume(stream: Int, value: Int? = null) {
-        val am = audio ?: return
-        if (!IslandFeatures.read(context).volume) return
-        val max = runCatching { am.getStreamMaxVolume(stream) }.getOrDefault(0).coerceAtLeast(1)
-        val v = value ?: runCatching { am.getStreamVolume(stream) }.getOrDefault(0)
-        val idx = when (stream) {
-            AudioManager.STREAM_MUSIC -> 0
-            AudioManager.STREAM_RING -> 1
-            AudioManager.STREAM_SYSTEM -> 2
-            else -> -1
-        }
-        if (idx >= 0) lastVolumes[idx] = v
-        val pct = Math.round(v * 100f / max)
-        post(ping("volume", IslandMode.VOLUME, "Volume", "$pct%", v / max.toFloat()))
     }
 
     // ------------------------------------------------------------ receivers
@@ -450,7 +391,6 @@ class SystemSignals(
 
     fun start() {
         // Seed the values so registering the observers does not fire a fake ping.
-        readVolume()
         readBrightness()
         lastRinger = audio?.ringerMode ?: -1
         // A sticky battery broadcast arrives right after registering. Seed from it so starting
@@ -469,16 +409,6 @@ class SystemSignals(
             }
         }
         resolver.registerContentObserver(Settings.System.CONTENT_URI, true, settingsObserver)
-        if (!volumeReceiverRegistered) {
-            runCatching {
-                ContextCompat.registerReceiver(
-                    context, volumeReceiver,
-                    IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
-                    ContextCompat.RECEIVER_EXPORTED,
-                )
-                volumeReceiverRegistered = true
-            }
-        }
         ContextCompat.registerReceiver(
             context, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
             ContextCompat.RECEIVER_EXPORTED,
@@ -509,10 +439,6 @@ class SystemSignals(
 
     fun stop() {
         resolver.unregisterContentObserver(settingsObserver)
-        if (volumeReceiverRegistered) {
-            runCatching { context.unregisterReceiver(volumeReceiver) }
-            volumeReceiverRegistered = false
-        }
         runCatching { context.unregisterReceiver(batteryReceiver) }
         runCatching { context.unregisterReceiver(ringerReceiver) }
         runCatching { context.unregisterReceiver(bluetoothReceiver) }
