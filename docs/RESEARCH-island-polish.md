@@ -690,3 +690,47 @@ shows and can do now.
   a ringing call or outside call audio.
 - Everything above was compiled and unit-tested locally. The call buttons were not tried on a
   real SIM call in this pass; Kavin should check speaker, mute and end on his phone (see below).
+
+## 18. The bar must never move in from the corner (2026-12-28)
+
+Report from a real phone on `e1a3f3d`: after a card is compacted back to the pill, about three
+seconds later the whole overlay seemed to slide in from the left-top corner of the screen.
+
+### Root cause
+
+The island drawing never jumps. The **window** did. Android 12 and later animate a window whose
+frame moves: `WindowState.handleWindowMovedIfNeeded()` calls `canPlayMoveAnimation()` and then
+`startMoveAnimation(left, top)` in `frameworks/base`. An overlay window is re-laid out after every
+card animation settles (`onSettled()` shrinks the window back to the pill size), and it is removed
+and added again when the accessibility host or the configuration changes. The platform then slides
+the new frame from the last frame it had. On a real phone that last frame is the window origin at
+the top-left, so the whole bar travels in from the corner. The gap matches the delayed work after
+a collapse (the settle, then the next notification update), which is why it looked like a 3-second
+timer.
+
+### Fix
+
+`IslandWindowMotion` turns that platform animation off for the island window:
+
+- `windowAnimations = 0`, so a re-attached window never plays an enter animation.
+- API 34+: `WindowManager.LayoutParams.setCanPlayMoveAnimation(false)`.
+- API 26-33: the same switch through the hidden AOSP private flag
+  `PRIVATE_FLAG_NO_MOVE_ANIMATION (0x40)`, set by reflection and ignored on failure.
+
+It is applied when the window is created and again in `applyGestureWindowMode()`, which every
+relayout path calls (`render()` via `growWindow()`, `onSettled()`, `onDragSpace()`). The island's
+own springs stay the only visible movement: swipe up still expands, swipe down on the card still
+collapses, side swipe still cycles, and the gesture bar keeps its bottom anchor and steady look.
+
+### Tests
+
+- `IslandWindowMotionTest` (JVM): the public switch starts at Android 14, and the private flag is
+  the AOSP `0x40` value.
+- `IslandWindowMotionTest` (instrumented): real `WindowManager.LayoutParams` end up with
+  `windowAnimations == 0` and the no-move switch set, and it stays set after a later resize.
+
+### Needs a real phone
+
+- Collapse a card and watch the pill for ten seconds: it must stay in place, with no slide from a
+  corner. Check the pill, the camera ring and the gesture bar.
+- Rotate the phone and unlock it, then collapse a card again: the window is rebuilt in those paths.

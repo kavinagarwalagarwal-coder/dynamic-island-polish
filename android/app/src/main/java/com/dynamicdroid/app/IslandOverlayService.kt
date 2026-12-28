@@ -433,6 +433,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        // The island draws its own motion: the platform must never slide the window itself.
+        IslandWindowMotion.apply(lp)
         applyGestureWindowMode(lp, view.gestureBarActive())
         params = lp
         if (runCatching { wm.addView(view, lp) }.isFailure) {
@@ -893,6 +895,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
      * The pill and camera ring keep the top-anchored, no-limits layout behind the status bar.
      */
     private fun applyGestureWindowMode(lp: WindowManager.LayoutParams, gesture: Boolean): Boolean {
+        // Every relayout passes here, so the no-move switch is restored even on a new window.
+        IslandWindowMotion.apply(lp)
         var changed = false
         val noLimits = WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         val flags = if (gesture) lp.flags and noLimits.inv() else lp.flags or noLimits
