@@ -765,3 +765,23 @@ both `render()` and `onSettled()`, so the window flags can no longer disagree.
 `IslandInteractionTest.compactBarTakesTouchesOnlyOnItsHandleNotOverTheKeyboard`: the handle is
 inside the region, the bar's bottom gap (over the keyboard) and the empty space above the handle
 are outside it, the swipe-up still expands, and an open card keeps the whole window.
+
+## 20. The style switch keeps the live card and its window (2026-12-28)
+
+**What Kavin saw:** while a live activity showed, switching the island style (pill, gesture bar,
+camera ring) made the current activity stop showing.
+
+**Cause:** gravity, inset fitting, flags, window type and size all follow the style, but a style
+change only re-read the features and pushed the new values into the window that was added for the
+old style. The new style therefore had to draw in a window made for another style, and the live
+card did not show the way it does when the style is set before the window exists.
+
+**Fix:** `IslandStyleSwitch.needsNewWindow` decides when a style change must rebuild the window.
+`IslandOverlayService` then takes the window down and adds it again for the new style
+(`reattach(playIntro = false)`), which also stops the wake intro from playing on the switch, and
+`render()` puts the same live activity back with its card, controls, album art and times. Other
+settings changes still only re-read the features.
+
+**Tests:** JVM `IslandStyleSwitchTest` (only a real style change rebuilds the window). Instrumented
+`IslandStyleSwitchTest` draws the view through pill -> camera ring -> gesture bar -> pill and checks
+that the same activity stays and that the island paints pixels in every style.

@@ -24,6 +24,18 @@ class DebugActivityReceiver : BroadcastReceiver() {
             IslandBus.remove(key)
             return
         }
+        // Style switch from adb, exactly as the settings page does it: write the choice, then
+        // ask the running overlay to re-read its features.
+        intent.getStringExtra("style")?.let { name ->
+            runCatching { IslandStyle.valueOf(name) }.onSuccess { style ->
+                IslandFeatures.setIslandStyle(context, style)
+                context.startService(
+                    Intent(context, IslandOverlayService::class.java)
+                        .setAction(IslandOverlayService.ACTION_CUSTOMIZATION)
+                )
+            }
+            return
+        }
         runCatching {
             context.startForegroundService(Intent(context, IslandOverlayService::class.java))
         }

@@ -351,8 +351,16 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             island?.applyTheme(IslandPreferences.readTheme(this))
         }
         if (intent?.action == ACTION_CUSTOMIZATION) {
+            val previousStyle = features.islandStyle
             features = IslandFeatures.read(this)
-            island?.applyFeatures(features)
+            // Gravity, inset fitting, flags and size all follow the style, and a relayout keeps the
+            // frame the window was added with. So a style change takes the window down and adds it
+            // again; render() then puts the live activity back in the new style.
+            if (IslandStyleSwitch.needsNewWindow(previousStyle, features.islandStyle)) {
+                reattach(playIntro = false)
+            } else {
+                island?.applyFeatures(features)
+            }
             devices?.stop(); devices?.start()
             events?.refresh()
             // The cricket switch is absolute: off stops the download and clears the pill now.
