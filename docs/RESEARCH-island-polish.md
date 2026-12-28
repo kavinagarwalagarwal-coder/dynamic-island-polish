@@ -567,3 +567,68 @@ New in `docs/images/polish/` (dark and light): `expanded-music-no-art`, `expande
 - Long titles and artist names, and a track change while the bar or card stays open (colour cross-fade plus content cross-fade).
 - The round handle and its touch box against the phone's real home/recents gesture zone, with a thumb and with two stacked activities.
 - Battery and frame behaviour over a long music session, since colour extraction runs once per track on the main thread.
+
+## 16. Gesture bar real-phone reliability (2026-12-28)
+
+Report from a real phone on `10aa94b`: with the gesture bar style chosen, about half the time a live
+activity never showed the bar, and when it did the bar appeared and disappeared as if glitching.
+
+### Root causes
+
+1. **A notification refresh was treated as an activity end.** Music players and timers refresh a
+   live notification by cancelling it and posting it again (often with a new notification id).
+   `onNotificationRemoved` removed the activity from `ongoing` at once, so `render()` had nothing to
+   show: `barFade` fell to 0 and the bar faded out. The re-post a few milliseconds later faded it
+   back in. That is the "comes and goes" flicker.
+2. **The app cooldown then kept the refreshed card away.** The removal wrote `lastEnded[package]`,
+   and the re-post arrived as a new key, so `IslandFilterRules` applied the 60-second `COOLDOWN`
+   (on by default). The activity stayed invisible for up to a minute: the "it does not show up" half.
+   This also explains why the same player worked one time and not the next.
+3. **The bottom window decided "fullscreen" from the status bar.** The gesture bar window is
+   bottom-anchored and fits only the navigation bar. `onApplyWindowInsets` still read
+   `isVisible(statusBars)` and reported fullscreen, so a video, a game, or a relayout could make
+   `render()` conceal the island. A conceal report that stood then cleared and stood again is a
+   second flicker path, and a standing `fullscreen = true` hid the bar for the whole activity.
+4. **The navigation mode was cached from a guess.** The first `gestureBarActive()` call ran before the
+   window had any insets, so the measurement fell back to the `navigation_bar_height` dimension. On
+   phones where that dimension is 48 dp in gesture mode the guess said "three-button navigation",
+   was cached, and the chosen bar style silently drew the top pill instead for the whole session.
+5. **The notification listener was never rebound.** Android unbinds a notification listener in the
+   background. Nothing called `requestRebind`, so after the unbind no notification reached the
+   island until the app was opened again or the phone rebooted.
+
+### Fix
+
+- `IslandEndGrace` (`IslandSteadiness.kt`): a removed card stays up for `REPOST_GRACE_MS` = 1.5 s.
+  A post with the same key, or with the same app and kind of activity, revives it: the card never
+  ends, so it never blinks and `lastEnded` is never written, so the cooldown never eats it. The
+  service ends the card only when no re-post arrives in the window.
+- `IslandOverlayService.render()`: a fullscreen app can no longer conceal the island in gesture bar
+  style (`fullscreen && !view.gestureBarActive()`).
+- `IslandView.onApplyWindowInsets()`: near the status bar is not where the bottom bar lives, so the
+  gesture bar reports `fullscreen = false` instead of reading the status bar, and clears a report
+  left over from the pill style.
+- `IslandView`: the navigation mode is read once per view, `gestureNavDetected` is kept only when a
+  readable system mode or a real measured bottom inset supports it, and the dimension is only a
+  first-frame guess.
+- `IslandNotificationListener.onListenerDisconnected()`: asks the system for the listener again
+  after 2 s, but only while the user still has notification access switched on.
+
+### Tests
+
+- `IslandSteadinessTest` (7 tests, JVM): grace window, re-post with the same key, re-post with a
+  new id, a different kind of activity from the same app, a different app, a second hold, `clear`.
+- `IslandInteractionTest.gestureBarIgnoresHiddenStatusBarInsets`: with music live and the bar on,
+  a hidden status bar plus a relayout must not fade the bar and must not report fullscreen.
+- `IslandGestureBarTest` and `IslandResponseTimingTest` are unchanged: no volume UI came back, the
+  album artwork path and the swipe set are untouched.
+
+### Needs a real phone
+
+- Play music from a player that refreshes its notification often (Spotify, YouTube Music, Poweramp)
+  and leave the screen on the home screen: the bar and handle must stay up for the whole track, with
+  no blink at track changes or pause/resume.
+- Start a timer and let it run past several of its own notification updates.
+- Open a fullscreen video, then come back: the bar must stay.
+- Lock and unlock the phone: the bar returns once and stays.
+- Logcat tag `DDIsland` prints nothing for this path on purpose; the bar either stays or it does not.

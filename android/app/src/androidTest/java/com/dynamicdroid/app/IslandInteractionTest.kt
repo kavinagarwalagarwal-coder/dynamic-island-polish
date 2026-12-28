@@ -672,4 +672,48 @@ class IslandInteractionTest {
         settle(v)
         assertEquals(IslandIdentity.readable(IslandIdentity.TIMER), v.activeTintForTest())
     }
+
+    /** Only records the fullscreen reports the service would act on. */
+    private class FullscreenRecorder : IslandView.Callbacks {
+        val reports = ArrayList<Boolean>()
+        override fun onFullscreenChanged(fullscreen: Boolean) { reports += fullscreen }
+    }
+
+    /**
+     * Real phones hid the bottom bar at random: a fullscreen app, or its own bottom-anchored window
+     * relayouting, made the status-bar inset say "hidden". The bar must ignore that entirely.
+     */
+    @Test fun gestureBarIgnoresHiddenStatusBarInsets() {
+        val rec = FullscreenRecorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+            v.show(music, Presentation.COMPACT)
+        }
+        settle(v); draw(v)
+        val fade = IslandView::class.java.getDeclaredField("barFade").apply { isAccessible = true }.get(v) as Spring
+        val before = fade.value
+        assertTrue("Bar must be visible while music is live", before > 0.99f)
+        instrumentation.runOnMainSync {
+            if (Build.VERSION.SDK_INT >= 30) {
+                // A video hides the status bar and the overlay window relayouts: both used to
+                // conceal the island for as long as the report stood.
+                v.onApplyWindowInsets(WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 0, 0, 0))
+                    .setVisible(WindowInsets.Type.statusBars(), false)
+                    .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, (24 * density).toInt()))
+                    .build())
+            }
+        }
+        settle(v); draw(v)
+        assertEquals("A hidden status bar must not fade the bottom bar", before, fade.value, 0.001f)
+        assertFalse("A hidden status bar must not mean fullscreen for the bar", rec.reports.any { it })
+        val handle = handleRectFor(v)
+        assertFalse("The handle stays drawn", handle.isEmpty)
+        assertTrue("The handle stays inside the window", handle.bottom <= v.height)
+        assertEquals(music.key, v.activity?.key)
+    }
 }

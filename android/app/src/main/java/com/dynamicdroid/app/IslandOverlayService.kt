@@ -79,6 +79,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     /** Alerts queue instead of stacking: the second waits for the first's dwell. */
     private val transientQueue = ArrayDeque<LiveActivity>()
     private val clearTransient = Runnable { popTransient() }
+    /** Cards whose notification was just removed: the app may re-post it in a moment. */
+    private val endGrace = IslandEndGrace()
 
     /** Order for the pill: a call, then music, a timer, a download, then everything else. */
     private fun activityRank(mode: IslandMode): Int = IslandStack.rank(mode)
@@ -520,7 +522,9 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         // island also hides behind the keyguard instead of leaving a black pill on the lock screen.
         val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
         val mediaApp = features.hideForMedia && foregroundPkg in MEDIA_PACKAGES
-        val concealed = (fullscreen && a?.mode != IslandMode.CALL) || locked ||
+        // The bottom bar sits under no system bar, so a fullscreen app cannot hide it.
+        val hidesForFullscreen = fullscreen && !view.gestureBarActive()
+        val concealed = (hidesForFullscreen && a?.mode != IslandMode.CALL) || locked ||
             (a == null && !features.idlePill) || (mediaApp && a?.mode != IslandMode.CALL)
         view.setConcealed(concealed)
         // A settled idle or hidden window is touch-through; restore touches the moment something shows.
@@ -579,6 +583,13 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                 }
             }
         } else {
+            // A re-post of a held card is the same activity, not a new one: drop its grace, so the
+            // cooldown never blocks it and the card never blinks between the two posts.
+            for (heldKey in endGrace.revive(activity.key, activity.packageName, activity.mode)) {
+                if (heldKey != activity.key) ongoing.remove(heldKey)
+            }
+            handler.removeCallbacks(graceEnd)
+            scheduleGraceEnd()
             val isNew = ongoing[activity.key] == null
             ongoing.remove(activity.key)
             ongoing[activity.key] = activity
@@ -615,13 +626,43 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             stackListOpen = false
             handler.removeCallbacks(clearTransient)
             endedKey = key
+            render()
+            return
         }
-        ongoing.remove(key)?.let { removed ->
-            noteEnded(key, removed)
-            presentation = Presentation.COMPACT
-            if (ongoing.isEmpty()) watcher?.stop()
+        val removed = ongoing[key]
+        if (removed != null) {
+            // Apps refresh a live notification by cancelling and posting it again. Hold the card
+            // for a moment instead of ending it, so the bar never blinks out and back and the
+            // cooldown never treats the refreshed card as a new activity.
+            endGrace.hold(key, removed.packageName, removed.mode, SystemClock.elapsedRealtime())
+            scheduleGraceEnd()
+            return
         }
         render()
+    }
+
+    /** Ends a held card once its grace window has passed, then waits for the next one. */
+    private val graceEnd = object : Runnable {
+        override fun run() {
+            var ended = false
+            for (key in endGrace.expired(SystemClock.elapsedRealtime())) {
+                ongoing.remove(key)?.let { removed ->
+                    noteEnded(key, removed)
+                    ended = true
+                }
+            }
+            if (!ended) { scheduleGraceEnd(); return }
+            presentation = Presentation.COMPACT
+            if (ongoing.isEmpty()) watcher?.stop()
+            render()
+            scheduleGraceEnd()
+        }
+    }
+
+    private fun scheduleGraceEnd() {
+        handler.removeCallbacks(graceEnd)
+        if (endGrace.waiting() == 0) return
+        handler.postDelayed(graceEnd, IslandEndGrace.REPOST_GRACE_MS)
     }
 
     /** Remember when a card ended: the cooldown and the clean-end fallback both read this. */

@@ -103,6 +103,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var gestureNavOverride: Boolean? = null
     private var gestureNavDetected: Boolean? = null
     private var gestureFallbackLogged = false
+    // The system's navigation mode, read once per view. A readable mode is evidence and settles
+    // the style; a guessed dimension is not, so it is never cached.
+    private val navModeSetting = readNavigationMode()
+    private val navModeResource = readConfigNavigationMode()
+    private val navModeKnown = navModeSetting != -1 || navModeResource != -1
     private val gestureBarRect = RectF()
     private val gestureHandleRect = RectF()
     private val gestureHandleHit = RectF()
@@ -378,19 +383,27 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (id != 0) resources.getInteger(id) else -1
     }.getOrDefault(-1)
 
-    private fun isGestureNavigation(): Boolean = gestureNavDetected ?: detectGestureNavigation().also {
-        gestureNavDetected = it
+    /**
+     * Keeps the answer only when it rests on evidence: a readable system mode or a real measured
+     * bottom inset. A first guess from the navigation-bar dimension used to be cached before the
+     * window had any insets, and on a real phone that guess could say "button navigation" for the
+     * whole session, so the chosen bar style silently showed the top pill instead.
+     */
+    private fun isGestureNavigation(): Boolean {
+        gestureNavDetected?.let { return it }
+        val detected = detectGestureNavigation()
+        if (navModeKnown || gestureNavInset > 0f) gestureNavDetected = detected
+        return detected
     }
 
-    private fun detectGestureNavigation(): Boolean {
-        val measured = if (gestureNavInset > 0f) gestureNavInset else systemDimen("navigation_bar_height")
-        return IslandGestureBar.isGestureNavigation(
-            settingsMode = readNavigationMode(),
-            resourceMode = readConfigNavigationMode(),
-            measuredInsetPx = measured,
-            density = resources.displayMetrics.density,
-        )
-    }
+    private fun detectGestureNavigation(): Boolean = IslandGestureBar.isGestureNavigation(
+        settingsMode = navModeSetting,
+        resourceMode = navModeResource,
+        // Only a measured inset is evidence; the dimension is a guess for the first frame.
+        measuredInsetPx = if (gestureNavInset > 0f || navModeKnown) gestureNavInset
+        else systemDimen("navigation_bar_height"),
+        density = resources.displayMetrics.density,
+    )
 
     /** Test hook: pretend the system uses gesture navigation with this bottom inset in px. */
     internal fun setGestureBarForTest(insetBottomPx: Float) {
@@ -1404,12 +1417,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         // Videos, photos and games hide the system status bar; overlays see that in their insets.
         if (anchorToCutout && Build.VERSION.SDK_INT >= 30) {
-            // Some windows (accessibility overlays, no-limits overlays) never see the status bar
-            // at all. Only trust "hidden" after this window has seen it visible, otherwise the
-            // island would stay tucked away forever.
-            val visible = insets.isVisible(WindowInsets.Type.statusBars())
-            if (visible) sawStatusBar = true
-            reportFullscreen(sawStatusBar && !visible)
+            if (gestureBarActive()) {
+                // The bottom bar is nowhere near the status bar, and its bottom-anchored window
+                // does not fit the status bar, so the inset says nothing about fullscreen apps.
+                // Reporting it hid the bar at random on real phones; clear any stale state instead.
+                reportFullscreen(false)
+            } else {
+                // Some windows (accessibility overlays, no-limits overlays) never see the status bar
+                // at all. Only trust "hidden" after this window has seen it visible, otherwise the
+                // island would stay tucked away forever.
+                val visible = insets.isVisible(WindowInsets.Type.statusBars())
+                if (visible) sawStatusBar = true
+                reportFullscreen(sawStatusBar && !visible)
+            }
         }
         return super.onApplyWindowInsets(insets)
     }

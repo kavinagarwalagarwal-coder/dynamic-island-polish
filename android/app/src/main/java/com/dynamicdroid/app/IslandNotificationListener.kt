@@ -35,6 +35,9 @@ class IslandNotificationListener : NotificationListenerService() {
         /** MERGE-TODO: main's pop-up control reads this; set while access is connected. */
         @Volatile var instance: IslandNotificationListener? = null
             private set
+
+        /** Wait before asking the system for the listener again. */
+        private const val REBIND_DELAY_MS = 2_000L
     }
     private val main = Handler(Looper.getMainLooper())
     private var mediaNotification: StatusBarNotification? = null
@@ -84,7 +87,25 @@ class IslandNotificationListener : NotificationListenerService() {
         IslandBus.mediaControl = null
         stopSessionWatch()
         super.onListenerDisconnected()
+        // The system unbinds a notification listener in the background and nothing brings it back
+        // on its own. Without this rebind no music or timer notification reached the island until
+        // the next reboot or the app was opened again, which looked like a card that never appears.
+        if (!isAccessEnabled()) return
+        main.postDelayed({
+            runCatching {
+                requestRebind(ComponentName(this, IslandNotificationListener::class.java))
+            }
+        }, REBIND_DELAY_MS)
     }
+
+    /** True while the user still has this listener switched on in notification access. */
+    private fun isAccessEnabled(): Boolean = runCatching {
+        Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+            ?.split(':')
+            ?.mapNotNull { ComponentName.unflattenFromString(it) }
+            ?.any { it.packageName == packageName && it.className == IslandNotificationListener::class.java.name }
+            ?: false
+    }.getOrDefault(false)
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
