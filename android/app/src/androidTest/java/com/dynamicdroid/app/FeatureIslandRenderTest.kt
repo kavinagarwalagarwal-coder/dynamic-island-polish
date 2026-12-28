@@ -85,6 +85,12 @@ class FeatureIslandRenderTest {
             Triple("feature-download-compact", activity("dl", IslandMode.DOWNLOAD, "holiday-photos.zip", "48 MB of 106 MB", "Chrome", .45f), Presentation.COMPACT),
             Triple("feature-alarm", activity("alarm", IslandMode.ALARM, "7:30 · Wake up", "", "Alarm", actions = listOf("Snooze", "Dismiss")), Presentation.EXPANDED),
             Triple("feature-calling", activity("calling", IslandMode.CALL, "Mom", "", "Phone", actions = listOf("Hang up"), callState = CallState.CALLING), Presentation.EXPANDED),
+            // Connected call: speaker, mute and end. The screenshot keeps the layout honest.
+            Triple("feature-call-active", activity("call", IslandMode.CALL, "Rahul", "", "WhatsApp",
+                actions = listOf("Hang up"), callState = CallState.ACTIVE)
+                .copy(clockBaseElapsed = SystemClock.elapsedRealtime() - 83_000L), Presentation.EXPANDED),
+            Triple("feature-call-incoming", activity("callin", IslandMode.CALL, "Mom", "mobile", "Phone",
+                actions = listOf("Decline", "Answer"), callState = CallState.INCOMING), Presentation.EXPANDED),
             Triple("feature-calling-compact", activity("calling", IslandMode.CALL, "Mom", "", "Phone", callState = CallState.CALLING), Presentation.COMPACT),
             Triple("feature-message-medium", activity("msg", IslandMode.MESSAGE, "Maya", "Liked your photo and left a comment", "Instagram", withReply = true), Presentation.COMPACT),
             Triple("feature-message-reply", activity("msg", IslandMode.MESSAGE, "Maya", "Liked your photo and left a comment", "Instagram", actions = listOf("Like"), withReply = true), Presentation.EXPANDED),

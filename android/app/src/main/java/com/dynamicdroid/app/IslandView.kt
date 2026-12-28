@@ -475,7 +475,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         return when (a.mode) {
             IslandMode.MUSIC -> dp(164f)
             IslandMode.TIMER -> dp(if (hasActions) 176f else 124f)
-            IslandMode.CALL -> dp(if (hasActions) 160f else 120f)
+            IslandMode.CALL -> callCardHeight(a)
             IslandMode.RECORDING, IslandMode.VOICE_MEMO -> dp(if (hasActions) 156f else 116f)
             IslandMode.DOWNLOAD, IslandMode.NAVIGATION, IslandMode.ALARM, IslandMode.CHARGING ->
                 dp(if (hasActions) 156f else 120f)
@@ -776,6 +776,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var barRight = 0f
     private var barY = -1000f
     private val actionHits = ArrayList<Pair<RectF, IslandAction>>()
+    // Speaker and mute do not fire a PendingIntent, so they keep their own hit list.
+    private val audioHits = ArrayList<Pair<RectF, CallControl>>()
+    private var pressedAudio: CallControl? = null
     // Rects for [actionHits], reused across frames so a live card draws without allocating.
     private val hitPool = ArrayList<RectF>()
     private var hitPoolIndex = 0
@@ -1210,18 +1213,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         return when (a.mode) {
             IslandMode.MUSIC -> Spec(w, band + dp(176f), r, screenCenter())
-            IslandMode.CALL -> Spec(
-                w,
-                band + dp(
-                    when {
-                        visibleActions(a).size >= 2 -> 152f
-                        visibleActions(a).isNotEmpty() -> 120f
-                        else -> 108f
-                    },
-                ),
-                r,
-                screenCenter(),
-            )
+            IslandMode.CALL -> Spec(w, band + callCardHeight(a), r, screenCenter())
             IslandMode.MESSAGE -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 100f else 148f), r, screenCenter())
             IslandMode.CHARGING -> Spec(w, band + dp(112f), r, screenCenter())
             // The peek is digits + ring only; with actions the island grows to a three-button card.
@@ -1552,6 +1544,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         @Suppress("NAME_SHADOWING")
         val liveTimer = isLiveTimer(a)
         actionHits.clear()
+        audioHits.clear()
         mediaHits.clear()
         stackHits.clear()
         hitPoolIndex = 0
@@ -1835,7 +1828,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun compactValue(a: LiveActivity): String? = when (a.mode) {
         // The music pill shows the artwork-coloured waveform instead of a countdown.
         IslandMode.MUSIC -> null
-        IslandMode.CALL -> a.chronometerText()
+        IslandMode.CALL -> a.chronometerText() ?: callStatusText(a)
         IslandMode.TIMER -> a.chronometerText()
         IslandMode.DOWNLOAD -> a.progress?.let { "${(it * 100f + 0.5f).toInt()}%" }
         IslandMode.CHARGING -> (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull())?.let { "$it%" }
@@ -2983,63 +2976,176 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
     }
 
+    private fun callAction(a: LiveActivity, control: CallControl): IslandAction? =
+        a.actions.firstOrNull { CallControls.controlOf(it.label) == control }
+
+    private fun callStateOf(a: LiveActivity): CallState =
+        a.callState ?: IslandSignals.callState(0, a.actions.map { it.label }, a.chronometerText() != null)
+
+    private fun callStatusText(a: LiveActivity): String? = when (callStateOf(a)) {
+        CallState.INCOMING -> "Incoming"
+        CallState.CALLING -> "Calling…"
+        else -> null
+    }
+
+    /** Room for the header plus one control row, or just the header when no control exists. */
+    private fun callCardHeight(a: LiveActivity): Float {
+        val state = callStateOf(a)
+        val demo = a.key.startsWith("demo-")
+        val canRoute = CallAudio.read(context, demo).canRoute
+        val hasRow = if (state == CallState.INCOMING) {
+            callAction(a, CallControl.ANSWER) != null || callAction(a, CallControl.DECLINE) != null ||
+                callAction(a, CallControl.END) != null
+        } else {
+            CallControls.offersAudio(state, canRoute) ||
+                callAction(a, CallControl.END) != null || callAction(a, CallControl.DECLINE) != null
+        }
+        return dp(if (hasRow) 170f else 112f)
+    }
+
+    /**
+     * The call card: who it is with, the live status, and the buttons that make sense right now.
+     * Speaker and mute are quiet until they are on (mute turns red when muted); end is red;
+     * incoming calls get decline and answer. Every button does real work: the notification's own
+     * action where the dialer offers one, otherwise the phone's real communication route and
+     * microphone through AudioManager. A control the phone cannot offer is never drawn.
+     */
     private fun drawCallExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val pad = dp(16f)
         val l = rect.left + pad
         val rr = rect.right - pad
-        val decline = findAction(a, "decline", "reject", "hang up", "end", "dismiss")
-        val accept = findAction(a, "answer", "accept")
-        // With a button in the row the text column is ~100 dp, so the clock drops the app prefix
-        // instead of ellipsising the only thing that is actually live.
-        val hasButton = decline != null || accept != null
-        val sub = when {
-            a.chronometerText() == null -> a.subtitle.ifBlank { a.appLabel }
-            hasButton -> a.chronometerText()!!
-            else -> "${a.appLabel} · ${a.chronometerText()}"
-        }
-        if (decline != null && accept != null) {
-            // Two buttons do not fit beside the name: stack them under it.
-            val av = dp(44f)
-            val top = rect.top + dp(16f)
-            drawAvatar(canvas, a, if (mirrored) rr - av else l, top, av, alpha)
-            val tx = if (mirrored) rr - av - dp(12f) else l + av + dp(12f)
-            val textW = rr - l - av - dp(12f)
-            text(canvas, sub, tx, top + dp(18f), textW, smallPaint, GREY, alpha, alignRight = mirrored)
-            text(canvas, a.title, tx, top + dp(38f), textW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
-            val btn = dp(56f)
-            val gap = dp(24f)
-            val total = btn * 2 + gap
-            val by = rect.bottom - dp(16f) - btn / 2f
-            val ax = rect.centerX() - total / 2f
-            drawCallButton(canvas, ax, by - btn / 2, btn, AppStyle.GREEN, false, alpha)
-            actionHits.add(hitRect(ax, by - btn / 2, ax + btn, by + btn / 2) to accept)
-            val dx = ax + btn + gap
-            drawCallButton(canvas, dx, by - btn / 2, btn, NothingStyle.red, true, alpha)
-            actionHits.add(hitRect(dx, by - btn / 2, dx + btn, by + btn / 2) to decline)
-            return
-        }
+        val demo = a.key.startsWith("demo-")
+        val state = callStateOf(a)
+        val audio = CallAudio.read(context, demo)
+        val answer = callAction(a, CallControl.ANSWER)
+        val decline = callAction(a, CallControl.DECLINE)
+        val end = callAction(a, CallControl.END) ?: decline
+        val incomingDecline = decline ?: if (state == CallState.INCOMING) end else null
+
+        // Header row: photo, name, live status, app label.
         val av = dp(44f)
-        val cy = rect.centerY()
-        drawAvatar(canvas, a, if (mirrored) rr - av else l, cy - av / 2, av, alpha)
-        val btn = dp(56f)
-        // Buttons stack from the trailing edge; in RTL the name sits to their left.
-        var free = if (mirrored) l else rr
-        if (decline != null) {
-            val x = if (mirrored) free else free - btn
-            drawCallButton(canvas, x, cy - btn / 2, btn, NothingStyle.red, true, alpha)
-            actionHits.add(hitRect(x, cy - btn / 2, x + btn, cy + btn / 2) to decline)
-            free = if (mirrored) x + btn + dp(12f) else x - dp(12f)
+        val top = rect.top + dp(16f)
+        drawAvatar(canvas, a, l, top, av, alpha)
+        val tx = l + av + dp(12f)
+        text(canvas, a.appLabel, rr, top + dp(11f), dp(104f), smallPaint, GREY, alpha, alignRight = true)
+        text(canvas, a.title.ifBlank { a.appLabel }, tx, top + dp(30f), rr - tx, titlePaint, Color.WHITE, alpha)
+        var status = CallControls.status(state, a.chronometerText())
+        if (state == CallState.INCOMING && answer == null) {
+            status = "Incoming call · answer in ${a.appLabel}"
         }
-        if (accept != null) {
-            val x = if (mirrored) free else free - btn
-            drawCallButton(canvas, x, cy - btn / 2, btn, AppStyle.GREEN, false, alpha)
-            actionHits.add(hitRect(x, cy - btn / 2, x + btn, cy + btn / 2) to accept)
-            free = if (mirrored) x + btn + dp(12f) else x - dp(12f)
+        val connected = state == CallState.ACTIVE
+        text(canvas, status, tx, top + dp(51f), rr - tx,
+            if (connected) bodyPaint else titlePaint, if (connected) GREY else Color.WHITE, alpha)
+
+        // Control row: 52 dp circles, evenly spaced and never wider than the card.
+        val btn = dp(52f)
+        val cy = rect.bottom - dp(16f) - btn / 2f
+        val controls = CallControls.row(state) { control ->
+            when (control) {
+                CallControl.ANSWER -> answer != null
+                CallControl.DECLINE -> incomingDecline != null
+                CallControl.SPEAKER -> audio.canRoute || callAction(a, CallControl.SPEAKER) != null
+                CallControl.MUTE -> audio.canRoute || callAction(a, CallControl.MUTE) != null
+                CallControl.END -> end != null
+                else -> false
+            }
         }
-        val tx = if (mirrored) rr - av - dp(16f) else l + av + dp(16f)
-        val maxW = if (mirrored) tx - free else free - tx
-        text(canvas, sub, tx, cy - dp(8f), maxW, smallPaint, Color.WHITE, alpha, alignRight = mirrored)
-        text(canvas, a.title, tx, cy + dp(18f), maxW, titlePaint, Color.WHITE, alpha, alignRight = mirrored)
+        if (controls.isEmpty()) return
+        val gap = dp(22f)
+        val total = btn * controls.size + gap * (controls.size - 1)
+        var cx = rect.centerX() - total / 2f + btn / 2f
+        for (control in controls) {
+            val half = btn / 2f
+            when (control) {
+                CallControl.ANSWER -> {
+                    drawCallButton(canvas, cx - half, cy - half, btn, AppStyle.GREEN, false, alpha)
+                    answer?.let { actionHits.add(hitRect(cx - half, cy - half, cx + half, cy + half) to it) }
+                }
+                CallControl.DECLINE, CallControl.END -> {
+                    drawCallButton(canvas, cx - half, cy - half, btn, NothingStyle.red, true, alpha)
+                    val target = if (control == CallControl.DECLINE) incomingDecline ?: end else end
+                    target?.let { actionHits.add(hitRect(cx - half, cy - half, cx + half, cy + half) to it) }
+                }
+                else -> {
+                    val on = when (control) {
+                        CallControl.SPEAKER -> audio.speakerOn
+                        CallControl.MUTE -> audio.muted
+                        else -> false
+                    }
+                    val pressed = pressedAudio == control
+                    fillPaint.color = when {
+                        control == CallControl.MUTE && on -> withAlpha(NothingStyle.red, alpha * 210 / 255)
+                        on -> withAlpha(Color.WHITE, alpha * 62 / 255)
+                        pressed -> withAlpha(Color.WHITE, alpha * 40 / 255)
+                        else -> withAlpha(Color.WHITE, alpha * 16 / 255)
+                    }
+                    canvas.drawCircle(cx, cy, half, fillPaint)
+                    if (control == CallControl.SPEAKER) {
+                        drawSpeakerIcon(canvas, cx, cy, dp(22f), withAlpha(Color.WHITE, alpha))
+                    } else {
+                        drawMicIcon(canvas, cx, cy, dp(20f), withAlpha(Color.WHITE, alpha), on)
+                    }
+                    audioHits.add(hitRect(cx - dp(26f), cy - dp(26f), cx + dp(26f), cy + dp(26f)) to control)
+                }
+            }
+            cx += btn + gap
+        }
+    }
+
+    /** Speaker and mute change the real route in place, then the button lights up. */
+    private fun callAudioTap(control: CallControl) {
+        val a = activity ?: return
+        val demo = a.key.startsWith("demo-")
+        val ok = if (control == CallControl.SPEAKER) CallAudio.toggleSpeaker(context, demo)
+        else CallAudio.toggleMute(context, demo)
+        if (ok) feedback.firm() else feedback.tick()
+        settled = false
+        kick()
+    }
+
+    /** A speaker cone with sound arcs; drawn for the call card's speaker button. */
+    private fun drawSpeakerIcon(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+        fillPaint.color = color
+        fillPaint.style = Paint.Style.FILL
+        iconPath.reset()
+        iconPath.moveTo(cx - s * 0.46f, cy - s * 0.18f)
+        iconPath.lineTo(cx - s * 0.16f, cy - s * 0.18f)
+        iconPath.lineTo(cx + s * 0.18f, cy - s * 0.46f)
+        iconPath.lineTo(cx + s * 0.18f, cy + s * 0.46f)
+        iconPath.lineTo(cx - s * 0.16f, cy + s * 0.18f)
+        iconPath.lineTo(cx - s * 0.46f, cy + s * 0.18f)
+        iconPath.close()
+        canvas.drawPath(iconPath, fillPaint)
+        ringPaint.color = color
+        ringPaint.strokeWidth = dp(1.7f)
+        arcRect.set(cx + s * 0.02f, cy - s * 0.30f, cx + s * 0.62f, cy + s * 0.30f)
+        canvas.drawArc(arcRect, -48f, 96f, false, ringPaint)
+        arcRect.set(cx + s * 0.02f, cy - s * 0.50f, cx + s * 0.92f, cy + s * 0.50f)
+        canvas.drawArc(arcRect, -44f, 88f, false, ringPaint)
+    }
+
+    /** A microphone; a slash across it means the call is muted. */
+    private fun drawMicIcon(canvas: Canvas, cx: Float, cy: Float, s: Float, color: Int, muted: Boolean) {
+        fillPaint.color = color
+        fillPaint.style = Paint.Style.FILL
+        canvas.drawRoundRect(cx - s * 0.22f, cy - s * 0.52f, cx + s * 0.22f, cy + s * 0.10f,
+            s * 0.22f, s * 0.22f, fillPaint)
+        ringPaint.color = color
+        ringPaint.strokeWidth = dp(1.7f)
+        arcRect.set(cx - s * 0.40f, cy - s * 0.30f, cx + s * 0.40f, cy + s * 0.34f)
+        canvas.drawArc(arcRect, 12f, 156f, false, ringPaint)
+        canvas.drawLine(cx, cy + s * 0.34f, cx, cy + s * 0.56f, ringPaint)
+        if (muted) {
+            ringPaint.strokeWidth = dp(2.1f)
+            canvas.drawLine(cx - s * 0.52f, cy - s * 0.52f, cx + s * 0.52f, cy + s * 0.52f, ringPaint)
+        }
+    }
+
+    /** Cancel, stop and end are destructive, so they wear a quiet red instead of grey. */
+    private fun actionDanger(label: String): Boolean {
+        val l = label.lowercase()
+        return listOf("cancel", "stop", "end", "decline", "hang up", "dismiss", "disconnect", "turn off", "delete")
+            .any { l.contains(it) }
     }
 
     private fun drawGenericExpanded(canvas: Canvas, a: LiveActivity, alpha: Int) {
@@ -3265,7 +3371,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         actions.forEachIndexed { i, action ->
             val x = l + i * (w + gap)
             val pressed = pressedAction == action
-            fillPaint.color = withAlpha(Color.WHITE, alpha * (if (pressed) 110 else 56) / 255)
+            fillPaint.color = if (actionDanger(action.label)) {
+                withAlpha(NothingStyle.red, alpha * (if (pressed) 96 else 46) / 255)
+            } else {
+                withAlpha(Color.WHITE, alpha * (if (pressed) 110 else 56) / 255)
+            }
             canvas.drawRoundRect(x, t, x + w, t + h, h / 2, h / 2, fillPaint)
             // Narrow cards (large display size) shrink the type, then drop to the first word, so a
             // three-button row never turns into three unlabelled circles.
@@ -3562,6 +3672,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 } else if (presentation == Presentation.EXPANDED && card.contains(e.x, e.y)) {
                     gestureDownCard = true
                     pressedAction = actionHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
+                    pressedAudio = audioHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
                     pressedMedia = mediaHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
                     pressedRow = stackHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
                 } else {
@@ -3678,6 +3789,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             return
         }
         if (stackList != null) { callbacks?.onCollapseRequest(); return }
+        audioHits.firstOrNull { it.first.contains(x, y) }?.let {
+            callAudioTap(it.second)
+            return
+        }
         actionHits.firstOrNull { it.first.contains(x, y) }?.let {
             callbacks?.onAction(a, it.second)
             feedback.tick()
@@ -3763,6 +3878,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (seeking) seekFraction = fractionAt(e.x)
                 if (presentation == Presentation.EXPANDED) {
                     pressedAction = actionHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
+                    pressedAudio = audioHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
                     pressedMedia = mediaHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
                     pressedRow = stackHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
                 }
@@ -3924,7 +4040,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun finishTouch() {
         callbacks?.onDragSpace(false)
         tracking = false
-        pressedAction = null; pressedMedia = null; pressedRow = null
+        pressedAction = null; pressedMedia = null; pressedRow = null; pressedAudio = null
         removeCallbacks(longPress)
         removeCallbacks(gestureLongPress)
         cycleS.target = 0f
@@ -4063,6 +4179,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (stackCount > 0 && stackS.value > 0.5f && stackRect.contains(x, y)) return true
         if (presentation != Presentation.EXPANDED) return false
         if (actionHits.any { it.first.contains(x, y) }) return true
+        if (audioHits.any { it.first.contains(x, y) }) return true
         if (mediaHits.any { it.first.contains(x, y) }) return true
         if (stackHits.any { it.first.contains(x, y) }) return true
         // The header row collapses the card at once, never after a double-tap wait.
@@ -4134,6 +4251,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     return
                 }
                 if (stackList != null) { callbacks?.onCollapseRequest(); return }
+                audioHits.firstOrNull { it.first.contains(x, y) }?.let {
+                    callAudioTap(it.second)
+                    return
+                }
                 actionHits.firstOrNull { it.first.contains(x, y) }?.let {
                     callbacks?.onAction(a, it.second)
                     feedback.tick()

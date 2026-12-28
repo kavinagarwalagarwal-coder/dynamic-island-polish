@@ -301,6 +301,19 @@ class MainActivity : AppCompatActivity() {
     private val previewCallbacks = object : IslandView.Callbacks {
         override fun onOpen(activity: LiveActivity) = toast(getString(R.string.toast_opens, activity.appLabel))
         override fun onAction(activity: LiveActivity, action: IslandAction) {
+            if (activity.mode == IslandMode.CALL) {
+                // The preview acts the call out: answer connects it, end clears it.
+                when (CallControls.controlOf(action.label)) {
+                    CallControl.ANSWER -> showDemo(demoCall(), Presentation.EXPANDED)
+                    CallControl.DECLINE, CallControl.END -> {
+                        demo = null
+                        preview.setStack(0)
+                        preview.show(null, Presentation.IDLE)
+                    }
+                    else -> toast(action.label)
+                }
+                return
+            }
             if (activity.mode != IslandMode.TIMER) { toast(action.label); return }
             if (action.label == "Cancel") { demo = null; preview.setStack(0); preview.show(null, Presentation.IDLE); return }
             val paused = activity.pausedTimerMs == null
@@ -436,13 +449,20 @@ class MainActivity : AppCompatActivity() {
     internal fun demoCalling() = demoCall().copy(key = "demo-calling", title = "Mom", subtitle = "",
         actions = listOf(IslandAction("Hang up", selfIntent())), callState = CallState.CALLING)
 
+    /** Connected call: speaker, mute and end, with the same card the real call uses. */
     internal fun demoCall() = LiveActivity(
         key = "demo-call", packageName = "com.whatsapp", mode = IslandMode.CALL,
         title = "Rahul", subtitle = "WhatsApp voice call", appLabel = "WhatsApp",
         appIcon = AppStyle.icon(this, "com.whatsapp"), artwork = gradientArt(Color.rgb(90, 200, 250), Color.rgb(40, 80, 200)),
         accent = AppStyle.accent(this, "com.whatsapp"),
-        actions = listOf(IslandAction("Decline", selfIntent()), IslandAction("Answer", selfIntent())),
+        actions = listOf(IslandAction("Hang up", selfIntent())), callState = CallState.ACTIVE,
+        clockBaseElapsed = android.os.SystemClock.elapsedRealtime() - 83_000L,
     )
+
+    /** Ringing call: decline and answer, exactly what a CallStyle notification offers. */
+    internal fun demoRinging() = demoCall().copy(key = "demo-ringing", title = "Mom", subtitle = "",
+        actions = listOf(IslandAction("Decline", selfIntent()), IslandAction("Answer", selfIntent())),
+        callState = CallState.INCOMING, clockBaseElapsed = null)
 
     /** A ride on its way: the Android side of an iPhone Live Activity. */
     internal fun demoLive() = LiveActivity(

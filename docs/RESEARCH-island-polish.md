@@ -632,3 +632,61 @@ activity never showed the bar, and when it did the bar appeared and disappeared 
 - Open a fullscreen video, then come back: the bar must stay.
 - Lock and unlock the phone: the bar returns once and stays.
 - Logcat tag `DDIsland` prints nothing for this path on purpose; the bar either stays or it does not.
+
+## 17. Activity pills that show real controls (2026-12-28)
+
+Before this pass most cards showed a name and a status line. The call card was the worst: it
+said who was calling but had no speaker, mute or end, and the notification listener never told
+the card whether a call was ringing, dialing or connected. This section lists what every pill
+shows and can do now.
+
+### The call card
+- **Header:** caller photo or app tile, the name, the live status line and the app name.
+  Status is `Incoming call`, `Calling…`, `Connected · 1:04` (the duration keeps ticking from the
+  notification's own chronometer), so the same card serves all three states.
+- **Incoming:** decline (red) and answer (green). Both fire the notification's own actions, which
+  is what the dialer publishes for CallStyle. If a dialer publishes no answer action, the card
+  says "Incoming call · answer in <app>" and never draws a dead button.
+- **Connected:** speaker, mute and end, 52 dp circles with 48 dp minimum touch.
+  * Speaker is quiet until it is on, then lit white.
+  * Mute is quiet until it is on, then red with a slash through the microphone.
+  * End is red with the phone-down glyph and fires the dialer's own Hang up action.
+- **Compact pill:** the name plus `Incoming`, `Calling…` or the running duration.
+- **How the buttons work:** where the notification publishes `Speaker`, `Mute`/`Unmute`,
+  `Answer`, `Decline` or `Hang up`, the island taps that action, so the dialer's own UI stays in
+  step. Speaker and mute can also be driven straight through `AudioManager`: the island sets the
+  real communication device (speaker or earpiece) and the real microphone mute with the normal
+  `MODIFY_AUDIO_SETTINGS` permission, and only offers those buttons while the phone is really in
+  `MODE_IN_CALL` or `MODE_IN_COMMUNICATION`. Nothing is faked: with no call audio and no dialer
+  action the buttons are absent.
+- **What Android does not allow without a role:** ending another app's call from code needs the
+  app to be the default dialer (or `ANSWER_PHONE_CALLS` plus the default-dialer role); the island
+  therefore never calls Telecom itself. Answering from a notification works for CallStyle
+  notifications; on phones whose dialer does not publish answer/decline, the island opens the
+  call screen instead. Mute and route changes can be refused by a phone that keeps them inside
+  its in-call UI; the button then has no visible effect and the permission/role note above is the
+  reason. The app never asks to become the default dialer.
+
+### The other pills
+- **Music:** artwork, title, artist, app, elapsed/total bar and 48 dp previous, play/pause, next.
+  Play/pause flips at once for feedback; seek works on the bar; the artwork effect is unchanged.
+- **Timer / stopwatch:** ring plus rolling digits, and the notification's pause/resume, +1 min
+  and cancel actions as buttons. Cancel is tinted red now.
+- **Download:** file name, percent and the app, the progress bar and cancel (red).
+- **Charging:** bolt tile, percent, battery drawing and the platform's time-to-full.
+- **Recording / voice memo:** red dot, title, running clock, live level meter and a red stop
+  button, drawn only when the notification really supplies Stop/End/Finish.
+- **Navigation:** turn arrow, the next manoeuvre, distance and ETA line, plus any actions the
+  maps app publishes.
+- **Alarm:** big time, Snooze and Dismiss; destructive labels are red.
+- **Live (ride, order, score, flight, hotspot):** short value, detail line, the scoreboard when
+  two teams are present, and the app's own actions.
+- **System notices (event, torch, device, ringer, sleep, home):** icon, one fact and a bar where
+  progress exists; the home card keeps its four quick buttons.
+
+### Tests and limits
+- `CallControlsTest` (6 JVM tests) pins the label-to-button map, the "Unmute means muted" rule,
+  the status strings, which buttons each state may show, and that audio buttons never appear for
+  a ringing call or outside call audio.
+- Everything above was compiled and unit-tested locally. The call buttons were not tried on a
+  real SIM call in this pass; Kavin should check speaker, mute and end on his phone (see below).

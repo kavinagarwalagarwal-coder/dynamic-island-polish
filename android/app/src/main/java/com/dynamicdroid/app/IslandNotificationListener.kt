@@ -174,6 +174,14 @@ class IslandNotificationListener : NotificationListenerService() {
             else -> null
         }
 
+        // CallStyle (API 31+) reports 1 incoming, 2 ongoing, 3 screening. Older dialers fall
+        // back to the action labels and the chronometer, so the card can say "Incoming call",
+        // "Calling…" or "Connected · 1:04" and draw the right buttons.
+        val callType = if (Build.VERSION.SDK_INT >= 31) extras.getInt(Notification.EXTRA_CALL_TYPE, 0) else 0
+        val callState = if (mode == IslandMode.CALL) {
+            IslandSignals.callState(callType, actions.map { it.label }, chronometer)
+        } else null
+
         IslandBus.post(LiveActivity(
             key = sbn.key,
             packageName = sbn.packageName,
@@ -192,6 +200,7 @@ class IslandNotificationListener : NotificationListenerService() {
             chronometerBase = base,
             chronometerCountDown = nativeCountDown || parsedRemaining != null || deadline != null,
             pausedTimerMs = if (paused) parsedRemaining else null,
+            callState = callState,
         ))
     }
 
