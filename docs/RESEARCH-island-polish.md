@@ -734,3 +734,34 @@ collapses, side swipe still cycles, and the gesture bar keeps its bottom anchor 
 - Collapse a card and watch the pill for ten seconds: it must stay in place, with no slide from a
   corner. Check the pill, the camera ring and the gesture bar.
 - Rotate the phone and unlock it, then collapse a card again: the window is rebuilt in those paths.
+
+## 19. The keyboard under the bar keeps its keys (2026-12-28)
+
+**What Kavin saw:** after compacting the pill, the bottom part of the keyboard stopped
+answering. Keys at the bottom of the keyboard did nothing.
+
+**Cause:** the gesture bar lives in its own small window at the bottom centre. The window is
+about 160 dp wide and 143 dp tall when the bar is compact, but only the handle (and the +N
+badge) draw anything. A window takes every touch inside its frame, drawn or not, so a 160 dp
+block of empty window sat over the keyboard's bottom rows. The island runs as an accessibility
+overlay, which is drawn above the keyboard, so the keyboard's own touches never arrived.
+
+**Fix, two layers:**
+
+1. **A real touchable region.** `IslandView.fillTouchableRegion` unions only the handle and the
+   badge while the bar is compact; the open card keeps its whole window. `IslandTouchRegion`
+   publishes that region with `AttachedSurfaceControl.setTouchableRegion` (public on Android 13,
+   reflective from Android 10, skipped on older phones). Every other part of the bar window now
+   passes touches to the app and the keyboard below.
+2. **Keyboard pass-through.** `IslandAccessibilityService` reports input-method windows
+   (`flagRetrieveInteractiveWindows` was already on). While the keyboard shows, the bar window is
+   `FLAG_NOT_TOUCHABLE`. The top pill is never affected: it cannot reach the keyboard.
+
+`IslandTouchPolicy.takesTouches` now takes a `keyboard` flag, and the service uses one helper for
+both `render()` and `onSettled()`, so the window flags can no longer disagree.
+
+**Tests:** JVM `IslandTouchPolicyTest` (keyboard over the bar gets every touch) and
+`IslandTouchRegionTest` (region available from Android 10). Instrumented
+`IslandInteractionTest.compactBarTakesTouchesOnlyOnItsHandleNotOverTheKeyboard`: the handle is
+inside the region, the bar's bottom gap (over the keyboard) and the empty space above the handle
+are outside it, the swipe-up still expands, and an open card keeps the whole window.

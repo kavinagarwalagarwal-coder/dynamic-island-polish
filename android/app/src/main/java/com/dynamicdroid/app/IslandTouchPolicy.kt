@@ -13,8 +13,10 @@ object IslandTouchPolicy {
      * @param flying an app is flying into the island
      * @param passing touches pass through for a moment (a pop-up being swiped away under it)
      * @param tucked something was put away, and swiping down on the resting pill brings it back
+     * @param keyboard the keyboard covers this window: every touch must pass through to it
      */
     fun takesTouches(showing: Boolean, idlePill: Boolean, homeCard: Boolean,
-                     concealed: Boolean, flying: Boolean, passing: Boolean, tucked: Boolean = false): Boolean =
-        (showing || (idlePill && (homeCard || tucked))) && !concealed && !flying && !passing
+                     concealed: Boolean, flying: Boolean, passing: Boolean, tucked: Boolean = false,
+                     keyboard: Boolean = false): Boolean =
+        (showing || (idlePill && (homeCard || tucked))) && !concealed && !flying && !passing && !keyboard
 }

@@ -21,6 +21,17 @@ class IslandTouchPolicyTest {
         assertFalse(IslandTouchPolicy.takesTouches(false, idlePill = true, homeCard = true, concealed = false, flying = false, passing = true))
     }
 
+    @Test fun keyboardOverTheBottomBarGetsEveryTouch() {
+        // The gesture bar's window sits above the keyboard: it must never keep a key tap.
+        assertFalse(IslandTouchPolicy.takesTouches(true, idlePill = true, homeCard = true,
+            concealed = false, flying = false, passing = false, keyboard = true))
+        assertFalse(IslandTouchPolicy.takesTouches(false, idlePill = true, homeCard = true,
+            concealed = false, flying = false, passing = false, keyboard = true))
+        // A top pill is nowhere near the keyboard, so it keeps its touches.
+        assertTrue(IslandTouchPolicy.takesTouches(true, idlePill = false, homeCard = false,
+            concealed = false, flying = false, passing = false, keyboard = false))
+    }
+
     @Test fun somethingPutAwayKeepsThePillSwipeableEvenWithoutTheHomeCard() {
         assertTrue(IslandTouchPolicy.takesTouches(false, idlePill = true, homeCard = false, concealed = false, flying = false, passing = false, tucked = true))
         assertFalse(IslandTouchPolicy.takesTouches(false, idlePill = false, homeCard = false, concealed = false, flying = false, passing = false, tucked = true))

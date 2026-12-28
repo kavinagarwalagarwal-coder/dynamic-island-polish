@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Insets
 import android.graphics.Color
 import android.graphics.RectF
+import android.graphics.Region
 import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -108,6 +109,41 @@ class IslandInteractionTest {
 
     private fun handleRectFor(v: IslandView) =
         IslandView::class.java.getDeclaredField("gestureHandleRect").apply { isAccessible = true }.get(v) as RectF
+
+    /**
+     * Regression: the bar's window used to take every touch in its frame, including the empty
+     * padding over the keyboard's bottom rows, so keys there stopped working. Compact, only the
+     * handle and the +N badge may take touches; the open card keeps its whole window.
+     */
+    @Test fun compactBarTakesTouchesOnlyOnItsHandleNotOverTheKeyboard() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+            v.show(music, Presentation.COMPACT)
+        }
+        settle(v); draw(v)
+        val region = Region()
+        instrumentation.runOnMainSync { assertTrue("The bar publishes a touchable region", v.fillTouchableRegionForTest(region)) }
+        val handle = handleRectFor(v)
+        assertTrue("Handle must take taps", region.contains(handle.centerX().toInt(), handle.centerY().toInt()))
+        assertFalse("The bar's bottom gap over the keyboard must pass through",
+            region.contains(v.width / 2, v.height - (20f * density).toInt()))
+        assertFalse("The empty space above the handle must pass through",
+            region.contains(v.width / 2, v.height - (130f * density).toInt()))
+        // The tighter region must not break the handle's own gestures.
+        touch(v, handle.centerX(), handle.centerY(), handle.centerX(), handle.centerY() - 60f * density)
+        assertTrue("Swipe up on the handle still expands: ${rec.events}", rec.events.contains("expand"))
+        // An open card fills the window: no restriction is needed then.
+        instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
+        val full = Region()
+        instrumentation.runOnMainSync {
+            assertFalse("An open card keeps the whole window touchable", v.fillTouchableRegionForTest(full))
+        }
+    }
 
     @Test fun tapPillExpandsThenHeaderTapCollapses() {
         val rec = Recorder()

@@ -269,6 +269,14 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             cricket = CricketScoreFeed(this, ::onActivity, ::onRemoved).also { it.start() }
         }
         IslandAccessibilityService.onChanged = { handler.post { reattach() } }
+        IslandAccessibilityService.onKeyboardChanged = { up ->
+            // The bar window sits above the keyboard: pass every touch through while it shows.
+            handler.post {
+                if (keyboardUp == up) return@post
+                keyboardUp = up
+                render()
+            }
+        }
         attachWindow()
         IslandBus.listener = this
         signals = SystemSignals(this, ::onActivity) { key -> onRemoved(key) }.also { it.start() }
@@ -535,8 +543,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             // camera, not the whole band.
             // Camera ring idle shows nothing, so only a live activity takes touches.
             // Gesture bar idle draws nothing, so it takes no touches until an activity is live.
-            val touchable = (a != null || (features.idlePill && features.homeCard &&
-                !view.ringModeActive() && !view.gestureBarActive())) && !concealed
+            val touchable = takesTouches(view, concealed)
             val isOff = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
             if (touchable == isOff) {
                 lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -855,8 +862,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         val a = view.activity
         val (w, h) = view.windowSizeFor(a, view.presentation)
         var changed = false
-        val touchable = (a != null || (features.idlePill && features.homeCard &&
-            !view.ringModeActive() && !view.gestureBarActive())) && !view.isConcealed
+        val touchable = takesTouches(view, view.isConcealed)
         val flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         if (lp.flags != flags) { lp.flags = flags; changed = true }
@@ -868,6 +874,26 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         }
         if (applyGestureWindowMode(lp, view.gestureBarActive())) changed = true
         if (changed) runCatching { windowManager?.updateViewLayout(view, lp) }
+        // The window may have grown or shrunk: the bar's touchable parts moved with it.
+        view.publishTouchableRegion()
+    }
+
+    /** True while the keyboard is over the bottom bar's window. */
+    private var keyboardUp = false
+
+    /** One touch rule for render() and onSettled(), so the two can never disagree. */
+    private fun takesTouches(view: IslandView, concealed: Boolean): Boolean {
+        val idle = features.idlePill && features.homeCard &&
+            !view.ringModeActive() && !view.gestureBarActive()
+        return IslandTouchPolicy.takesTouches(
+            showing = view.activity != null,
+            idlePill = idle,
+            homeCard = true,
+            concealed = concealed,
+            flying = false,
+            passing = false,
+            keyboard = keyboardUp && view.gestureBarActive(),
+        )
     }
 
     private var dragSpace = false
@@ -991,6 +1017,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         if (IslandBus.listener === this) IslandBus.listener = null
         IslandBus.probe = null
         IslandAccessibilityService.onChanged = null
+        IslandAccessibilityService.onKeyboardChanged = null
+        keyboardUp = false
         watcher?.stop()
         handler.removeCallbacksAndMessages(null)
         detachWindow()

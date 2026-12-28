@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 
 /**
@@ -22,12 +23,28 @@ class IslandAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         onChanged?.invoke()
+        onKeyboardChanged?.invoke(isKeyboardVisible())
         // Bring the island up if it isn't running yet.
         runCatching { ContextCompat.startForegroundService(this, Intent(this, IslandOverlayService::class.java)) }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    /**
+     * The keyboard is an input-method window above our accessibility overlay. While it shows, the
+     * bottom bar's window covers the keyboard's bottom rows, so it must pass touches through.
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onKeyboardChanged?.invoke(isKeyboardVisible())
+        }
+    }
+
     override fun onInterrupt() = Unit
+
+    /** True while an input-method window is on screen. Needs flagRetrieveInteractiveWindows. */
+    fun isKeyboardVisible(): Boolean = runCatching {
+        windows?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.isActive } == true
+    }.getOrDefault(false)
 
     override fun onUnbind(intent: Intent?): Boolean {
         release()
@@ -43,6 +60,7 @@ class IslandAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
             onChanged?.invoke()
+            onKeyboardChanged?.invoke(false)
         }
     }
 
@@ -52,6 +70,9 @@ class IslandAccessibilityService : AccessibilityService() {
 
         /** Set by the overlay service so it can move its window when this connects/disconnects. */
         var onChanged: (() -> Unit)? = null
+
+        /** Set by the overlay service: true while the keyboard is on screen. */
+        var onKeyboardChanged: ((Boolean) -> Unit)? = null
 
         fun isEnabled(context: Context): Boolean {
             val enabled = Settings.Secure.getString(

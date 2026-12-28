@@ -10,7 +10,9 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Region
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.RenderEffect
@@ -32,7 +34,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import java.util.WeakHashMap
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sign
@@ -96,6 +100,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val ringFade = Spring(0f, 520f, 0.82f, 0.002f)
     private var lastRingActivity: LiveActivity? = null
     private val ringNotchHit = RectF()
+    // Only the bar's handle, badge and open card may take touches; the rest of the window passes
+    // them through to the app below, so a keyboard under the window keeps every key.
+    private val touchRegion = Region()
+    private val touchRegionRect = Rect()
     // Gesture bar style: fades the bar and handle in and out with the live activity.
     private val barFade = Spring(0f, 520f, 0.82f, 0.002f)
     private var lastBarActivity: LiveActivity? = null
@@ -199,6 +207,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         kick()
         invalidate()
         refreshContentDescription()
+        publishTouchableRegion()
     }
 
     private fun updateStackTarget() {
@@ -653,6 +662,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         concealS.target = if (hidden) 0f else 1f
         settled = false
         kick()
+        publishTouchableRegion()
     }
 
     private var sawStatusBar = false
@@ -934,6 +944,39 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         settled = false
         kick()
+        publishTouchableRegion()
+    }
+
+    /** Fills [out] with the only parts of the bar window that may take touches. */
+    internal fun fillTouchableRegion(out: Region): Boolean {
+        out.setEmpty()
+        if (!gestureBarActive()) return false
+        if (isConcealed) return true
+        updateGestureGeometry()
+        // Nothing on the bar is interactive without an activity.
+        if (activity == null) return true
+        // The open card fills the window, so the whole window stays touchable.
+        if (presentation == Presentation.EXPANDED) return false
+        addTouchRect(out, gestureHandleHit)
+        if (stackCount > 0) addTouchRect(out, gestureBadgeHit)
+        return true
+    }
+
+    private fun addTouchRect(out: Region, r: RectF) {
+        if (r.isEmpty) return
+        touchRegionRect.set(
+            floor(r.left).toInt(), floor(r.top).toInt(),
+            ceil(r.right).toInt(), ceil(r.bottom).toInt(),
+        )
+        out.union(touchRegionRect)
+    }
+
+    internal fun fillTouchableRegionForTest(out: Region): Boolean = fillTouchableRegion(out)
+
+    /** Publishes the bar's touchable region; the rest of its window lets touches through. */
+    internal fun publishTouchableRegion() {
+        val restricted = fillTouchableRegion(touchRegion)
+        IslandTouchRegion.publish(this, if (restricted) touchRegion else null)
     }
 
     /** Bar and camera ring follow the live activity, independent of the intro stage. */
@@ -1335,6 +1378,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         kick()
+        publishTouchableRegion()
     }
 
     /**
@@ -1346,6 +1390,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (!gestureBarActive() || oldw <= 0 || oldh <= 0) return
         // Geometry follows the bottom anchor directly; never snap moving springs on relayout.
         updateGestureGeometry()
+        publishTouchableRegion()
         invalidate()
     }
 
