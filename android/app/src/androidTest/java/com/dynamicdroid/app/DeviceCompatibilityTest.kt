@@ -39,7 +39,7 @@ class DeviceCompatibilityTest {
         val windowTop = location[1]
         val windowBottom = location[1] + view.height
         // Gesture bar style draws at the bottom of its own bottom-anchored window, so its bounds
-        // are the bar, handle and open card, not the top pill's shell.
+        // are the bar and the open card, not the top pill's shell.
         if (view.gestureBarActive()) {
             val bounds = android.graphics.RectF().also(view::islandBounds)
             if (bounds.isEmpty) return "gesture bar island has no bounds"

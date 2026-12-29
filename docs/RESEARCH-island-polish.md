@@ -785,3 +785,42 @@ settings changes still only re-read the features.
 **Tests:** JVM `IslandStyleSwitchTest` (only a real style change rebuilds the window). Instrumented
 `IslandStyleSwitchTest` draws the view through pill -> camera ring -> gesture bar -> pill and checks
 that the same activity stays and that the island paints pixels in every style.
+
+## 21. The gesture bar carries the activity, with no dot above it (2026-12-29)
+
+**What Kavin asked:** "won't it be better instead of having that small circle/dot above the
+gesture bar we keep everything on the gesture bar itself?" and "don't make the touch area too big
+and it should still function like a normal gesture bar under".
+
+**What changed:**
+
+- The 20 dp round handle above the bar is gone. The bar itself now carries the activity: the
+  album art (or the app icon, or a small contrast dot) sits in its left cap, the progress fills it
+  in the activity colour, and the glow sits just behind its own shape. The bar is 16 dp tall so
+  the art and the progress both fit inside it. The +N stack count shows at its right end.
+- The open card grows straight out of the bar: `gestureCardBottom()` is the bar's top edge minus
+  `CARD_GAP_DP`, so nothing sits between the bar and the card.
+- The touch area got smaller, not bigger. `IslandGestureBar.barTouchBox` builds one box around the
+  bar: the bar's width plus 8 dp at each end, and 26 dp tall. Before, the handle and the +N badge
+  each had a 48 dp box. The bar window's touchable region is that one box while compact, so the
+  keyboard, the app below and Android's own gesture area keep their touches.
+- Android's gesture navigation is untouched. The window still fits the navigation-bar inset and
+  keeps its bottom anchor, so the system pill keeps drawing under the island bar. The island never
+  draws over the bottom edge and never covers the pill. Swiping up for Home, from the edges for
+  Back and up-and-hold for Recents stay system gestures: the island's box is small and the system
+  still owns swipes that start in its gesture zone.
+- The gesture rules are the same: tap the bar to open the card, tap it again (or swipe down on the
+  card) to collapse, swipe up on the bar to expand, swipe sideways to cycle, and a long press opens
+  the stack list. No swipe dismisses an activity. `barFade` still drives the steady fade, so the
+  bar does not flicker, and `IslandStyleSwitch` still rebuilds the window on a style change.
+
+**Tests:** JVM `IslandGestureBarTest.barTouchBoxStaysSmallAndHoldsTheBar`,
+`barTouchBoxStaysInsideAShortWindow`, `barArtFitsInsideTheBar` and `windowHoldsBarAndCard`.
+Instrumented `IslandInteractionTest.compactBarTakesTouchesOnlyOnTheBarNotOverTheKeyboard` checks
+that the region holds the bar, is at most 27 dp tall, and lets the space above and beside the bar
+through, and that a swipe up on the bar still expands. The stack list is opened with a long press
+on the bar now, because the separate badge is gone.
+
+**What Kavin should check on his phone:** one bar and nothing above it; the album art and colour
+on the bar; taps and swipes on the bar; Home, Back and Recents still work; the keyboard keeps its
+keys; and the bar stays steady during a track.

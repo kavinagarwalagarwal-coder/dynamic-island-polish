@@ -168,7 +168,7 @@ class IslandResponseTimingTest {
 
         // 2. Tap feedback: press scale moves on the very first frame after ACTION_DOWN.
         settle(v, node)
-        val handle = rect(v, "gestureHandleHit")
+        val handle = rect(v, "gestureBarHit")
         var pressBefore = 0f
         var pressAfter = 0f
         var pressSameFrame = 0L

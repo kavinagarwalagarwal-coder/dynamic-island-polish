@@ -107,15 +107,15 @@ class IslandInteractionTest {
 
     private fun bounds(v: IslandView) = RectF().also(v::islandBounds)
 
-    private fun handleRectFor(v: IslandView) =
-        IslandView::class.java.getDeclaredField("gestureHandleRect").apply { isAccessible = true }.get(v) as RectF
+    private fun barRectFor(v: IslandView) =
+        IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }.get(v) as RectF
 
     /**
      * Regression: the bar's window used to take every touch in its frame, including the empty
      * padding over the keyboard's bottom rows, so keys there stopped working. Compact, only the
-     * handle and the +N badge may take touches; the open card keeps its whole window.
+     * bar's own small box takes touches; the open card keeps its whole window.
      */
-    @Test fun compactBarTakesTouchesOnlyOnItsHandleNotOverTheKeyboard() {
+    @Test fun compactBarTakesTouchesOnlyOnTheBarNotOverTheKeyboard() {
         val rec = Recorder()
         val v = create(rec)
         val density = context.resources.displayMetrics.density
@@ -128,15 +128,18 @@ class IslandInteractionTest {
         settle(v); draw(v)
         val region = Region()
         instrumentation.runOnMainSync { assertTrue("The bar publishes a touchable region", v.fillTouchableRegionForTest(region)) }
-        val handle = handleRectFor(v)
-        assertTrue("Handle must take taps", region.contains(handle.centerX().toInt(), handle.centerY().toInt()))
-        assertFalse("The bar's bottom gap over the keyboard must pass through",
-            region.contains(v.width / 2, v.height - (20f * density).toInt()))
-        assertFalse("The empty space above the handle must pass through",
-            region.contains(v.width / 2, v.height - (130f * density).toInt()))
-        // The tighter region must not break the handle's own gestures.
-        touch(v, handle.centerX(), handle.centerY(), handle.centerX(), handle.centerY() - 60f * density)
-        assertTrue("Swipe up on the handle still expands: ${rec.events}", rec.events.contains("expand"))
+        val bar = barRectFor(v)
+        val hit = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("The bar must take taps", region.contains(bar.centerX().toInt(), bar.centerY().toInt()))
+        assertTrue("The tap box must stay small: ${hit.height() / density} dp", hit.height() <= 27f * density)
+        assertTrue("The tap box must hold the bar", hit.contains(bar.centerX(), bar.centerY()))
+        assertFalse("The space above the bar must pass through",
+            region.contains(v.width / 2, v.height - (50f * density).toInt()))
+        assertFalse("The space beside the bar must pass through",
+            region.contains((v.width * 0.1f).toInt(), bar.centerY().toInt()))
+        // The small box must not break the bar's own gestures.
+        touch(v, bar.centerX(), bar.centerY(), bar.centerX(), bar.centerY() - 60f * density)
+        assertTrue("Swipe up on the bar still expands: ${rec.events}", rec.events.contains("expand"))
         // An open card fills the window: no restriction is needed then.
         instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
         val full = Region()
@@ -334,11 +337,12 @@ class IslandInteractionTest {
         val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
         instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
         settle(v); draw(v)
-        val handle = IslandView::class.java.getDeclaredField("gestureHandleHit").apply { isAccessible = true }.get(v) as RectF
+        val handle = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
         val bar = IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }.get(v) as RectF
-        assertTrue("Handle must offer a 48 dp hit area", handle.width() >= 48f * density - 1f && handle.height() >= 48f * density - 1f)
-        assertTrue("Handle touch box must clear the bottom gesture zone", handle.bottom <= v.height - 48f * density + 0.5f)
-        assertTrue("Handle stays tappable inside its touch box", handle.contains(handleRectFor(v).centerX(), handleRectFor(v).centerY()))
+        assertTrue("The bar must offer a tap box", handle.width() >= bar.width() - 1f && handle.height() >= 24f * density)
+        assertTrue("The tap box must stay small: ${handle.height() / density} dp", handle.height() <= 27f * density)
+        assertTrue("The tap box must hold the bar", handle.contains(bar.centerX(), bar.centerY()))
+        assertFalse("Nothing may float above the bar", handle.top < bar.top - bar.height())
         assertTrue("Bar must sit at the bottom inset", bar.bottom > v.height - inset - 1f && bar.bottom <= v.height)
         val frac = v.gestureBarFractionForTest(music)
         assertNotNull("Music shows progress on the bar", frac)
@@ -360,7 +364,7 @@ class IslandInteractionTest {
         instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
         settle(v); SystemClock.sleep(300); draw(v)
         val card = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
-        val handleRect = IslandView::class.java.getDeclaredField("gestureHandleRect").apply { isAccessible = true }.get(v) as RectF
+        val handleRect = barRectFor(v)
         assertTrue("Compact card must be about 320 dp wide: ${card.width() / density}", card.width() in (300f * density)..(322f * density))
         assertTrue("Card must sit above the handle", card.bottom <= handleRect.top + 1f)
         assertTrue("Card must have content height", card.height() > 100f * density)
@@ -400,14 +404,22 @@ class IslandInteractionTest {
         assertFalse("Swipe up on card must not dismiss: ${rec.events}", rec.events.contains("dismiss:t"))
         assertEquals("Activity remains available", timer.key, v.activity?.key)
 
-        // Stack badge: a tap opens the stack list, and the badge shows only with a stack.
+        // Stack: a long press on the bar opens the stack list, and nothing floats above the bar.
         instrumentation.runOnMainSync { v.setStack(2); v.show(music, Presentation.COMPACT) }
         settle(v); draw(v)
-        val badge = IslandView::class.java.getDeclaredField("gestureBadgeHit").apply { isAccessible = true }.get(v) as RectF
-        assertFalse("Badge must have a hit area", badge.isEmpty)
-        touch(v, badge.centerX(), badge.centerY())
-        SystemClock.sleep(100)
-        assertTrue("Badge tap should open the stack list: ${rec.events}", rec.events.contains("stack"))
+        val stackBar = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
+        assertFalse("The bar must still take touches with a stack", stackBar.isEmpty)
+        val pressAt = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync {
+            val d = MotionEvent.obtain(pressAt, pressAt, MotionEvent.ACTION_DOWN, stackBar.centerX(), stackBar.centerY(), 0)
+            v.dispatchTouchEvent(d); d.recycle()
+        }
+        SystemClock.sleep(500)
+        instrumentation.runOnMainSync {
+            val up = MotionEvent.obtain(pressAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, stackBar.centerX(), stackBar.centerY(), 0)
+            v.dispatchTouchEvent(up); up.recycle()
+        }
+        assertTrue("A long press on the bar opens the stack list: ${rec.events}", rec.events.contains("stack"))
 
         rec.events.clear()
         touch(v, handle.centerX(), handle.centerY(), handle.centerX() + 60f * density, handle.centerY())
@@ -456,25 +468,25 @@ class IslandInteractionTest {
         instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
         settle(v); draw(v)
         val bar = IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }.get(v) as RectF
-        val handle = IslandView::class.java.getDeclaredField("gestureHandleRect").apply { isAccessible = true }.get(v) as RectF
+        val handle = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
         assertTrue("Bar must have a visible height at density $density: ${bar.height()}", bar.height() >= 2f)
         assertTrue("Bar width must stay in the spec range: ${bar.width() / density} dp",
             bar.width() >= 108f * density - 0.5f && bar.width() <= 128f * density + 0.5f)
         assertTrue("Bar must sit at the bottom edge of the view", bar.bottom > v.height - 10f * density && bar.bottom <= v.height)
-        assertTrue("Handle must sit above the bar", handle.bottom <= bar.top + 0.5f)
+        assertTrue("The tap box must hold the bar", handle.contains(bar.centerX(), bar.centerY()))
         assertTrue("Bar must draw above the bottom edge, not off-screen", bar.top > 0f && bar.left > 0f && bar.right < v.width)
 
-        // The real window size for this state holds the bar, handle and open card.
+        // The real window size for this state holds the bar and the open card.
         val (compactW, compactH) = v.windowSizeFor(music, Presentation.COMPACT)
         assertTrue("Compact window must be at least the bar width", compactW >= bar.width())
-        val needBarAndHandle = (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP +
-            IslandGestureBar.HANDLE_GAP_DP + IslandGestureBar.HANDLE_HEIGHT_DP) * density
-        assertTrue("Compact window must cover the bar and handle", compactH >= needBarAndHandle)
+        val needBar = (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP +
+            IslandGestureBar.CARD_GAP_DP) * density
+        assertTrue("Compact window must cover the bar", compactH >= needBar)
         val (expandedW, expandedH) = v.windowSizeFor(music, Presentation.EXPANDED)
         instrumentation.runOnMainSync { v.show(music, Presentation.EXPANDED) }
         settle(v); SystemClock.sleep(300); draw(v)
         val card = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
-        assertTrue("Expanded window must hold the card, bar and handle", expandedH >= card.height() + needBarAndHandle)
+        assertTrue("Expanded window must hold the card and the bar", expandedH >= card.height() + bar.height())
         assertTrue("Expanded window must hold the card width", expandedW >= card.width())
         assertTrue("Expanded window must be taller than the compact one", expandedH > compactH)
     }
@@ -684,9 +696,9 @@ class IslandInteractionTest {
         }
         settle(v); draw(v)
         assertEquals("Album art colour drives the live bar", style1.primary, v.activeTintForTest())
-        val handleHit = IslandView::class.java.getDeclaredField("gestureHandleHit").apply { isAccessible = true }.get(v) as RectF
-        assertTrue("Round handle must keep its 48 dp hit box clear of the gesture zone",
-            handleHit.bottom <= v.height - 48f * density + 0.5f)
+        val barHit = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
+        assertFalse("The bar must keep its own small tap box", barHit.isEmpty)
+        assertTrue("The tap box must stay small", barHit.height() <= 27f * density)
         // Same notification key, new track: the colour cross-fades instead of cutting.
         instrumentation.runOnMainSync { v.show(music2, Presentation.COMPACT) }
         var mid = 0f
@@ -747,9 +759,9 @@ class IslandInteractionTest {
         settle(v); draw(v)
         assertEquals("A hidden status bar must not fade the bottom bar", before, fade.value, 0.001f)
         assertFalse("A hidden status bar must not mean fullscreen for the bar", rec.reports.any { it })
-        val handle = handleRectFor(v)
-        assertFalse("The handle stays drawn", handle.isEmpty)
-        assertTrue("The handle stays inside the window", handle.bottom <= v.height)
+        val drawnBar = barRectFor(v)
+        assertFalse("The bar stays drawn", drawnBar.isEmpty)
+        assertTrue("The bar stays inside the window", drawnBar.bottom <= v.height)
         assertEquals(music.key, v.activity?.key)
     }
 }

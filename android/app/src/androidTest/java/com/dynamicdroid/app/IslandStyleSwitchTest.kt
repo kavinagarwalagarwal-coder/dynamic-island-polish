@@ -97,7 +97,7 @@ class IslandStyleSwitchTest {
         assertEquals("The same activity stays on the island", live.key, v.activity?.key)
         assertTrue("The camera ring draws the live activity", paintedPixels(v) > 0)
 
-        // Ring -> gesture bar: the bar and its handle must draw the same activity.
+        // Ring -> gesture bar: the bar itself must draw the same activity.
         instrumentation.runOnMainSync {
             v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
         }
@@ -114,5 +114,38 @@ class IslandStyleSwitchTest {
         assertEquals("The same activity stays on the pill", live.key, v.activity?.key)
         assertTrue("The pill draws the activity after the round trip", paintedPixels(v) > 0)
         SystemClock.sleep(1)
+    }
+
+    /**
+     * Regression for the gesture bar style: the bar carries the whole activity. No separate dot
+     * or handle may sit above the bar.
+     */
+    @Test fun gestureBarDrawsOnlyTheBarAndNothingAboveIt() {
+        val v = create()
+        val live = music()
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.show(live, Presentation.COMPACT)
+        }
+        settle(v)
+        val bar = IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }
+            .get(v) as android.graphics.RectF
+        var aboveBar = 0
+        var onBar = 0
+        instrumentation.runOnMainSync {
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(bmp))
+            for (y in 0 until bmp.height) {
+                for (x in 0 until bmp.width step 2) {
+                    if (bmp.getPixel(x, y) ushr 24 <= 8) continue
+                    // The soft glow may sit a few dp above the bar itself; nothing may sit higher.
+                    if (y < bar.top - 8f * density) aboveBar++
+                    else if (y >= bar.top.toInt() && y <= bar.bottom.toInt()) onBar++
+                }
+            }
+            bmp.recycle()
+        }
+        assertEquals("Nothing may float above the bar", 0, aboveBar)
+        assertTrue("The bar itself must paint the live activity", onBar > 0)
     }
 }

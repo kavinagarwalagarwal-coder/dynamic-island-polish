@@ -100,11 +100,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val ringFade = Spring(0f, 520f, 0.82f, 0.002f)
     private var lastRingActivity: LiveActivity? = null
     private val ringNotchHit = RectF()
-    // Only the bar's handle, badge and open card may take touches; the rest of the window passes
-    // them through to the app below, so a keyboard under the window keeps every key.
+    // Only the bar itself and the open card may take touches; the rest of the window passes them
+    // through to the app below, so a keyboard under the window keeps every key.
     private val touchRegion = Region()
     private val touchRegionRect = Rect()
-    // Gesture bar style: fades the bar and handle in and out with the live activity.
+    // Gesture bar style: fades the bar in and out with the live activity.
     private val barFade = Spring(0f, 520f, 0.82f, 0.002f)
     private var lastBarActivity: LiveActivity? = null
     private var gestureNavInset = 0f
@@ -117,18 +117,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val navModeResource = readConfigNavigationMode()
     private val navModeKnown = navModeSetting != -1 || navModeResource != -1
     private val gestureBarRect = RectF()
-    private val gestureHandleRect = RectF()
-    private val gestureHandleHit = RectF()
-    private val gestureBadgeRect = RectF()
-    private val gestureBadgeHit = RectF()
+    /** The only part that takes touches while compact: a small box on the bar itself. */
+    private val gestureBarHit = RectF()
     private val gestureCardRect = RectF()
-    private var gestureDownHandle = false
-    private var gestureDownBadge = false
+    private var gestureDownBar = false
     private var gestureDownCard = false
     private var gestureLongFired = false
     private var gestureDownAt = 0L
     private val gestureLongPress = Runnable {
-        if (tracking && !dragging && !gestureLongFired && (gestureDownHandle || gestureDownBadge)) {
+        if (tracking && !dragging && !gestureLongFired && gestureDownBar) {
             gestureLongFired = true
             feedback.firm()
             pressS.target = 1f
@@ -436,9 +433,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     internal fun gestureBarFractionForTest(a: LiveActivity): Float? = gestureBarFraction(a)
 
     /**
-     * Places the gesture bar capsule at the bottom edge of its window and the handle above it.
-     * The window is bottom-anchored and fitted above the system navigation bar, so the bar sits
-     * just above (or on) the navigation area instead of behind the system bar.
+     * Places the gesture bar capsule at the bottom edge of its window. Everything the style shows
+     * lives on that one bar: the album art or activity colour, its progress and its glow. Nothing
+     * floats above the bar, and the open card grows straight out of it.
      */
     private fun updateGestureGeometry() {
         val dm = resources.displayMetrics
@@ -451,25 +448,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val cx = viewW / 2f
         val barBottom = viewH - bottomGap
         gestureBarRect.set(cx - barW / 2f, barBottom - barH, cx + barW / 2f, barBottom)
-        val hw = dp(IslandGestureBar.HANDLE_WIDTH_DP)
-        val hh = dp(IslandGestureBar.HANDLE_HEIGHT_DP)
-        val hBottom = gestureBarRect.top - dp(IslandGestureBar.HANDLE_GAP_DP)
-        gestureHandleRect.set(cx - hw / 2f, hBottom - hh, cx + hw / 2f, hBottom)
-        val hc = dp(IslandGestureBar.HANDLE_TOUCH_DP / 2f)
-        // Keep the whole 48 dp touch box above the bottom home/recents gesture zone.
-        val hitY = min(gestureHandleRect.centerY(), viewH - dp(IslandGestureBar.GESTURE_ZONE_CLEAR_DP) - hc)
-        gestureHandleHit.set(
-            gestureHandleRect.centerX() - hc, hitY - hc,
-            gestureHandleRect.centerX() + hc, hitY + hc,
+        // The bar is the only touch target while compact, and its box stays small on purpose.
+        val hit = IslandGestureBar.barTouchBox(
+            gestureBarRect.left, gestureBarRect.top, gestureBarRect.right, gestureBarRect.bottom,
+            density, viewH,
         )
-        val br = dp(9f)
-        val bx = gestureHandleRect.right + dp(4f)
-        val by = gestureHandleRect.centerY()
-        gestureBadgeRect.set(bx - br, by - br, bx + br, by + br)
-        val bhr = dp(IslandGestureBar.HANDLE_TOUCH_DP / 2f)
-        val badgeHitY = min(by, viewH - dp(IslandGestureBar.GESTURE_ZONE_CLEAR_DP) - bhr)
-        gestureBadgeHit.set(bx - bhr, badgeHitY - bhr, bx + bhr, badgeHitY + bhr)
-        if (stackCount == 0) gestureBadgeHit.setEmpty()
+        gestureBarHit.set(hit.left, hit.top, hit.right, hit.bottom)
     }
 
     private fun gestureCardWidth() = min(
@@ -492,7 +476,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
     }
 
-    private fun gestureCardBottom() = gestureHandleRect.top - dp(IslandGestureBar.CARD_GAP_DP)
+    private fun gestureCardBottom() = gestureBarRect.top - dp(IslandGestureBar.CARD_GAP_DP)
 
     /** Progress shown on the gesture bar; null means a steady glow with a slow pulse. */
     private fun gestureBarFraction(a: LiveActivity): Float? = when (a.mode) {
@@ -546,7 +530,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (gestureBarActive()) {
             updateGestureGeometry()
             return if (p == Presentation.EXPANDED) gestureCardBottom() - gestureCardHeight(a, p)
-            else gestureHandleRect.top
+            else gestureBarRect.top
         }
         return if (ringModeActive() && p == Presentation.COMPACT && a != null) ringGeometry().top else baseTop
     }
@@ -957,8 +941,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (activity == null) return true
         // The open card fills the window, so the whole window stays touchable.
         if (presentation == Presentation.EXPANDED) return false
-        addTouchRect(out, gestureHandleHit)
-        if (stackCount > 0) addTouchRect(out, gestureBadgeHit)
+        // Compact: the bar's own small box takes touches, never the space around it.
+        addTouchRect(out, gestureBarHit)
         return true
     }
 
@@ -1112,13 +1096,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (gestureBarActive()) {
             updateGestureGeometry()
             out.set(gestureBarRect)
-            out.union(gestureHandleRect)
-            if (stackCount > 0) out.union(gestureBadgeRect)
             if (activity != null && heightS.value > dp(12f)) {
                 val card = RectF().also(::gestureCardNow)
                 out.union(card)
             }
-            if (out.isEmpty) out.set(gestureHandleRect)
+            if (out.isEmpty) out.set(gestureBarHit)
             return
         }
         val half = widthS.value / 2f
@@ -1212,7 +1194,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             if (p == Presentation.EXPANDED && a != null) {
                 return Spec(gestureCardWidth(), gestureCardHeight(a, p), dp(28f), viewCenter())
             }
-            // Compact in this style is the handle: the card grows out of it and shrinks back.
+            // Compact in this style is the bar: the card grows out of it and shrinks back.
             return Spec(dp(40f), dp(10f), dp(5f), viewCenter())
         }
         if (p == Presentation.IDLE || a == null) {
@@ -1972,14 +1954,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // ---------------------------------------------------------------- gesture bar style
 
     /**
-     * Gesture bar style: while live, the system gesture bar lights up in the accent colour and
-     * a small handle floats above it. The compact card grows up from the handle. Idle draws nothing.
+     * Gesture bar style: while live, the bar itself carries the activity. Its colour, its progress
+     * and its album art are all on the one bar, and the compact card grows out of it. Nothing
+     * floats above the bar, and idle draws nothing.
      */
     private fun drawGestureBarIsland(canvas: Canvas, conceal: Float) {
         val fade = barFade.value.coerceIn(0f, 1f)
         val shown = activity ?: lastBarActivity
         if (shown == null || fade <= 0.01f) {
-            gestureHandleHit.setEmpty(); gestureBadgeHit.setEmpty(); gestureCardRect.setEmpty()
+            gestureBarHit.setEmpty(); gestureCardRect.setEmpty()
             return
         }
         val layered = conceal < 0.995f
@@ -1990,7 +1973,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         gestureCardRect.setEmpty()
         val alpha = (255 * fade * conceal).toInt()
         drawGestureBarCapsule(canvas, shown, alpha)
-        drawGestureHandleCapsule(canvas, shown, alpha)
         val a = activity
         if (a != null && heightS.value > dp(12f)) {
             val press = pressS.value
@@ -2018,8 +2000,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 }
             }
             canvas.restore()
-        } else if (a == null) {
-            gestureHandleHit.setEmpty()
         }
         canvas.restore()
         if (layered) canvas.restore()
@@ -2030,61 +2010,58 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         return 0.68f + 0.32f * (0.5f + 0.5f * sin((phase * 2f * Math.PI).toFloat()))
     }
 
+    /**
+     * The bar: one capsule that carries the whole activity. The album art (or the app icon, or a
+     * dot) sits in its left cap, its progress fills it in the activity colour, and a soft glow
+     * sits just behind it. A stack count shows at its right end.
+     */
     private fun drawGestureBarCapsule(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val b = gestureBarRect
         val r = b.height() / 2f
         val pulse = gesturePulse()
         val frac = gestureBarFraction(a)
         val tint = tintFor(a)
-        // Soft glow in the activity colour, stronger on the pulse.
+        // Soft glow in the activity colour, behind the bar and on the bar's own shape.
         fillPaint.color = withAlpha(tint, (alpha * (0.10f + 0.12f * pulse)).toInt())
-        canvas.drawRoundRect(b.left - dp(10f), b.top - dp(7f), b.right + dp(10f), b.bottom + dp(7f),
-            r + dp(7f), r + dp(7f), fillPaint)
-        fillPaint.color = withAlpha(tint, (alpha * (0.16f + 0.16f * pulse)).toInt())
-        canvas.drawRoundRect(b.left - dp(5f), b.top - dp(4f), b.right + dp(5f), b.bottom + dp(4f),
-            r + dp(4f), r + dp(4f), fillPaint)
+        canvas.drawRoundRect(b.left - dp(3f), b.top - dp(6f), b.right + dp(3f), b.bottom + dp(6f),
+            r + dp(6f), r + dp(6f), fillPaint)
+        // Track.
+        fillPaint.color = withAlpha(tint, (alpha * (0.18f + 0.10f * pulse)).toInt())
+        canvas.drawRoundRect(b, r, r, fillPaint)
         if (frac != null) {
             fillPaint.color = withAlpha(tint, (alpha * 0.30f).toInt())
             canvas.drawRoundRect(b, r, r, fillPaint)
             fillPaint.color = withAlpha(tint, alpha)
-            val fillW = max(b.height(), b.width() * frac)
+            val fillW = max(b.height(), b.width() * frac).coerceAtMost(b.width())
             canvas.drawRoundRect(b.left, b.top, b.left + fillW, b.bottom, r, r, fillPaint)
         } else {
             fillPaint.color = withAlpha(tint, (alpha * pulse).toInt())
             canvas.drawRoundRect(b, r, r, fillPaint)
         }
-    }
-
-    /** Small round handle: a tiny album thumb when music is playing, else a colour dot. */
-    private fun drawGestureHandleCapsule(canvas: Canvas, a: LiveActivity?, alpha: Int) {
-        val hr = gestureHandleRect
-        val cx = hr.centerX()
-        val cy = hr.centerY()
-        val r = min(hr.width(), hr.height()) / 2f
-        val tint = tintFor(a)
-        fillPaint.color = withAlpha(tint, (alpha * 0.22f).toInt())
-        canvas.drawCircle(cx, cy, r + dp(4f), fillPaint)
-        fillPaint.color = withAlpha(tint, alpha)
-        canvas.drawCircle(cx, cy, r, fillPaint)
-        val art = if (a?.mode == IslandMode.MUSIC) a.artwork else null
-        if (art != null) {
-            val d = r * 1.45f
-            drawImage(canvas, art, cx - d / 2f, cy - d / 2f, d, d / 2f, alpha)
-        } else {
-            fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.86f).toInt())
-            canvas.drawCircle(cx, cy, r * 0.30f, fillPaint)
-        }
-        if (stackCount > 0) {
-            val b = gestureBadgeRect
-            fillPaint.color = withAlpha(tint, alpha)
-            canvas.drawCircle(b.centerX(), b.centerY(), b.width() / 2f, fillPaint)
-            val label = if (stackCount > 9) "9+" else "$stackCount"
-            smallPaint.textSize = dp(9f)
-            smallPaint.textAlign = Paint.Align.CENTER
-            smallPaint.color = withAlpha(Color.BLACK, alpha)
-            canvas.drawText(label, b.centerX(), b.centerY() + dp(3.2f), smallPaint)
+        drawGestureBarArt(canvas, a, alpha)
+        if (stackCount > 0 && b.width() >= dp(96f)) {
+            smallPaint.textSize = dp(8.5f)
+            smallPaint.textAlign = Paint.Align.RIGHT
+            smallPaint.color = withAlpha(Color.WHITE, (alpha * 0.9f).toInt())
+            val label = if (stackCount > 9) "9+" else "+$stackCount"
+            canvas.drawText(label, b.right - dp(5f), b.centerY() + dp(3f), smallPaint)
             smallPaint.textAlign = Paint.Align.LEFT
             smallPaint.textSize = sp(12f)
+        }
+    }
+
+    /** Album art, app icon or a white dot in the bar's left cap: on the bar, never above it. */
+    private fun drawGestureBarArt(canvas: Canvas, a: LiveActivity, alpha: Int) {
+        val b = gestureBarRect
+        val r = IslandGestureBar.barArtRadiusPx(b.height(), density)
+        val cx = b.left + max(r + dp(1.5f), b.height() / 2f)
+        val cy = b.centerY()
+        val img = a.artwork ?: a.appIcon
+        if (img != null) {
+            drawImage(canvas, img, cx - r, cy - r, r * 2f, r, alpha)
+        } else {
+            fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.9f).toInt())
+            canvas.drawCircle(cx, cy, r * 0.55f, fillPaint)
         }
     }
 
@@ -3696,7 +3673,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         out.set(cx - w / 2f, bottom - h, cx + w / 2f, bottom)
     }
 
-    /** Touches in gesture bar style: only the handle, badge and open card act; the bar ignores them. */
+    /**
+     * Touches in gesture bar style: the bar and the open card act, and nothing else. The bar's box
+     * is the only part of the window that takes touches while compact, so the system gesture area,
+     * the app below and the keyboard keep theirs.
+     */
     private fun handleGestureTouch(e: MotionEvent): Boolean {
         updateGestureGeometry()
         val card = RectF().also(::gestureCardNow)
@@ -3709,11 +3690,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (isConcealed) return false
                 if (activity == null) return false
                 gestureLongFired = false
-                gestureDownHandle = false; gestureDownBadge = false; gestureDownCard = false
-                if (stackCount > 0 && gestureBadgeHit.contains(e.x, e.y)) {
-                    gestureDownBadge = true
-                } else if (gestureHandleHit.contains(e.x, e.y)) {
-                    gestureDownHandle = true
+                gestureDownBar = false; gestureDownCard = false
+                if (gestureBarHit.contains(e.x, e.y)) {
+                    gestureDownBar = true
                 } else if (presentation == Presentation.EXPANDED && card.contains(e.x, e.y)) {
                     gestureDownCard = true
                     pressedAction = actionHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
@@ -3734,7 +3713,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 velocityTracker.clear()
                 velocityTracker.addMovement(e)
                 pressS.snap(if (gestureDownCard) 0.985f else 0.94f)
-                if (gestureDownHandle || gestureDownBadge) {
+                if (gestureDownBar) {
                     removeCallbacks(gestureLongPress)
                     postDelayed(gestureLongPress, LONG_PRESS_MS)
                 }
@@ -3754,7 +3733,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     removeCallbacks(gestureLongPress)
                 }
                 if (dragging) {
-                    if (gestureDownHandle && presentation != Presentation.EXPANDED && dy < 0f && abs(dy) > abs(dx)) {
+                    if (gestureDownBar && presentation != Presentation.EXPANDED && dy < 0f && abs(dy) > abs(dx)) {
                         callbacks?.onDragSpace(true)
                         previewExpand((-dy / dp(100f)).coerceIn(0f, 1f))
                     } else if (gestureDownCard) {
@@ -3768,20 +3747,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!tracking) return false
-                val wasHandle = gestureDownHandle
-                val wasBadge = gestureDownBadge
+                val wasBar = gestureDownBar
                 val wasCard = gestureDownCard
                 val cancelled = e.actionMasked == MotionEvent.ACTION_CANCEL
                 finishTouch()
-                gestureDownHandle = false; gestureDownBadge = false; gestureDownCard = false
+                gestureDownBar = false; gestureDownCard = false
                 val dx = e.x - downX
                 val dy = e.y - downY
                 cycleS.target = 0f
-                if (dragging && wasHandle) show(activity, presentation)
+                if (dragging && wasBar) show(activity, presentation)
                 val swipe = IslandGestureBar.swipe(dx / density, dy / density, stackCount > 0)
                 when {
                     cancelled || gestureLongFired -> Unit
-                    wasHandle || wasBadge -> {
+                    wasBar -> {
                         if (dragging) {
                             when (swipe) {
                                 IslandGestureBar.Swipe.EXPAND -> { feedback.tick(); callbacks?.onExpandRequest() }
@@ -3797,9 +3775,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                             // long press working when the view is driven directly.
                             gestureLongFired = true
                             feedback.firm()
-                            if (stackCount > 0) callbacks?.onStackRequest() else callbacks?.onExpandRequest()
-                        } else if (wasBadge) {
-                            feedback.tick()
                             if (stackCount > 0) callbacks?.onStackRequest() else callbacks?.onExpandRequest()
                         } else {
                             feedback.tick()
@@ -4468,15 +4443,13 @@ internal object IslandGestureBar {
 
     const val BAR_WIDTH_MIN_DP = 108f
     const val BAR_WIDTH_MAX_DP = 128f
-    const val BAR_HEIGHT_DP = 7f
+    /** Height of the live bar: thick enough to carry the album art and the progress inside it. */
+    const val BAR_HEIGHT_DP = 16f
     const val BOTTOM_GAP_DP = 5f
-    const val HANDLE_WIDTH_DP = 20f
-    const val HANDLE_HEIGHT_DP = 20f
-    const val HANDLE_GAP_DP = 40f
-    /** Height kept clear of the bottom edge for the home/recents gesture zone. */
-    const val GESTURE_ZONE_CLEAR_DP = 48f
-    const val HANDLE_TOUCH_DP = 48f
-    const val CARD_GAP_DP = 10f
+    /** The bar's tap target: a little wider and 26 dp tall, small so it blocks little. */
+    const val BAR_TOUCH_HEIGHT_DP = 26f
+    const val BAR_TOUCH_PAD_X_DP = 8f
+    const val CARD_GAP_DP = 8f
     const val WINDOW_PAD_DP = 24f
     const val CARD_WIDTH_MAX_DP = 320f
     const val WINDOW_WIDTH_DP = 160f
@@ -4518,8 +4491,36 @@ internal object IslandGestureBar {
     fun windowWidthPx(cardWidthPx: Float, density: Float): Float =
         if (cardWidthPx > 0f) cardWidthPx + WINDOW_PAD_DP * density else WINDOW_WIDTH_DP * density
 
-    /** Window height in view pixels for the bar, handle, card and padding. */
+    /** Window height in view pixels for the bar, the card and their padding. */
     fun windowHeightPx(cardHeightPx: Float, density: Float): Float =
-        (BOTTOM_GAP_DP + BAR_HEIGHT_DP + HANDLE_GAP_DP + HANDLE_HEIGHT_DP + CARD_GAP_DP + WINDOW_PAD_DP) *
-            density + cardHeightPx
+        (BOTTOM_GAP_DP + BAR_HEIGHT_DP + CARD_GAP_DP + WINDOW_PAD_DP) * density + cardHeightPx
+
+    /** A rectangle in view pixels: plain values, so the rules can be checked without a device. */
+    data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        val width: Float get() = right - left
+        val height: Float get() = bottom - top
+        fun contains(x: Float, y: Float): Boolean = x >= left && x <= right && y >= top && y <= bottom
+    }
+
+    /**
+     * The bar's touch box: the bar plus a little room to tap. It is only [BAR_TOUCH_HEIGHT_DP] dp
+     * tall and a few dp wider than the bar, so the rest of the window, the app below and the
+     * keyboard keep their touches. The box always holds the bar, so the bar stays tappable.
+     */
+    fun barTouchBox(barLeft: Float, barTop: Float, barRight: Float, barBottom: Float,
+                    density: Float, windowHeightPx: Float): Box {
+        val padX = BAR_TOUCH_PAD_X_DP * density
+        val height = BAR_TOUCH_HEIGHT_DP * density
+        val cy = (barTop + barBottom) / 2f
+        var top = cy - height / 2f
+        var bottom = cy + height / 2f
+        // Keep the box inside the window; the bar's own place sets the rest.
+        if (bottom > windowHeightPx) { bottom = windowHeightPx; top = max(0f, bottom - height) }
+        if (top < 0f) { top = 0f; bottom = minOf(height, windowHeightPx) }
+        return Box(barLeft - padX, top, barRight + padX, bottom)
+    }
+
+    /** Radius of the album art on the bar: it fills the bar's height and never pokes out. */
+    fun barArtRadiusPx(barHeightPx: Float, density: Float): Float =
+        max(1f, barHeightPx / 2f - 1.5f * density)
 }

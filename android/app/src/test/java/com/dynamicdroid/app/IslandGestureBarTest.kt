@@ -51,21 +51,41 @@ class IslandGestureBarTest {
         }
     }
 
-    @Test fun handleTouchBoxClearsBottomGestureZone() {
+    @Test fun barTouchBoxStaysSmallAndHoldsTheBar() {
         val density = 3f
         val viewH = 900f
         val barTop = viewH - (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP) * density
-        val hBottom = barTop - IslandGestureBar.HANDLE_GAP_DP * density
-        val handleCenter = hBottom - IslandGestureBar.HANDLE_HEIGHT_DP * density / 2f
-        val half = IslandGestureBar.HANDLE_TOUCH_DP * density / 2f
-        val hitY = minOf(handleCenter, viewH - IslandGestureBar.GESTURE_ZONE_CLEAR_DP * density - half)
-        val hitBottom = hitY + half
-        assertTrue("Touch box must clear the gesture zone", hitBottom <= viewH - 48f * density + 0.01f)
-        assertTrue("Touch box must stay 48 dp tall", hitBottom - (hitY - half) == 48f * density)
-        assertTrue(
-            "Handle must stay inside the touch box",
-            handleCenter >= hitY - half && handleCenter <= hitY + half,
-        )
+        val barBottom = viewH - IslandGestureBar.BOTTOM_GAP_DP * density
+        val left = 120f
+        val right = left + 118f * density
+        val box = IslandGestureBar.barTouchBox(left, barTop, right, barBottom, density, viewH)
+        assertTrue("Touch box must hold the bar", box.contains((left + right) / 2f, (barTop + barBottom) / 2f))
+        assertTrue("Touch box must hold the bar's bottom edge", box.bottom >= barBottom - 0.01f)
+        assertTrue("Touch box must be 26 dp tall: ${box.height}", box.height <= IslandGestureBar.BAR_TOUCH_HEIGHT_DP * density + 0.01f)
+        assertTrue("Touch box must not be a big block", box.height < viewH / 4f)
+        assertTrue("Touch box must only pad the bar's ends", box.width <= (right - left) + 2f * IslandGestureBar.BAR_TOUCH_PAD_X_DP * density + 0.01f)
+        assertTrue("Nothing may float above the bar", box.top > barTop - IslandGestureBar.BAR_HEIGHT_DP * density)
+    }
+
+    @Test fun barTouchBoxStaysInsideAShortWindow() {
+        val density = 2f
+        val barBottom = 60f
+        val barTop = barBottom - IslandGestureBar.BAR_HEIGHT_DP * density
+        val box = IslandGestureBar.barTouchBox(10f, barTop, 150f, barBottom, density, 62f)
+        assertTrue("Touch box must stay in the window", box.top >= 0f)
+        assertTrue("Touch box must stay on screen", box.bottom <= 62f + 0.01f)
+        assertTrue("The bar stays tappable in a short window", box.contains(80f, (barTop + barBottom) / 2f))
+    }
+
+    @Test fun barArtFitsInsideTheBar() {
+        for (d in listOf(0.75f, 1f, 2.625f, 3.5f)) {
+            for (scale in listOf(0.7f, 1f, 1.3f)) {
+                val barH = IslandGestureBar.barHeightPx(d, scale)
+                val r = IslandGestureBar.barArtRadiusPx(barH, d)
+                assertTrue("Art must fit inside the bar", r * 2f <= barH + 0.01f)
+                assertTrue("Art must stay visible", r >= 1f)
+            }
+        }
     }
 
     @Test fun gestureModeWinsEvenWithZeroInset() {
@@ -127,14 +147,14 @@ class IslandGestureBarTest {
         }
     }
 
-    @Test fun windowHoldsBarHandleAndCard() {
+    @Test fun windowHoldsBarAndCard() {
         val d = 2.625f
         val compact = IslandGestureBar.windowHeightPx(IslandGestureBar.COMPACT_CARD_DP * d, d)
         val cardH = 164f * d
         val expanded = IslandGestureBar.windowHeightPx(cardH, d)
-        val needBarAndHandle = (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP +
-            IslandGestureBar.HANDLE_GAP_DP + IslandGestureBar.HANDLE_HEIGHT_DP) * d
-        assertTrue("Compact window must hold the bar and handle", compact >= needBarAndHandle)
+        val needBar = (IslandGestureBar.BOTTOM_GAP_DP + IslandGestureBar.BAR_HEIGHT_DP +
+            IslandGestureBar.CARD_GAP_DP) * d
+        assertTrue("Compact window must hold the bar", compact >= needBar)
         assertTrue("Expanded window adds the full card height", expanded - compact >= cardH - IslandGestureBar.COMPACT_CARD_DP * d - 0.01f)
         val cardW = 320f * d
         assertTrue(

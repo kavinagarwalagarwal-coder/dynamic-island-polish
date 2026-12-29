@@ -9,9 +9,9 @@ import android.view.View
  * Limits the island window's touchable area so the app below (and its keyboard) keeps its touches.
  *
  * An overlay window takes every touch inside its frame, even where it draws nothing. The gesture
- * bar's window holds the handle, the +N badge and the card, plus their padding. When the bar is
- * compact only the handle and the badge are interactive, so the rest of the frame must pass
- * through. Without this the window sat over the keyboard's bottom rows and swallowed the keys.
+ * bar's window holds the bar and the open card, plus their padding. When the bar is compact only
+ * the bar's own small box is interactive, so the rest of the frame must pass through. Without
+ * this the window sat over the keyboard's bottom rows and swallowed the keys.
  *
  * `AttachedSurfaceControl.setTouchableRegion` is public from Android 13 (API 33) and present since
  * API 29; older versions use the same call by reflection. A null region restores the whole window.
