@@ -613,8 +613,8 @@ class IslandInteractionTest {
         val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
         instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
         settle(v); draw(v)
-        val handle = IslandView::class.java.getDeclaredField("gestureHandleHit").apply { isAccessible = true }.get(v) as RectF
-        assertFalse("Handle must have a hit area", handle.isEmpty)
+        val handle = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
+        assertFalse("The bar must have a tap box", handle.isEmpty)
         var pressAfterDown = 1f
         val t0 = SystemClock.uptimeMillis()
         instrumentation.runOnMainSync {
