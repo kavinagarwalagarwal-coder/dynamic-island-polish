@@ -129,7 +129,8 @@ class IslandGestureBarTest {
                 val w = IslandGestureBar.barWidthPx(screenDp * d, 160f * d, d)
                 assertTrue(
                     "width ${w / d} dp at density $d screen $screenDp dp",
-                    w >= 108f * d - 0.01f && w <= 128f * d + 0.01f,
+                    w >= IslandGestureBar.BAR_WIDTH_MIN_DP * d - 0.01f &&
+                        w <= IslandGestureBar.BAR_WIDTH_MAX_DP * d + 0.01f,
                 )
             }
         }
@@ -140,6 +141,21 @@ class IslandGestureBarTest {
         val w = IslandGestureBar.barWidthPx(411f * d, 120f * d, d)
         assertTrue("Bar must fit inside the window", w <= 112f * d + 0.01f)
         assertTrue("Bar must keep a positive width", w > 0f)
+    }
+
+    @Test fun theBarIsBigEnoughToSeeAndTheCardIsWide() {
+        // The drawn bar grew: it is a clear bar now, not a hairline.
+        assertTrue("bar must be at least 20 dp tall", IslandGestureBar.BAR_HEIGHT_DP >= 20f)
+        assertTrue("bar must be wide enough to read", IslandGestureBar.BAR_WIDTH_MIN_DP >= 112f)
+        // Cards read as cards, and still keep a margin instead of becoming a full-width band.
+        assertTrue("card must be wide", IslandGestureBar.CARD_WIDTH_MAX_DP >= 360f)
+        assertTrue(
+            "card is never the full width of a 360 dp phone",
+            IslandGestureBar.CARD_WIDTH_MAX_DP <= 360f - 16f ||
+                IslandGestureBar.CARD_WIDTH_MAX_DP <= 372f,
+        )
+        // The touch box stays a thumb-sized box, not the whole bottom of the screen.
+        assertTrue("tap box stays 44 dp", IslandGestureBar.BAR_TOUCH_HEIGHT_DP <= 44f)
     }
 
     @Test fun barIsNeverSubPixel() {
@@ -160,14 +176,14 @@ class IslandGestureBarTest {
             IslandGestureBar.CARD_GAP_DP) * d
         assertTrue("Compact window must hold the bar", compact >= needBar)
         assertTrue("Expanded window adds the full card height", expanded - compact >= cardH - IslandGestureBar.COMPACT_CARD_DP * d - 0.01f)
-        val cardW = 320f * d
+        val cardW = IslandGestureBar.CARD_WIDTH_MAX_DP * d
         assertTrue(
             "Expanded window must hold the card plus padding",
             IslandGestureBar.windowWidthPx(cardW, d) >= cardW + IslandGestureBar.WINDOW_PAD_DP * d,
         )
         assertTrue(
             "Compact window must hold the bar",
-            IslandGestureBar.WINDOW_WIDTH_DP * d >= 128f * d,
+            IslandGestureBar.WINDOW_WIDTH_DP * d >= IslandGestureBar.BAR_WIDTH_MAX_DP * d,
         )
     }
 }

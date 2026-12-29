@@ -586,6 +586,8 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     override fun onActivity(activity: LiveActivity) {
+        // Quiet system chatter never reaches the island, whatever the source posts.
+        if (!IslandQuiet.keeps(activity)) return
         // Behaviour switches: the four live-activitiy kinds can be muted per category.
         // System pings are not switchable, and every default keeps them all on.
         if (!IslandPreferences.readSettings(this).allows(activity.mode)) return

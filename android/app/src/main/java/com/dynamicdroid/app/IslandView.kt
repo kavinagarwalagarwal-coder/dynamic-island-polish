@@ -1534,8 +1534,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         shapePaint.color = Color.BLACK
         shapePaint.alpha = alpha
         val squash = IslandLiquid.squash(widthS.speed, heightS.speed, widthS.value, heightS.value)
-        if (abs(squash) < 0.0015f) {
+        val s = abs(squash)
+        if (s < 0.0015f) {
             canvas.drawRoundRect(l, t, r, b, radius, radius, shapePaint)
+            drawShellRim(canvas, l, t, r, b, radius, alpha)
             return
         }
         val cx = (l + r) / 2f
@@ -1547,6 +1549,27 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         shellPath.reset()
         shellPath.addRoundRect(cx - hw, cy - hh, cx + hw, cy + hh, shellRadii, Path.Direction.CW)
         canvas.drawPath(shellPath, shapePaint)
+        drawShellRim(canvas, cx - hw, cy - hh, cx + hw, cy + hh, rad, alpha)
+    }
+
+    /**
+     * The shell's own light: a one pixel rim and a faint wash of the activity colour, so the body
+     * reads as tinted glass on the wallpaper instead of a flat cut-out. Both are fixed values, so
+     * the edge stays still and never flickers.
+     */
+    private fun drawShellRim(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, radius: Float, alpha: Int) {
+        val rim = (alpha * 0.18f).toInt()
+        if (rim < 4 || r - l < dp(6f)) return
+        val inset = dp(0.5f)
+        val rr = (radius - inset).coerceAtLeast(0f)
+        fillPaint.color = withAlpha(tintNow(), (alpha * 0.06f).toInt())
+        canvas.drawRoundRect(l + inset, t + inset, r - inset, b - inset, rr, rr, fillPaint)
+        fillPaint.style = Paint.Style.STROKE
+        fillPaint.strokeWidth = dp(1f)
+        fillPaint.color = withAlpha(Color.WHITE, rim)
+        canvas.drawRoundRect(l + inset, t + inset, r - inset, b - inset, rr, rr, fillPaint)
+        fillPaint.style = Paint.Style.FILL
+        fillPaint.color = Color.WHITE
     }
 
     private fun drawIsland(canvas: Canvas) {
@@ -2808,14 +2831,40 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         else -> "Ring"
     }
 
+    /**
+     * One progress track for downloads, charging, timers and journeys, in the shape Android 16
+     * uses for its progress notifications: a track, small step marks at the quarters so the
+     * journey has a scale, and a round end state that lights up when the work is done.
+     */
     private fun drawCardBar(canvas: Canvas, left: Float, right: Float, y: Float, fraction: Float, alpha: Int) {
         val h = dp(3f)
+        val span = right - left
         fillPaint.color = withAlpha(Color.WHITE, alpha * 40 / 255)
         canvas.drawRoundRect(left, y - h / 2, right, y + h / 2, h / 2, h / 2, fillPaint)
         val f = fraction.coerceIn(0f, 1f)
         if (f <= 0f) return
         fillPaint.color = withAlpha(tintNow(), alpha)
-        canvas.drawRoundRect(left, y - h / 2, left + (right - left) * f, y + h / 2, h / 2, h / 2, fillPaint)
+        val fillRight = left + span * f
+        canvas.drawRoundRect(left, y - h / 2, fillRight, y + h / 2, h / 2, h / 2, fillPaint)
+        if (span < dp(60f)) return
+        // Step marks: three ticks at the quarters. They sit behind the fill, so the filled part
+        // stays one clean colour and the empty part shows the scale.
+        val tick = dp(1f)
+        val tall = h * 0.9f
+        fillPaint.color = withAlpha(Color.WHITE, alpha * 70 / 255)
+        for (i in 1..3) {
+            val x = left + span * i / 4f
+            if (x >= fillRight) canvas.drawRoundRect(x - tick / 2, y - tall, x + tick / 2, y + tall, tick / 2, tick / 2, fillPaint)
+        }
+        // End state: a round cap that lands on the end when the work is complete.
+        if (f < 0.999f) return
+        val end = h * 1.9f
+        fillPaint.color = withAlpha(tintNow(), alpha)
+        canvas.drawCircle(right - end / 2f, y, end / 2f, fillPaint)
+        fillPaint.color = withAlpha(Color.BLACK, (alpha * 0.85f).toInt())
+        val g = end * 0.22f
+        canvas.drawRoundRect(right - end / 2f - g, y - g * 0.25f, right - end / 2f + g, y + g * 0.25f, g, g, fillPaint)
+        fillPaint.color = Color.WHITE
     }
 
     /** A small accent tile with a simple symbol, shared by the system cards. */
@@ -3520,7 +3569,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             } else {
                 withAlpha(Color.WHITE, alpha * (if (pressed) 110 else 56) / 255)
             }
-            canvas.drawRoundRect(x, t, x + w, t + h, h / 2, h / 2, fillPaint)
+            // Dock-style squish: the pressed button shrinks into its own shape. The hit rect below
+            // stays the full button, so a tap never has to chase the shrinking paint.
+            val sq = if (pressed) dp(1.5f) else 0f
+            canvas.drawRoundRect(x + sq, t + sq, x + w - sq, t + h - sq, h / 2 - sq, h / 2 - sq, fillPaint)
             // Narrow cards (large display size) shrink the type, then drop to the first word, so a
             // three-button row never turns into three unlabelled circles.
             val base = smallPaint.textSize
@@ -4571,10 +4623,10 @@ internal object IslandGestureBar {
         else -> Swipe.NONE
     }
 
-    const val BAR_WIDTH_MIN_DP = 108f
-    const val BAR_WIDTH_MAX_DP = 128f
+    const val BAR_WIDTH_MIN_DP = 116f
+    const val BAR_WIDTH_MAX_DP = 140f
     /** Height of the live bar: thick enough to carry the album art and the progress inside it. */
-    const val BAR_HEIGHT_DP = 20f
+    const val BAR_HEIGHT_DP = 24f
     const val BOTTOM_GAP_DP = 5f
     /**
      * The bar's tap target: a comfortable thumb height, small so it blocks little. It grows upward
@@ -4584,7 +4636,8 @@ internal object IslandGestureBar {
     const val BAR_TOUCH_PAD_X_DP = 12f
     const val CARD_GAP_DP = 8f
     const val WINDOW_PAD_DP = 24f
-    const val CARD_WIDTH_MAX_DP = 320f
+    /** The open card: wide enough to read as a card, never a full-width band. */
+    const val CARD_WIDTH_MAX_DP = 372f
     const val WINDOW_WIDTH_DP = 160f
     const val COMPACT_CARD_DP = 10f
     /** A navigation bar taller than this is three-button navigation, not a gesture hint. */

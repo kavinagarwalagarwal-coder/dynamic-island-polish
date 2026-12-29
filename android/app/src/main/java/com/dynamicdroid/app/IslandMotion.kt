@@ -39,8 +39,11 @@ object IslandMotion {
     /** One pill plus at most two detached activities. */
     const val MAX_DETACHED = 2
     const val MAX_ACTIVITIES = 3
-    /** Apple's expanded width on the 393 pt class; 371 pt, not the old 371 x 1.05. */
-    const val EXPANDED_WIDTH_DP = 371f
+    /**
+     * The open card's width: Apple's 371 pt plus a little, so a card reads wide on today's
+     * phones instead of thin, and still leaves a margin at both sides.
+     */
+    const val EXPANDED_WIDTH_DP = 380f
 
     /**
      * iPhone 18 Pro class: three activities render at limited width (28 pt) automatically.
@@ -69,7 +72,7 @@ object IslandMotion {
      * the clock/battery glyph zone (82 pt each side); an open card is tall and covers that row, so
      * it may use nearly the whole screen like iOS does.
      */
-    const val EXPANDED_SIDE_MARGIN_DP = 10f
+    const val EXPANDED_SIDE_MARGIN_DP = 8f
     /** Concentric content corners: outer radius minus the content margin. */
     const val INNER_RADIUS_DP = EXPANDED_RADIUS_DP - EXPANDED_MARGIN_DP
 

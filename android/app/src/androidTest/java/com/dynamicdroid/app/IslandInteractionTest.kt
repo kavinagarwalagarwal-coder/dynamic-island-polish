@@ -449,7 +449,10 @@ class IslandInteractionTest {
         settle(v); SystemClock.sleep(300); draw(v)
         val card = IslandView::class.java.getDeclaredField("gestureCardRect").apply { isAccessible = true }.get(v) as RectF
         val handleRect = barRectFor(v)
-        assertTrue("Compact card must be about 320 dp wide: ${card.width() / density}", card.width() in (300f * density)..(322f * density))
+        // The card is wide now (Kavin: the old one felt thin), and still keeps a margin from
+        // both screen edges instead of becoming a full-width band.
+        assertTrue("Compact card must be wide: ${card.width() / density}", card.width() in (340f * density)..(373f * density))
+        assertTrue("Card must keep a margin at each side", card.left >= 8f * density - 1f && card.right <= v.width - 8f * density + 1f)
         assertTrue("Card must sit above the handle", card.bottom <= handleRect.top + 1f)
         assertTrue("Card must have content height", card.height() > 100f * density)
         @Suppress("UNCHECKED_CAST")
@@ -555,7 +558,8 @@ class IslandInteractionTest {
         val handle = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
         assertTrue("Bar must have a visible height at density $density: ${bar.height()}", bar.height() >= 2f)
         assertTrue("Bar width must stay in the spec range: ${bar.width() / density} dp",
-            bar.width() >= 108f * density - 0.5f && bar.width() <= 128f * density + 0.5f)
+            bar.width() >= IslandGestureBar.BAR_WIDTH_MIN_DP * density - 0.5f &&
+                bar.width() <= IslandGestureBar.BAR_WIDTH_MAX_DP * density + 0.5f)
         assertTrue("Bar must sit at the bottom edge of the view", bar.bottom > v.height - 10f * density && bar.bottom <= v.height)
         assertTrue("The tap box must hold the bar", handle.contains(bar.centerX(), bar.centerY()))
         assertTrue("Bar must draw above the bottom edge, not off-screen", bar.top > 0f && bar.left > 0f && bar.right < v.width)
@@ -840,9 +844,11 @@ class IslandInteractionTest {
         val mid = RectF(bounds(v))
         assertTrue("The card must grow out of the pill, mid height ${mid.height()}",
             mid.height() > compact.height() + 1f && mid.height() < full.height() - 1f)
-        // Keep opening, draw once, then tap a control while the springs are still moving.
+        // Keep opening, draw once, then tap a control while the springs are still moving. The
+        // card is about a quarter of a second into its open here: past the point where content
+        // starts to land, still well before the springs rest.
         instrumentation.runOnMainSync {
-            repeat(6) { v.advanceForTest(1f / 60f) }
+            repeat(12) { v.advanceForTest(1f / 60f) }
         }
         draw(v)
         @Suppress("UNCHECKED_CAST")

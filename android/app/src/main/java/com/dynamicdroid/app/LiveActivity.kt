@@ -199,6 +199,9 @@ object IslandBus {
     var probe: (() -> Unit)? = null
 
     fun post(activity: LiveActivity) = main.post {
+        // Quiet system chatter (ringer, Wi-Fi, connected devices) stops here, so no source can
+        // put it back on the island.
+        if (!IslandQuiet.keeps(activity)) return@post
         if (activity.key !in muted) {
             if (!activity.isTransient) {
                 ongoing.remove(activity.key)

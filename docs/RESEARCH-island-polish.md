@@ -944,3 +944,50 @@ GESTURE_BAR, CAMERA_RING); watch the card come out of the bar and settle; tap a 
 after opening; close it with a tap outside or a swipe; change tracks and watch the cover fade;
 swipe sideways between two activities; lock and unlock; turn the screen off; and check that
 Home/Back/Recents still work over the bar.
+
+## 24. Quiet pills, a bigger bar, a wider card, and Android 16 surface cues
+
+Sources: the user's `ui-research.md` notes (Aceternity UI fluid notch, liquid glass, gooey
+input, floating dock) plus Android 16's own Surface / Material 3 Expressive motion notes
+(spatial springs for size, effects springs for fade, progress-centric notifications).
+
+**Noisy pills are filtered at the source.** `IslandQuiet` (pure, JVM tested) names the chatter:
+ringer and silent changes, every `EVENT` notice (Wi-Fi on and off, unplugged, airplane, USB,
+brightness, unlock, alarm set, paid), connected devices (`DEVICE`, `CONNECT`, `AIRPODS`, `WATCH`,
+`CAR`, `CAST`, `STANDBY`, `UNLOCK`). `IslandBus.post` and `IslandOverlayService.onActivity` both
+ask it first, so a source cannot bring one back. Music, calls, timers, downloads, charging,
+screen and voice recording, navigation, alarms, messages and app live cards all pass.
+
+**Bigger bar.** The drawn bar is 24 dp tall (was 20) and 116-140 dp wide, with its hairline rim
+kept. The tap box is still one 44 dp thumb target that grows upward, so Android's own Home,
+Back and Recents swipes from the bottom edge are untouched.
+
+**Wider card.** The gesture bar card grows from 320 dp to 372 dp (clamped to 32 dp inside the
+screen). The pill style's expanded card is 380 dp with an 8 dp side margin instead of 371 with
+10. Both keep a margin on every phone, so the card reads as a card and never as a band.
+
+**Native surface cues taken from the research notes.**
+- *Rim highlight, tinted glass:* `drawShellRim` adds a fixed one pixel white rim at 18% and a
+  6% wash of the activity colour inside the shell. Fixed values only, so the edge cannot flicker.
+- *Dock-style squish:* a pressed control shrinks 1.5 dp into its own capsule while the hit rect
+  stays the full button, so the squish never slows a tap.
+- *Progress track with steps and an end state:* `drawCardBar` (downloads, charging, timers,
+  journeys) draws quarter ticks on the unfilled part and lands a round "done" cap with a bar
+  through it at 100%, the shape Android 16 uses for progress-centric notifications.
+- *Gooey stretch and neck:* already in place from section 23 (speed-driven squash, bridge neck).
+
+**Tests.**
+- JVM `IslandQuietTest`: ringer, silent, Wi-Fi and connected devices are dropped; music, timer,
+  call, download, charging, recording, navigation, alarm and live cards pass.
+- Instrumented `IslandQuietFilterTest`: posting a ringer, a Wi-Fi event and a silent ping through
+  `IslandBus` shows nothing; music and timer still arrive.
+- JVM `IslandGestureBarTest.theBarIsBigEnoughToSeeAndTheCardIsWide`: bar at least 20 dp tall and
+  112 dp wide, card at least 360 dp, tap box still 44 dp.
+- Instrumented `gestureBarShowsBarHandleCardAndControls` now checks the card is 340-373 dp wide
+  and keeps a margin at both sides.
+
+**What Kavin should check on his phone:** the bar is clearly visible over a busy wallpaper and
+easy to hit without moving the thumb far; the card feels wide; Home/Back/Recents still swipe
+from the bottom edge; ringer/silent, Wi-Fi and earbud pills stay off the island while music,
+timer, download and charging still show; and a download or a charge finishes with the round end
+cap on its bar.
