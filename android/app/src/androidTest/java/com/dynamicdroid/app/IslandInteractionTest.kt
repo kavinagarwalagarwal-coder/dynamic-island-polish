@@ -791,6 +791,11 @@ class IslandInteractionTest {
             mid = v.tintProgressForTest()
         }
         assertTrue("Track change must cross-fade the colour, progress=$mid", mid > 0f && mid < 1f)
+        val oldCover = IslandView::class.java.getDeclaredField("prevArt").apply { isAccessible = true }.get(v)
+        val artFade = IslandView::class.java.getDeclaredField("artFade").apply { isAccessible = true }.get(v) as Spring
+        assertNotNull("The old cover must fade out under the new one", oldCover)
+        assertTrue("The new cover must fade in, progress=${artFade.value}", artFade.value > 0f && artFade.value < 1f)
+        draw(v)
         settle(v)
         assertEquals(style2.primary, v.activeTintForTest())
         // No artwork: the next fallback is used, never an empty value.
@@ -803,6 +808,55 @@ class IslandInteractionTest {
         instrumentation.runOnMainSync { v.show(timer, Presentation.COMPACT) }
         settle(v)
         assertEquals(IslandIdentity.readable(IslandIdentity.TIMER), v.activeTintForTest())
+    }
+
+    /**
+     * The card grows out of the pill on a liquid spring: mid-flight the shell sits between the two
+     * sizes, it still lands on the full card, and a control tapped straight after the expand works
+     * without waiting for the animation to end.
+     */
+    @Test fun liquidExpandReachesTheFullCardAndTakesTapsStraightAway() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val launcher = pending()
+        val timer = live("t", IslandMode.TIMER, "Tea", listOf(IslandAction("Pause", launcher), IslandAction("Stop", launcher)))
+        instrumentation.runOnMainSync { v.show(timer, Presentation.COMPACT) }
+        settle(v); draw(v)
+        val compact = RectF(bounds(v))
+        instrumentation.runOnMainSync { v.show(timer, Presentation.EXPANDED) }
+        settle(v); SystemClock.sleep(300); draw(v)
+        val full = RectF(bounds(v))
+        assertTrue("The open card must reach its full height: ${full.height()} vs ${compact.height()}",
+            full.height() > compact.height() * 2f)
+        assertEquals("The card must stay centred", v.width / 2f, full.centerX(), 2f * density)
+        // Open again and look a few frames in: the shell must be between the pill and the card.
+        instrumentation.runOnMainSync { v.show(timer, Presentation.COMPACT) }
+        settle(v)
+        instrumentation.runOnMainSync {
+            v.show(timer, Presentation.EXPANDED)
+            repeat(4) { v.advanceForTest(1f / 60f) }
+        }
+        val mid = RectF(bounds(v))
+        assertTrue("The card must grow out of the pill, mid height ${mid.height()}",
+            mid.height() > compact.height() + 1f && mid.height() < full.height() - 1f)
+        // Keep opening, draw once, then tap a control while the springs are still moving.
+        instrumentation.runOnMainSync {
+            repeat(6) { v.advanceForTest(1f / 60f) }
+        }
+        draw(v)
+        @Suppress("UNCHECKED_CAST")
+        val actions = IslandView::class.java.getDeclaredField("actionHits").apply { isAccessible = true }.get(v)
+            as List<Pair<RectF, IslandAction>>
+        assertTrue("Controls must register while the card is still opening: ${actions.size}", actions.isNotEmpty())
+        val pause = actions.first { it.second.label == "Pause" }.first
+        touch(v, pause.centerX(), pause.centerY())
+        SystemClock.sleep(100)
+        assertTrue("A tap right after the expand must fire: ${rec.events}", rec.events.contains("action:Pause"))
+        // The card still lands on its full size after that tap.
+        settle(v)
+        val afterTap = RectF(bounds(v))
+        assertEquals("The card must land on its full height", full.height(), afterTap.height(), 1.5f)
     }
 
     /** Only records the fullscreen reports the service would act on. */

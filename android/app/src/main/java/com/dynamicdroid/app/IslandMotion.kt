@@ -77,15 +77,15 @@ object IslandMotion {
     const val GLYPH_SIDE_MARGIN_DP = 82f
 
     /**
-     * One shape spring for compact, expanded and collapse. Every change runs on this same clock,
-     * so a card that opens and the pill it falls back to look like the same object. The response
-     * equals the old neutral SHAPE_K (224) and the bounce sits between the old expand and collapse.
+     * The calm shape spring: the rest spring once a shape lands, and between gestures. Every shape
+     * change runs on one clock ([shapeSprings]), so a card that opens and the pill it falls back to
+     * look like the same object. A change uses [IslandLiquid]'s direction timings on that clock.
      */
     const val SHAPE_RESPONSE_S = 0.30f
     const val SHAPE_DAMPING_RATIO = 0.78f
 
-    // Per-direction tuning, kept for the spring regression tests; the island itself uses the one
-    // SHAPE_RESPONSE_S spring above for every shape change.
+    // Per-direction tuning, kept for the spring regression tests. The island's own open and close
+    // timings live in IslandLiquid (open 0.36 s / 0.22 bounce, close 0.26 s / 0.02 bounce).
     const val EXPAND_RESPONSE_S = 0.45f
     // 0.68 gives the ~5% single bounce the device traces show at 0.72 as 3.2%.
     const val EXPAND_DAMPING_RATIO = 0.68f

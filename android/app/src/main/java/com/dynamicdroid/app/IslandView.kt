@@ -738,9 +738,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var prevActivity: LiveActivity? = null
     private var prevPresentation = Presentation.IDLE
     private var swapFade = false
+    // A new cover fades in under the old one on a track change: the art cross-fades, never cuts.
+    private var prevArt: Bitmap? = null
+    private val artFade = Spring(1f, 300f, 0.9f, 0.004f)
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
         pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, stackS, ringFade, barFade, tintMix,
+        artFade,
     )
     // Content trails the shell: out before the shape shrinks, in 150 ms after a 60 ms beat.
     private var contentShownAt = 0L
@@ -901,7 +905,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (introS.value < 0.001f && introS.target == 0f) return
         if (introHoldUntil == 0L && !sheenActive() && !isAbsorbing) restoreShapeSprings()
         val spec = specFor(p, next)
-        applyShapeSprings()
+        // Liquid direction: a bigger shape opens on a soft spring with a small bounce, a smaller
+        // one folds back quicker and flatter, like iOS.
+        applyShapeSprings(expanding = spec.w * spec.h >= widthS.target * heightS.target)
         minimalS.target = if ((p == Presentation.COMPACT || p == Presentation.CIRCLE) &&
             detached.isNotEmpty()) 1f else 0f
         if (previousPresentation != p) cycleS.snap(0f)
@@ -923,6 +929,20 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (swapped) {
             outgoing = previousActivity
             if (reduceMotion) outgoingS.snap(0f) else { outgoingS.snap(1f); outgoingS.target = 0f }
+        }
+        // A new cover cross-fades under the old one; the card itself does not move for it.
+        val nextArt = next?.artwork
+        if (nextArt != null && previousActivity?.artwork != null && previousActivity.artwork !== nextArt &&
+            previousActivity.mode == next.mode
+        ) {
+            if (reduceMotion) {
+                prevArt = null
+                artFade.snap(1f)
+            } else {
+                prevArt = previousActivity.artwork
+                artFade.snap(0f)
+                artFade.target = 1f
+            }
         }
 
         if (absorb && next != null && !gestureBarActive()) {
@@ -1092,28 +1112,35 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         kick()
     }
 
-    private fun restoreShapeSprings() = applyShapeSprings()
-
-    /**
-     * One spring for every shape change. Compact, expanded and collapse all run on the same
-     * response and bounce, so the card grows out of the cutout and falls back with the same feel
-     * instead of looking like two different objects.
-     */
-    private fun applyShapeSprings() {
+    /** The calm rest spring, used once a shape has landed and between gestures. */
+    private fun restoreShapeSprings() {
         val k = IslandMotion.stiffnessFor(IslandMotion.SHAPE_RESPONSE_S)
         val ratio = IslandMotion.SHAPE_DAMPING_RATIO
         shapeSprings.forEach { it.stiffness = k; it.dampingRatio = ratio }
+    }
+
+    /**
+     * One spring clock for every shape change, so the card and the pill it falls back to look like
+     * the same object. Only the direction differs: opening carries a small bounce and takes a soft
+     * beat, closing is quicker and flatter ([IslandLiquid]).
+     */
+    private fun applyShapeSprings(expanding: Boolean = true) {
+        val timing = IslandLiquid.shape(expanding)
+        shapeSprings.forEach { it.tune(timing.responseS, timing.bounce) }
     }
 
     private fun restartContentGate() {
         contentShownAt = SystemClock.uptimeMillis() + IslandMotion.CONTENT_IN_DELAY_MS
     }
 
-    /** 0 → 1 over CONTENT_IN_MS once the delay has passed; 1 when no gate is running. */
+    /**
+     * 0 → 1 over CONTENT_IN_MS once the delay has passed; 1 when no gate is running. The curve is
+     * eased at both ends, so content flows in after the shape and never pops in at full speed.
+     */
     private fun contentGateAlpha(): Float {
         if (contentShownAt == 0L) return 1f
         val t = (SystemClock.uptimeMillis() - contentShownAt) / IslandMotion.CONTENT_IN_MS
-        return t.coerceIn(0f, 1f)
+        return IslandLiquid.ease(t)
     }
 
     private fun contentGateActive(): Boolean =
@@ -1323,6 +1350,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         onShape?.invoke(shapeHeight)
         if (outgoing != null && outgoingS.isAtRest) outgoing = null
+        if (prevArt != null && artFade.isAtRest && artFade.value >= 0.999f) prevArt = null
         if (traceMotion) {
             android.util.Log.d(
                 "DDMotion",
@@ -1490,6 +1518,37 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         drawMs = (System.nanoTime() - started) / 1_000_000f
     }
 
+    // The liquid shell: one path and one radii array, reused every frame (no per-frame allocation).
+    private val shellPath = Path()
+    private val shellRadii = FloatArray(8)
+
+    /**
+     * Draws the black shell. While it moves, its edges squash a little and its corners trail the
+     * change, so the shape leaves and lands like a drop of liquid instead of a box that resizes.
+     * At rest it is a plain round rect, which is the cheapest thing to draw.
+     */
+    private fun drawShell(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, radius: Float, alpha: Int) {
+        val w = r - l
+        val h = b - t
+        if (w <= 0f || h <= 0f) return
+        shapePaint.color = Color.BLACK
+        shapePaint.alpha = alpha
+        val squash = IslandLiquid.squash(widthS.speed, heightS.speed, widthS.value, heightS.value)
+        if (abs(squash) < 0.0015f) {
+            canvas.drawRoundRect(l, t, r, b, radius, radius, shapePaint)
+            return
+        }
+        val cx = (l + r) / 2f
+        val cy = (t + b) / 2f
+        val hw = w / 2f * (1f + squash)
+        val hh = h / 2f * (1f - squash)
+        val rad = IslandLiquid.cornerRadius(radius, h, heightS.speed).coerceAtMost(hh)
+        shellRadii.fill(rad)
+        shellPath.reset()
+        shellPath.addRoundRect(cx - hw, cy - hh, cx + hw, cy + hh, shellRadii, Path.Direction.CW)
+        canvas.drawPath(shellPath, shapePaint)
+    }
+
     private fun drawIsland(canvas: Canvas) {
         // Fully hidden (fullscreen video/photos): draw nothing at all.
         val conceal = concealS.value.coerceIn(0f, 1f)
@@ -1540,8 +1599,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (!ringCompact && !ringIdleFade) {
             // The waiting-count bubble is drawn on top of the body, attached to the pill.
             drawStack(canvas, bodyAlpha)
-            shapePaint.alpha = shellAlpha
-            canvas.drawRoundRect(rect, r, r, shapePaint)
+            drawShell(canvas, rect.left, rect.top, rect.right, rect.bottom, r, shellAlpha)
             if (features.artworkBackdrop) a?.artwork?.let { drawArtBackdrop(canvas, rect, r, it, shellAlpha) }
             drawSheen(canvas, r)
         } else {
@@ -2008,9 +2066,22 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             gestureCardNow(rect)
             gestureCardRect.set(rect)
             val r = min(radiusS.value * press, dp(28f))
-            shapePaint.color = Color.BLACK
-            shapePaint.alpha = (255 * fade * conceal).toInt()
-            canvas.drawRoundRect(rect, r, r, shapePaint)
+            val shellAlpha = (255 * fade * conceal).toInt()
+            drawShell(canvas, rect.left, rect.top, rect.right, rect.bottom, r, shellAlpha)
+            // The card is pulled out of the bar: while it moves, a liquid neck joins the two, so
+            // the bar looks stretched open instead of a box appearing above it. The neck pinches
+            // off as the card lands, and the settled card keeps its usual gap.
+            val bridge = IslandLiquid.bridge(expandedA.value) * gestureBarRect.width() * 0.5f
+            if (bridge > dp(3f) && rect.bottom < gestureBarRect.top) {
+                val neck = min(bridge, rect.width() / 2f)
+                fillPaint.color = Color.BLACK
+                fillPaint.alpha = shellAlpha
+                canvas.drawRoundRect(
+                    rect.centerX() - neck, rect.bottom - dp(1f),
+                    rect.centerX() + neck, gestureBarRect.top + dp(1f),
+                    neck, neck, fillPaint,
+                )
+            }
             clip.reset()
             clip.addRoundRect(rect, r, r, Path.Direction.CW)
             canvas.save()
@@ -2096,7 +2167,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val cy = b.centerY()
         val img = a.artwork ?: a.appIcon
         if (img != null) {
-            drawImage(canvas, img, cx - r, cy - r, r * 2f, r, alpha)
+            // The same cross-fade as the card: a new cover fades in under the old one.
+            val mix = if (a.artwork != null) artFade.value.coerceIn(0f, 1f) else 1f
+            prevArt?.let {
+                if (mix < 0.999f && a.artwork != null) {
+                    drawImage(canvas, it, cx - r, cy - r, r * 2f, r, (alpha * (1f - mix)).toInt())
+                }
+            }
+            drawImage(canvas, img, cx - r, cy - r, r * 2f, r, (alpha * mix).toInt())
             // A thin white ring makes the art stand out from the colour behind it.
             fillPaint.style = Paint.Style.STROKE
             fillPaint.strokeWidth = dp(1f)
@@ -3504,7 +3582,15 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun drawArtwork(canvas: Canvas, a: LiveActivity, l: Float, t: Float, size: Float, radius: Float, alpha: Int) {
         val art = a.artwork
-        if (art != null) { drawImage(canvas, art, l, t, size, radius, alpha); return }
+        if (art != null) {
+            // A track change cross-fades: the old cover goes out under the new one.
+            val mix = artFade.value.coerceIn(0f, 1f)
+            prevArt?.let {
+                if (mix < 0.999f) drawImage(canvas, it, l, t, size, radius, (alpha * (1f - mix)).toInt())
+            }
+            drawImage(canvas, art, l, t, size, radius, (alpha * mix).toInt())
+            return
+        }
         // No cover: keep the app icon, then a tinted tile with a music note. Never an empty box.
         val tint = tintNow()
         fillPaint.color = withAlpha(tint, alpha * 54 / 255)

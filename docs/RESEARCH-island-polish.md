@@ -869,3 +869,78 @@ every painted pixel, empties the touch region, and that the bar and its activity
 **What Kavin should check on his phone:** tap the bar with a thumb, slightly high; read the art and
 the progress; lock the phone with music playing; turn the screen off and on; unlock and see the bar
 come back; and check that Home, Back and Recents still work under the bar.
+
+## 23. Liquid motion (iOS-like open, close and swap)
+
+Kavin asked for iOS-like motion: expanding should feel like a liquid. The shape should stretch and
+settle, the content should flow in after it, and nothing should snap.
+
+**The spring.** One shape clock still drives quiet, expanded, open and close
+(`shapeSprings`), so the card and the pill it falls back to stay the same object. Only the
+direction changes, and the numbers live in `IslandLiquid`:
+
+- Open: `spring(response: 0.36 s, bounce: 0.22)` (damping ratio 0.78, about 2% overshoot).
+- Close: `spring(response: 0.26 s, bounce: 0.02)` (damping ratio 0.98, flat, quicker).
+- Rest: the old calm spring (`SHAPE_RESPONSE_S` 0.30 s, ratio 0.78) is restored at settle.
+- All of them are the exact Apple spring model in `Spring` (WWDC23 `Animate with springs`), so
+  the same move looks the same at 60, 90 and 120 Hz.
+
+`show()` picks the direction by comparing the new target area with the old one, so a tap that
+reverses mid-flight keeps its momentum and never stops dead.
+
+**The shell stretches.** `IslandView.drawShell` draws the black shell with a small squash taken
+from the shape's own speed: `IslandLiquid.squash` returns a fraction of the size (at most 4%)
+that is positive when the shell widens faster than it grows and negative the other way. The
+corners trail the change (`IslandLiquid.cornerRadius`): a growing shell keeps squarer corners for
+one beat, a shrinking one rounds out first. Both die to zero at rest, so a resting card is drawn
+with a plain round rect, the cheapest path. The shell is drawn with one reused `Path` and one
+reused `FloatArray` for the radii: no per-frame allocation, no blur, no extra layers.
+
+**The gesture bar pulls its card open.** While the card opens from the gesture bar, a neck joins
+the card's bottom edge to the bar (`IslandLiquid.bridge`, zero when closed and when fully open,
+widest at the middle of the pull). The two shapes read as one drop that pinches off, and the
+settled card keeps its usual small gap. The card's radius springs out of the bar's own radius,
+and the card's bottom stays on the bar, so the card is pulled up out of the bar, not slid in.
+
+**Content trails the shape.** The content gate (`contentGateAlpha`) is now eased at both ends
+(`IslandLiquid.ease`, smoothstep) instead of linear, and it still runs after
+`CONTENT_IN_DELAY_MS`. Expanded content still rises and scales in with the expanded alpha, and
+the secondary row still trails the header (`stagger`). A card never pops in, and content fades
+out first on collapse because the gate uses the faster out spring (`CONTENT_OUT_K`).
+
+**Album art crossfade.** A new cover on the same activity (next track) now cross-fades: the old
+bitmap is drawn under the new one with `artFade` (`Spring(1f, 300, 0.9)`), in the expanded card,
+the compact pill, the gesture bar and the camera ring (all through `drawArtwork` and
+`drawGestureBarArt`). `drawImage` already skips a recycled bitmap, so holding the old cover for
+the 0.2 s of the fade is safe. The colour cross-fade (`tintMix`) is unchanged.
+
+**Side swipe and new activity.** The carry between activities (`cycleS`) and the swapped
+activity's flight into its new circle (`outgoingS`) already run on the same exact spring clock,
+and the pill's own arrival uses the intro springs. They are unchanged, so the no-flicker fix
+(`526e078`) and the no-dot gesture bar (`2364b00`) stay as they are.
+
+**Touch and controls.** No spring change touches hit testing. Button hit rects are captured
+during the draw, the gesture bar's touch region still publishes only its 44 dp box while compact
+and the whole window while open, and `fillTouchableRegion` still returns an empty region while
+hidden (lock screen and screen off, `20bdc9f`). The style switch still builds a new window
+(`e75ab1d`).
+
+**Tests.**
+- JVM `IslandLiquidTest`: open overshoots 0.5-4% and settles inside 40 frames; close lands flat
+  and settles sooner than open; squash is zero at rest, bounded to `MAX_SQUASH`, scale free and
+  safe with NaN or infinity; corners stay inside half the height; the bridge is zero at both ends
+  and 1 at the middle; the ease rises monotonically and is flat at both ends.
+- Instrumented `IslandInteractionTest.liquidExpandReachesTheFullCardAndTakesTapsStraightAway`:
+  the shell is between pill and card height a few frames into the open, the card lands on its
+  full height and stays centred, a control tapped straight after an expand fires, and the card
+  still lands on its full height after that tap.
+- Instrumented `musicArtworkColoursBarHandleRingAndCrossfadesOnTrackChange` now also checks that
+  the old cover is held and the new one is fading in on a track change.
+- Timing checks (`IslandFrameTimingTest`, `IslandPerfTest`, `IslandResponseTimingTest`) still
+  run: the shell adds one path and a few multiplies only while moving.
+
+**What Kavin should check on his phone:** open a music or timer card from every style (PILL,
+GESTURE_BAR, CAMERA_RING); watch the card come out of the bar and settle; tap a button straight
+after opening; close it with a tap outside or a swipe; change tracks and watch the cover fade;
+swipe sideways between two activities; lock and unlock; turn the screen off; and check that
+Home/Back/Recents still work over the bar.
