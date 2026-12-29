@@ -61,10 +61,14 @@ class IslandGestureBarTest {
         val box = IslandGestureBar.barTouchBox(left, barTop, right, barBottom, density, viewH)
         assertTrue("Touch box must hold the bar", box.contains((left + right) / 2f, (barTop + barBottom) / 2f))
         assertTrue("Touch box must hold the bar's bottom edge", box.bottom >= barBottom - 0.01f)
-        assertTrue("Touch box must be 26 dp tall: ${box.height}", box.height <= IslandGestureBar.BAR_TOUCH_HEIGHT_DP * density + 0.01f)
+        assertTrue("Touch box must be ${IslandGestureBar.BAR_TOUCH_HEIGHT_DP} dp tall: ${box.height}", box.height <= IslandGestureBar.BAR_TOUCH_HEIGHT_DP * density + 0.01f)
+        assertTrue("Touch box must be a thumb target", box.height >= 40f * density)
         assertTrue("Touch box must not be a big block", box.height < viewH / 4f)
         assertTrue("Touch box must only pad the bar's ends", box.width <= (right - left) + 2f * IslandGestureBar.BAR_TOUCH_PAD_X_DP * density + 0.01f)
-        assertTrue("Nothing may float above the bar", box.top > barTop - IslandGestureBar.BAR_HEIGHT_DP * density)
+        // The box grows upward around the bar, but never becomes a panel.
+        assertTrue("Nothing may float far above the bar", box.top >= barTop - IslandGestureBar.BAR_HEIGHT_DP * density)
+        assertTrue("A tap just above the bar must land", box.contains((left + right) / 2f, barTop - 6f * density))
+        assertTrue("A tap well above the bar must pass through", !box.contains((left + right) / 2f, barTop - 30f * density))
     }
 
     @Test fun barTouchBoxStaysInsideAShortWindow() {

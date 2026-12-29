@@ -824,3 +824,48 @@ on the bar now, because the separate badge is gone.
 **What Kavin should check on his phone:** one bar and nothing above it; the album art and colour
 on the bar; taps and swipes on the bar; Home, Back and Recents still work; the keyboard keeps its
 keys; and the bar stays steady during a track.
+
+## 22. A tap-friendly, clearer bar that stays off the lock screen (2026-12-29)
+
+**What Kavin found on his phone:** "few things its a little hard to click os see what u can do and
+also make sure it doesnt show on the lock screen or when phone is turned off cus it does rn".
+
+**Why it was hard to tap:** the bar's tap box was only 26 dp tall, centred on a 16 dp bar, so a
+normal thumb missed it. The box is now 44 dp tall and 12 dp wider at each end. It grows upward
+into the empty space above the compact bar, so it never covers more of the app below and never
+grows into a large block. The window still publishes only this box as touchable, and the whole
+window still lets touches through when the keyboard is up. The bar's own gestures are unchanged:
+tap opens the card, swipe up expands, swipe down collapses, sideways cycles, a long press opens
+the stack list.
+
+**Why it was hard to see:** the bar was thin and its fill was faint. The bar is now 20 dp tall, the
+art fills it, and a 1 dp white ring around the art separates it from the colour behind it. The
+track is a stronger tint, the whole bar carries a solid tint, the progress part is a brighter
+tint of the same colour, and a hairline rim (white on dark tints, black on light tints) defines
+the capsule on any wallpaper. The +N count is larger. Everything still sits on the bar: nothing
+draws above it, and `CARD_GAP_DP` still puts the open card straight on the bar's top edge.
+
+**Why it showed on the lock screen:** the bar only hid through the conceal spring, and that spring
+was driven by `KeyguardManager.isKeyguardLocked` alone. Screen-off skipped it completely for the
+bottom style (`hideForIntro` returns early for the gesture bar), so the bar stayed drawn under the
+lock screen. Now:
+
+- `IslandScreenState.hidesForLock(keyguardLocked, screenInteractive)` is the one rule: the island
+  hides when the keyguard shows, even with the screen on, and when the screen is off.
+- Every `render()` reads it and calls `IslandView.setScreenHidden`. That call snaps the conceal
+  spring and the bar/ring fades to 0 at once, with no fade, so no frame can be seen over the
+  lock screen. The view also refuses to draw and publishes an empty touchable region while hidden.
+- `ACTION_SCREEN_OFF` now renders, so the hiding is immediate. `ACTION_SCREEN_ON` and
+  `ACTION_USER_PRESENT` render too, so the bar comes back only when the phone is unlocked; the
+  existing keyguard poll and the existing wake intro still run on the unlock path.
+
+**Tests:** JVM `IslandScreenStateTest` (lock, screen off, both, clear) and
+`IslandGestureBarTest.barTouchBoxStaysSmallAndHoldsTheBar` (44 dp box, a tap 6 dp above the bar
+lands, a tap 30 dp above passes through). Instrumented
+`IslandInteractionTest.gestureBarHidesOnTheLockScreenAndReturnsOnUnlock` checks that hiding drops
+every painted pixel, empties the touch region, and that the bar and its activity return on unlock;
+`compactBarForgivesASlightlyMissedTap` checks the deeper tap box in the published region.
+
+**What Kavin should check on his phone:** tap the bar with a thumb, slightly high; read the art and
+the progress; lock the phone with music playing; turn the screen off and on; unlock and see the bar
+come back; and check that Home, Back and Recents still work under the bar.

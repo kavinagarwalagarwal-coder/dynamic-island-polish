@@ -635,6 +635,9 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     var isConcealed = false
         private set
 
+    /** Screen off or the keyguard is showing: draw nothing at all, whatever else asks. */
+    private var screenHidden = false
+
     fun setConcealed(hidden: Boolean) {
         if (hidden == isConcealed) return
         isConcealed = hidden
@@ -647,6 +650,30 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         settled = false
         kick()
         publishTouchableRegion()
+    }
+
+    /**
+     * Screen off or the keyguard showing: the island goes away at once, with no fade, so nothing
+     * can ever be seen over the lock screen. Unlocking hands it back to the conceal spring.
+     */
+    fun setScreenHidden(hidden: Boolean) {
+        if (hidden == screenHidden) return
+        screenHidden = hidden
+        if (hidden) {
+            tracking = false; seeking = false
+            removeCallbacks(longPress)
+            pendingTap?.let { removeCallbacks(it) }; pendingTap = null
+            concealS.snap(0f)
+            barFade.snap(0f)
+            ringFade.snap(0f)
+        } else if (!isConcealed) {
+            // Unlocked: the island comes back unless something else hides it.
+            concealS.target = 1f
+            settled = false
+            kick()
+        }
+        publishTouchableRegion()
+        invalidate()
     }
 
     private var sawStatusBar = false
@@ -935,6 +962,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     internal fun fillTouchableRegion(out: Region): Boolean {
         out.setEmpty()
         if (!gestureBarActive()) return false
+        // On the lock screen or with the screen off, no part of the bar takes a touch.
+        if (screenHidden) return true
         if (isConcealed) return true
         updateGestureGeometry()
         // Nothing on the bar is interactive without an activity.
@@ -1464,7 +1493,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawIsland(canvas: Canvas) {
         // Fully hidden (fullscreen video/photos): draw nothing at all.
         val conceal = concealS.value.coerceIn(0f, 1f)
-        if (conceal < 0.01f) return
+        if (conceal < 0.01f || screenHidden) return
         if (gestureBarActive()) {
             drawGestureBarIsland(canvas, conceal)
             return
@@ -2022,29 +2051,38 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val frac = gestureBarFraction(a)
         val tint = tintFor(a)
         // Soft glow in the activity colour, behind the bar and on the bar's own shape.
-        fillPaint.color = withAlpha(tint, (alpha * (0.10f + 0.12f * pulse)).toInt())
+        fillPaint.color = withAlpha(tint, (alpha * (0.16f + 0.14f * pulse)).toInt())
         canvas.drawRoundRect(b.left - dp(3f), b.top - dp(6f), b.right + dp(3f), b.bottom + dp(6f),
             r + dp(6f), r + dp(6f), fillPaint)
-        // Track.
-        fillPaint.color = withAlpha(tint, (alpha * (0.18f + 0.10f * pulse)).toInt())
+        // Track: strong enough for the bar to read on a busy wallpaper.
+        fillPaint.color = withAlpha(tint, (alpha * (0.30f + 0.12f * pulse)).toInt())
+        canvas.drawRoundRect(b, r, r, fillPaint)
+        // The rest of the bar is a solid tint, so the bar itself is clearly a bar.
+        fillPaint.color = withAlpha(tint, (alpha * 0.55f).toInt())
         canvas.drawRoundRect(b, r, r, fillPaint)
         if (frac != null) {
-            fillPaint.color = withAlpha(tint, (alpha * 0.30f).toInt())
-            canvas.drawRoundRect(b, r, r, fillPaint)
-            fillPaint.color = withAlpha(tint, alpha)
+            // Progress is a brighter part of the same bar, never a faint wash.
+            fillPaint.color = withAlpha(lighten(tint), alpha)
             val fillW = max(b.height(), b.width() * frac).coerceAtMost(b.width())
             canvas.drawRoundRect(b.left, b.top, b.left + fillW, b.bottom, r, r, fillPaint)
         } else {
             fillPaint.color = withAlpha(tint, (alpha * pulse).toInt())
             canvas.drawRoundRect(b, r, r, fillPaint)
         }
+        // A hairline rim separates the bar from a dark or a light background.
+        val ink = if (ColorUtils.calculateLuminance(tint) > 0.55) Color.BLACK else Color.WHITE
+        fillPaint.style = Paint.Style.STROKE
+        fillPaint.strokeWidth = dp(1f)
+        fillPaint.color = withAlpha(ink, (alpha * 0.24f).toInt())
+        canvas.drawRoundRect(b, r, r, fillPaint)
+        fillPaint.style = Paint.Style.FILL
         drawGestureBarArt(canvas, a, alpha)
         if (stackCount > 0 && b.width() >= dp(96f)) {
-            smallPaint.textSize = dp(8.5f)
+            smallPaint.textSize = dp(9.5f)
             smallPaint.textAlign = Paint.Align.RIGHT
-            smallPaint.color = withAlpha(Color.WHITE, (alpha * 0.9f).toInt())
+            smallPaint.color = withAlpha(Color.WHITE, alpha)
             val label = if (stackCount > 9) "9+" else "+$stackCount"
-            canvas.drawText(label, b.right - dp(5f), b.centerY() + dp(3f), smallPaint)
+            canvas.drawText(label, b.right - dp(6f), b.centerY() + dp(3.5f), smallPaint)
             smallPaint.textAlign = Paint.Align.LEFT
             smallPaint.textSize = sp(12f)
         }
@@ -2054,14 +2092,20 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun drawGestureBarArt(canvas: Canvas, a: LiveActivity, alpha: Int) {
         val b = gestureBarRect
         val r = IslandGestureBar.barArtRadiusPx(b.height(), density)
-        val cx = b.left + max(r + dp(1.5f), b.height() / 2f)
+        val cx = b.left + max(r + dp(2f), b.height() / 2f)
         val cy = b.centerY()
         val img = a.artwork ?: a.appIcon
         if (img != null) {
             drawImage(canvas, img, cx - r, cy - r, r * 2f, r, alpha)
+            // A thin white ring makes the art stand out from the colour behind it.
+            fillPaint.style = Paint.Style.STROKE
+            fillPaint.strokeWidth = dp(1f)
+            fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.55f).toInt())
+            canvas.drawCircle(cx, cy, r - dp(0.5f), fillPaint)
+            fillPaint.style = Paint.Style.FILL
         } else {
-            fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.9f).toInt())
-            canvas.drawCircle(cx, cy, r * 0.55f, fillPaint)
+            fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.95f).toInt())
+            canvas.drawCircle(cx, cy, r * 0.6f, fillPaint)
         }
     }
 
@@ -4444,11 +4488,14 @@ internal object IslandGestureBar {
     const val BAR_WIDTH_MIN_DP = 108f
     const val BAR_WIDTH_MAX_DP = 128f
     /** Height of the live bar: thick enough to carry the album art and the progress inside it. */
-    const val BAR_HEIGHT_DP = 16f
+    const val BAR_HEIGHT_DP = 20f
     const val BOTTOM_GAP_DP = 5f
-    /** The bar's tap target: a little wider and 26 dp tall, small so it blocks little. */
-    const val BAR_TOUCH_HEIGHT_DP = 26f
-    const val BAR_TOUCH_PAD_X_DP = 8f
+    /**
+     * The bar's tap target: a comfortable thumb height, small so it blocks little. It grows upward
+     * into the empty space above the compact bar, never inward over the keyboard's keys.
+     */
+    const val BAR_TOUCH_HEIGHT_DP = 44f
+    const val BAR_TOUCH_PAD_X_DP = 12f
     const val CARD_GAP_DP = 8f
     const val WINDOW_PAD_DP = 24f
     const val CARD_WIDTH_MAX_DP = 320f
@@ -4503,9 +4550,10 @@ internal object IslandGestureBar {
     }
 
     /**
-     * The bar's touch box: the bar plus a little room to tap. It is only [BAR_TOUCH_HEIGHT_DP] dp
-     * tall and a few dp wider than the bar, so the rest of the window, the app below and the
-     * keyboard keep their touches. The box always holds the bar, so the bar stays tappable.
+     * The bar's touch box: the bar plus room to tap. It is [BAR_TOUCH_HEIGHT_DP] dp tall (a normal
+     * thumb target) and a few dp wider than the bar, so the rest of the window, the app below and
+     * the keyboard keep their touches. The box grows upward around the bar, so a slightly missed
+     * tap still lands, and it always holds the bar itself.
      */
     fun barTouchBox(barLeft: Float, barTop: Float, barRight: Float, barBottom: Float,
                     density: Float, windowHeightPx: Float): Box {
@@ -4522,5 +4570,5 @@ internal object IslandGestureBar {
 
     /** Radius of the album art on the bar: it fills the bar's height and never pokes out. */
     fun barArtRadiusPx(barHeightPx: Float, density: Float): Float =
-        max(1f, barHeightPx / 2f - 1.5f * density)
+        max(1f, barHeightPx / 2f - 1f * density)
 }

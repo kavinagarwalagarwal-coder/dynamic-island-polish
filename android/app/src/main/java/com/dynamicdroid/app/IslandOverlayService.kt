@@ -213,11 +213,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
                     watcher?.setScreenOn(false)
                     syncKeyguardPolling()
                     island?.hideForIntro()
+                    // Nothing may stay on screen while it is off or locked.
+                    render()
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     screenOn = true
                     watcher?.setScreenOn(true)
                     syncKeyguardPolling()
+                    // Reveal only when the phone is unlocked; a lock screen keeps it hidden.
+                    render()
                     handler.removeCallbacks(waitForUnlock)
                     handler.post(waitForUnlock)
                     if (intent.action == Intent.ACTION_USER_PRESENT) {
@@ -539,10 +543,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
         // Calls stay visible even over fullscreen video; everything else steps aside. The
         // island also hides behind the keyguard instead of leaving a black pill on the lock screen.
         val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        val awake = getSystemService(PowerManager::class.java)?.isInteractive != false
+        // Screen off or the keyguard showing: the island is off at once, with no fade, and it
+        // comes back when the phone is unlocked. The keyguard gets no overlay at all.
+        val lockHidden = IslandScreenState.hidesForLock(locked, awake)
+        view.setScreenHidden(lockHidden)
         val mediaApp = features.hideForMedia && foregroundPkg in MEDIA_PACKAGES
         // The bottom bar sits under no system bar, so a fullscreen app cannot hide it.
         val hidesForFullscreen = fullscreen && !view.gestureBarActive()
-        val concealed = (hidesForFullscreen && a?.mode != IslandMode.CALL) || locked ||
+        val concealed = lockHidden || (hidesForFullscreen && a?.mode != IslandMode.CALL) ||
             (a == null && !features.idlePill) || (mediaApp && a?.mode != IslandMode.CALL)
         view.setConcealed(concealed)
         // A settled idle or hidden window is touch-through; restore touches the moment something shows.

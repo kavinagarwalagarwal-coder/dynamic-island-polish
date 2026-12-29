@@ -131,7 +131,7 @@ class IslandInteractionTest {
         val bar = barRectFor(v)
         val hit = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
         assertTrue("The bar must take taps", region.contains(bar.centerX().toInt(), bar.centerY().toInt()))
-        assertTrue("The tap box must stay small: ${hit.height() / density} dp", hit.height() <= 27f * density)
+        assertTrue("The tap box must stay small: ${hit.height() / density} dp", hit.height() <= 45f * density)
         assertTrue("The tap box must hold the bar", hit.contains(bar.centerX(), bar.centerY()))
         assertFalse("The space above the bar must pass through",
             region.contains(v.width / 2, v.height - (50f * density).toInt()))
@@ -146,6 +146,90 @@ class IslandInteractionTest {
         instrumentation.runOnMainSync {
             assertFalse("An open card keeps the whole window touchable", v.fillTouchableRegionForTest(full))
         }
+    }
+
+    /**
+     * The bar was hard to hit: the tap box was 26 dp tall, so a normal thumb missed it. It is now
+     * a thumb-sized box around the bar, and a slightly high tap still lands.
+     */
+    @Test fun compactBarForgivesASlightlyMissedTap() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+            v.show(music, Presentation.COMPACT)
+        }
+        settle(v); draw(v)
+        val bar = barRectFor(v)
+        val hit = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
+        assertTrue("The tap box must hold the bar", hit.contains(bar.centerX(), bar.centerY()))
+        assertTrue("The tap box must reach above the bar", hit.top <= bar.top - 8f * density)
+        val region = Region()
+        instrumentation.runOnMainSync { v.fillTouchableRegionForTest(region) }
+        assertTrue("A tap just above the bar must land",
+            region.contains(bar.centerX().toInt(), (bar.top - 6f * density).toInt()))
+        assertFalse("A tap well above the bar must pass through",
+            region.contains(bar.centerX().toInt(), (bar.top - 40f * density).toInt()))
+        touch(v, bar.centerX(), bar.top - 6f * density)
+        SystemClock.sleep(100)
+        assertTrue("The high tap must open the card: ${rec.events}", rec.events.contains("expand"))
+    }
+
+    /**
+     * Real phones kept the bar on the lock screen: it only faded for a keyguard the service had
+     * already seen, and screen-off skipped the fade for the bottom style. Locking or turning the
+     * screen off now drops every pixel at once, and unlocking brings the bar back.
+     */
+    @Test fun gestureBarHidesOnTheLockScreenAndReturnsOnUnlock() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+            v.show(music, Presentation.COMPACT)
+        }
+        settle(v); draw(v)
+        val fade = IslandView::class.java.getDeclaredField("barFade").apply { isAccessible = true }.get(v) as Spring
+        assertTrue("The bar is visible before locking", fade.value > 0.99f)
+
+        instrumentation.runOnMainSync { v.setScreenHidden(true) }
+        val conceal = IslandView::class.java.getDeclaredField("concealS").apply { isAccessible = true }.get(v) as Spring
+        assertEquals("The lock screen hides the island at once", 0f, conceal.value, 0.001f)
+        assertEquals("The bar fades out at once", 0f, fade.value, 0.001f)
+        var painted = 0
+        instrumentation.runOnMainSync {
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(bmp))
+            for (y in 0 until bmp.height) for (x in 0 until bmp.width step 2) {
+                if (bmp.getPixel(x, y) ushr 24 > 8) painted++
+            }
+            bmp.recycle()
+        }
+        assertEquals("Nothing may be drawn over the lock screen", 0, painted)
+        val region = Region()
+        instrumentation.runOnMainSync { v.fillTouchableRegionForTest(region) }
+        assertTrue("The locked bar must take no touches", region.isEmpty)
+
+        // Unlocked and on: the bar comes back with the same activity.
+        instrumentation.runOnMainSync { v.setScreenHidden(false); v.show(music, Presentation.COMPACT) }
+        settle(v); draw(v)
+        assertTrue("The bar returns after unlock: ${fade.value}", fade.value > 0.99f)
+        assertEquals("The same activity is still on the bar", music.key, v.activity?.key)
+        var back = 0
+        instrumentation.runOnMainSync {
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(bmp))
+            for (y in 0 until bmp.height) for (x in 0 until bmp.width step 2) {
+                if (bmp.getPixel(x, y) ushr 24 > 8) back++
+            }
+            bmp.recycle()
+        }
+        assertTrue("The bar paints again after unlock", back > 0)
     }
 
     @Test fun tapPillExpandsThenHeaderTapCollapses() {
@@ -340,7 +424,7 @@ class IslandInteractionTest {
         val handle = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
         val bar = IslandView::class.java.getDeclaredField("gestureBarRect").apply { isAccessible = true }.get(v) as RectF
         assertTrue("The bar must offer a tap box", handle.width() >= bar.width() - 1f && handle.height() >= 24f * density)
-        assertTrue("The tap box must stay small: ${handle.height() / density} dp", handle.height() <= 27f * density)
+        assertTrue("The tap box must stay small: ${handle.height() / density} dp", handle.height() <= 45f * density)
         assertTrue("The tap box must hold the bar", handle.contains(bar.centerX(), bar.centerY()))
         assertFalse("Nothing may float above the bar", handle.top < bar.top - bar.height())
         assertTrue("Bar must sit at the bottom inset", bar.bottom > v.height - inset - 1f && bar.bottom <= v.height)
@@ -698,7 +782,7 @@ class IslandInteractionTest {
         assertEquals("Album art colour drives the live bar", style1.primary, v.activeTintForTest())
         val barHit = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
         assertFalse("The bar must keep its own small tap box", barHit.isEmpty)
-        assertTrue("The tap box must stay small", barHit.height() <= 27f * density)
+        assertTrue("The tap box must stay small", barHit.height() <= 45f * density)
         // Same notification key, new track: the colour cross-fades instead of cutting.
         instrumentation.runOnMainSync { v.show(music2, Presentation.COMPACT) }
         var mid = 0f
