@@ -844,12 +844,13 @@ class IslandInteractionTest {
         val mid = RectF(bounds(v))
         assertTrue("The card must grow out of the pill, mid height ${mid.height()}",
             mid.height() > compact.height() + 1f && mid.height() < full.height() - 1f)
-        // Keep opening, draw once, then tap a control while the springs are still moving. The
-        // card is about a quarter of a second into its open here: past the point where content
-        // starts to land, still well before the springs rest.
+        // Keep opening, then tap a control while the springs are still moving. The content gate
+        // (a 25 ms delay and a 110 ms fade) runs on the wall clock, so wait it out before drawing:
+        // the shell is still on its 0.36 s open spring, well before it rests.
         instrumentation.runOnMainSync {
             repeat(12) { v.advanceForTest(1f / 60f) }
         }
+        SystemClock.sleep(IslandMotion.CONTENT_IN_DELAY_MS + IslandMotion.CONTENT_IN_MS.toLong() + 20L)
         draw(v)
         @Suppress("UNCHECKED_CAST")
         val actions = IslandView::class.java.getDeclaredField("actionHits").apply { isAccessible = true }.get(v)
