@@ -123,6 +123,13 @@ class IslandOrderActivityTest {
         }
     }
 
+    /** Settle the springs, then wait out the wall-clock content gate before drawing. */
+    private fun settleAndDraw(v: IslandView) {
+        settle(v)
+        SystemClock.sleep(IslandMotion.CONTENT_IN_DELAY_MS + IslandMotion.CONTENT_IN_MS.toLong() + 60)
+        draw(v)
+    }
+
     private fun touch(v: IslandView, downX: Float, downY: Float) {
         val t0 = SystemClock.uptimeMillis()
         instrumentation.runOnMainSync {
@@ -200,7 +207,7 @@ class IslandOrderActivityTest {
         try {
             // Compact: the pill carries the ETA.
             instrumentation.runOnMainSync { v.show(a, Presentation.COMPACT) }
-            settle(v); draw(v)
+            settleAndDraw(v)
             val pill = bounds(v)
             assertTrue("The order pill must be on screen", pill.width() > 40f * density && pill.height() > 8f)
             touch(v, pill.centerX(), pill.centerY())
@@ -209,7 +216,7 @@ class IslandOrderActivityTest {
 
             // Expanded: the card is taller, with the steps and the action row.
             instrumentation.runOnMainSync { v.show(a, Presentation.EXPANDED) }
-            settle(v); draw(v)
+            settleAndDraw(v)
             val card = bounds(v)
             assertTrue("The order card must grow below the band: ${card.height() / density} dp",
                 card.height() > band + 120f * density)
@@ -252,7 +259,7 @@ class IslandOrderActivityTest {
             v.setGestureBarForTest(24f * density)
             v.show(a, Presentation.COMPACT)
         }
-        settle(v); draw(v)
+        settleAndDraw(v)
         assertEquals("The bar shows the order's track fill", 0.62f, v.gestureBarFractionForTest(a) ?: -1f, 0.001f)
         val bar = barRectFor(v)
         assertTrue("The bar must be visible with an order", bar.width() > 80f * density)
@@ -260,7 +267,7 @@ class IslandOrderActivityTest {
         SystemClock.sleep(100)
         assertTrue("A tap on the bar must open the card: ${rec.events}", rec.events.contains("expand"))
         instrumentation.runOnMainSync { v.show(a, Presentation.EXPANDED) }
-        settle(v); draw(v)
+        settleAndDraw(v)
         val card = bounds(v)
         assertTrue("The open order card must be tall with steps: ${card.height() / density} dp",
             card.height() > 160f * density)
