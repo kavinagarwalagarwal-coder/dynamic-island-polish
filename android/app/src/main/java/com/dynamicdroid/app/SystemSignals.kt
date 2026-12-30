@@ -200,8 +200,8 @@ class SystemSignals(
             if (lastRinger < 0) { lastRinger = mode; return }
             if (mode == lastRinger) return
             lastRinger = mode
-            if (mode == AudioManager.RINGER_MODE_NORMAL) remove("silent")
-            else post(ping("silent", IslandMode.SILENT, "Silent", "Ringer off"))
+            // Silent/vibrate is quiet chatter (IslandQuiet): never post a pill, only clear an old one.
+            remove("silent")
         }
     }
 
