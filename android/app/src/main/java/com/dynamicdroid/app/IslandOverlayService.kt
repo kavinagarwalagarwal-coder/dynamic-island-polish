@@ -395,15 +395,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             runCatching {
                 val debug = Class.forName("com.dynamicdroid.app.DebugDemo")
                 val key = intent.getStringExtra("id") ?: "demo-${intent.getStringExtra("demo")}"
-                val activity = debug.getMethod("build", Intent::class.java, String::class.java)
-                    .invoke(null, intent, key) as LiveActivity
+                val activity = debug.getMethod("build", android.content.Context::class.java, Intent::class.java, String::class.java)
+                    .invoke(null, this, intent, key) as LiveActivity
                 if (intent.getBooleanExtra("expand", true)) demoExpandKey = key
                 handler.postDelayed({ IslandBus.post(activity) }, 600L)
                 // A second card for the same shot: --es second <mode>.
                 intent.getStringExtra("second")?.let { mode ->
                     val secondIntent = Intent(intent).putExtra("mode", mode).putExtra("demo", mode)
-                    val second = debug.getMethod("build", Intent::class.java, String::class.java)
-                        .invoke(null, secondIntent, "demo-second-$mode") as LiveActivity
+                    val second = debug.getMethod("build", android.content.Context::class.java, Intent::class.java, String::class.java)
+                        .invoke(null, this, secondIntent, "demo-second-$mode") as LiveActivity
                     // Posted as a real activity: render() decides whether it takes the
                     // second card or the pill.
                     handler.postDelayed({ IslandBus.post(second) }, 900L)

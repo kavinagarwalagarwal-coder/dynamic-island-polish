@@ -24,8 +24,9 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "com.dynamicdroid.app.IslandTestRunner"
-        versionCode = if (buildNumber != null) 100 + buildNumber else 15
-        versionName = if (buildNumber != null) "1.7.0.$buildNumber" else "1.7.0"
+        // v4: 4000 + CI run number, always above the old 100 + run scheme.
+        versionCode = 4000 + (buildNumber ?: 0)
+        versionName = if (buildNumber != null) "4.0.0.$buildNumber" else "4.0.0"
     }
 
     // Two builds, each with its own app ID so both can be installed side by side:

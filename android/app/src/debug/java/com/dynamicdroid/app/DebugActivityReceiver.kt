@@ -39,7 +39,7 @@ class DebugActivityReceiver : BroadcastReceiver() {
         runCatching {
             context.startForegroundService(Intent(context, IslandOverlayService::class.java))
         }
-        val activity = DebugDemo.build(intent, key)
+        val activity = DebugDemo.build(context, intent, key)
         Handler(Looper.getMainLooper()).postDelayed({ IslandBus.post(activity) }, 700L)
     }
 }
