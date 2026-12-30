@@ -139,7 +139,7 @@ object Fluid {
     fun <T> chipSwap() = spring<T>(dampingRatio = MotionSpecs.chipSwap.dampingRatio(), stiffness = MotionSpecs.chipSwap.stiffness())
     /** Stack open: rows rise and fade in one after another. */
     fun <T> stackOpen() = spring<T>(dampingRatio = MotionSpecs.stackOpen.dampingRatio(), stiffness = MotionSpecs.stackOpen.stiffness())
-    /** Bar fade: fast, no bounce, visible at once. */
+    /** Bar fade: fast, small bounce (0.18), visible at once. */
     fun <T> barFade() = spring<T>(dampingRatio = MotionSpecs.barFade.dampingRatio(), stiffness = MotionSpecs.barFade.stiffness())
     /** Content trails the shell: fades in after a short beat. */
     fun <T> contentIn() = spring<T>(dampingRatio = MotionSpecs.contentIn.dampingRatio(), stiffness = MotionSpecs.contentIn.stiffness())
@@ -180,7 +180,7 @@ fun Modifier.riseIn(index: Int, key: Any?, enabled: Boolean): Modifier = compose
     }
 }
 
-/** A chip that lifts and glows when selected, on a chip-swap spring. */
+/** A chip that lifts when selected, squashes on press and toggles once per tap. */
 @Composable
 fun RowScope.LiquidChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
     val container by animateColorAsState(
@@ -190,14 +190,19 @@ fun RowScope.LiquidChip(text: String, selected: Boolean = false, onClick: () -> 
         if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         Fluid.chipSwap(), label = "chipInk")
     val lifted by animateFloatAsState(if (selected) -2f else 0f, Fluid.snappy(), label = "chipLift")
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "chipPress")
     Surface(
         selected = selected,
         onClick = onClick,
+        interactionSource = source,
         shape = Fluid.pill,
         color = container,
         contentColor = ink,
-        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 44.dp)
-            .graphicsLayer { translationY = lifted }
+        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp)
+            .heightIn(min = DesignTokens.touchControl.dp)
+            .graphicsLayer { translationY = lifted; scaleX = scale; scaleY = scale }
             .semantics { contentDescription = text },
     ) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -206,11 +211,6 @@ fun RowScope.LiquidChip(text: String, selected: Boolean = false, onClick: () -> 
         }
     }
 }
-
-/** A row of [LiquidChip]s. */
-@Composable
-fun LiquidChipRow(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(top = DesignTokens.gapMd.dp), horizontalArrangement = Arrangement.spacedBy(DesignTokens.gapXs.dp), content = content)
 
 /** Section header, like the phone's Settings app: small primary-coloured title. */
 @Composable
@@ -262,9 +262,9 @@ fun ActionButton(text: String, modifier: Modifier = Modifier, enabled: Boolean =
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = source,
         modifier = modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp).heightIn(min = DesignTokens.touchControl.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(source, ripple(), enabled, role = Role.Button, onClick = onClick),
+            .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 2,
             textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
@@ -286,12 +286,13 @@ fun RowScope.Chip(text: String, selected: Boolean = false, description: String? 
     Surface(
         selected = selected,
         onClick = onClick,
+        interactionSource = source,
         shape = CircleShape,
         color = container,
         contentColor = ink,
-        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 44.dp)
+        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp)
+            .heightIn(min = DesignTokens.touchControl.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(source, ripple(), role = Role.Button, onClick = onClick)
             .semantics { description?.let { contentDescription = it } },
     ) {
         Box(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -468,12 +469,12 @@ fun PillChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
     Surface(
         selected = selected,
         onClick = onClick,
+        interactionSource = source,
         shape = CircleShape,
         color = container,
         contentColor = ink,
         modifier = Modifier.padding(end = 8.dp).heightIn(min = 44.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(source, ripple(), role = Role.Button, onClick = onClick),
+            .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
             Text(text, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1)

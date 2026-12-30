@@ -36,7 +36,7 @@ class MotionSpecsTest {
         assertEquals(0.62f, s.bounce, 0.001f)
     }
 
-    @Test fun barFadeIsFastNoBounce() {
+    @Test fun barFadeIsFastWithSmallBounce() {
         val s = MotionSpecs.barFade
         assertEquals(0.11f, s.responseS, 0.001f)
         assertEquals(0.18f, s.bounce, 0.001f)

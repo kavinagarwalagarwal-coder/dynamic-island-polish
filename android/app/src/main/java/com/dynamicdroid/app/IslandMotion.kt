@@ -235,14 +235,12 @@ object MotionSpecs {
     val stackOpen = Timing(responseS = 0.34f, bounce = 0f)
     /** Press: squish on touch-down, spring back on release. Stiff, lands on the first frame. */
     val press = Timing(responseS = 0.09f, bounce = 0.62f)
-    /** Bar/ring fade-in: fast, no bounce, so a live activity is visible at once. */
+    /** Bar/ring fade-in: fast, with a small bounce (0.18), so a live activity is visible at once. */
     val barFade = Timing(responseS = 0.11f, bounce = 0.18f)
     /** Colour tint cross-fade on track change. */
     val tintBlend = Timing(responseS = 0.32f, bounce = 0.1f)
     /** Artwork cross-fade under a track change. */
     val artFade = Timing(responseS = 0.30f, bounce = 0.1f)
-    /** Sheen sweep across the expanded pill. */
-    val sheen = Timing(responseS = 0.45f, bounce = 0f)
     /** Shape rest spring: used between gestures and after the intro lands. */
     val shapeRest = Timing(responseS = 0.30f, bounce = 0.22f)
     /** Wake intro: dot appears, pops to a circle, stretches sideways into the pill. */
