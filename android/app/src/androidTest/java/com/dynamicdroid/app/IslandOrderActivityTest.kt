@@ -213,15 +213,21 @@ class IslandOrderActivityTest {
             val card = bounds(v)
             assertTrue("The order card must grow below the band: ${card.height() / density} dp",
                 card.height() > band + 120f * density)
-            // The notification's own action fires its action intent.
-            touch(v, card.centerX(), card.bottom - 40f * density)
+            // The notification's own action fires its action intent. Tap the button's own hit
+            // rect from the last draw, so the check does not depend on the bar's height.
+            val actionHit = (IslandView::class.java.getDeclaredField("actionHits")
+                .apply { isAccessible = true }.get(v) as List<*>)
+                .firstOrNull() as? Pair<*, *>
+            assertTrue("The card must publish a hit rect for the action", actionHit != null)
+            val hitRect = actionHit!!.first as RectF
+            touch(v, hitRect.centerX(), hitRect.centerY())
             SystemClock.sleep(120)
             assertTrue("The action button must fire: ${rec.events}", rec.events.contains("action:Track order"))
             assertTrue("The action PendingIntent must be sent: $received", received.contains("com.dynamicdroid.app.ORDER_TRACK"))
             // A tap on the card body opens the source app through the content intent. The body
             // waits out the double-tap window before it acts, so run that pending tap now (the
             // view is not attached to a window, so a posted runnable would never run here).
-            touch(v, card.centerX(), band + 90f * density)
+            touch(v, card.centerX(), card.top + band + 70f * density)
             instrumentation.runOnMainSync {
                 val field = IslandView::class.java.getDeclaredField("pendingTap").apply { isAccessible = true }
                 val pending = field.get(v) as? Runnable
