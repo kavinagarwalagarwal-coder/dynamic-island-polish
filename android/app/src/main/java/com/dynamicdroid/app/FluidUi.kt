@@ -94,6 +94,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+import com.dynamicdroid.app.DesignTokens
+
 /**
  * The phone's own Material 3 look: Material You colours taken from the wallpaper on Android 12+
  * (the baseline scheme on older phones), the system font and the standard Material shapes. It
@@ -129,10 +131,22 @@ object Fluid {
     val body = FontFamily.Default
     val mono = FontFamily.Default
 
-    /** Lively but settled: a press, a selection, a toggle. */
-    fun <T> snappy() = spring<T>(dampingRatio = 0.78f, stiffness = 520f)
-    /** Soft and liquid: sections and content flowing in. */
-    fun <T> liquid() = spring<T>(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+    /** A press: stiff, lands on the first frame, slight overshoot. */
+    fun <T> snappy() = spring<T>(dampingRatio = MotionSpecs.press.dampingRatio(), stiffness = MotionSpecs.press.stiffness())
+    /** Soft and liquid: sections and content flowing in, trails the shape. */
+    fun <T> liquid() = spring<T>(dampingRatio = MotionSpecs.contentIn.dampingRatio(), stiffness = MotionSpecs.contentIn.stiffness())
+    /** Chip swap: an activity trades places, quick cross-fade under a move. */
+    fun <T> chipSwap() = spring<T>(dampingRatio = MotionSpecs.chipSwap.dampingRatio(), stiffness = MotionSpecs.chipSwap.stiffness())
+    /** Stack open: rows rise and fade in one after another. */
+    fun <T> stackOpen() = spring<T>(dampingRatio = MotionSpecs.stackOpen.dampingRatio(), stiffness = MotionSpecs.stackOpen.stiffness())
+    /** Bar fade: fast, no bounce, visible at once. */
+    fun <T> barFade() = spring<T>(dampingRatio = MotionSpecs.barFade.dampingRatio(), stiffness = MotionSpecs.barFade.stiffness())
+    /** Content trails the shell: fades in after a short beat. */
+    fun <T> contentIn() = spring<T>(dampingRatio = MotionSpecs.contentIn.dampingRatio(), stiffness = MotionSpecs.contentIn.stiffness())
+    /** Content leaves first, faster than the shell shrinks. */
+    fun <T> contentOut() = spring<T>(dampingRatio = MotionSpecs.contentOut.dampingRatio(), stiffness = MotionSpecs.contentOut.stiffness())
+    /** Shape rest: calm settle between gestures. */
+    fun <T> shapeRest() = spring<T>(dampingRatio = MotionSpecs.shapeRest.dampingRatio(), stiffness = MotionSpecs.shapeRest.stiffness())
 
     /** Settings-style search field and chips. */
     val pill = RoundedCornerShape(28.dp)
@@ -140,30 +154,63 @@ object Fluid {
     val card = RoundedCornerShape(20.dp)
 }
 
-/** Squashes a little under the finger and springs back with a slight overshoot when let go. */
-fun Modifier.pressSpring(source: MutableInteractionSource, pressed: Float = 0.955f): Modifier = composed {
+/** Squashes a little under the finger and springs back with a liquid overshoot when let go. */
+fun Modifier.liquidPress(source: MutableInteractionSource, pressed: Float = 0.92f): Modifier = composed {
     val down by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (down) pressed else 1f, Fluid.snappy(), label = "press")
+    val scale by animateFloatAsState(if (down) pressed else 1f, Fluid.snappy(), label = "liquidPress")
     graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-/**
- * Flows in: rises a few dp, unblurs from a slight squash and fades up, [index] steps after the
- * first item, every time [key] changes (a new page). Off under tests and reduced motion.
- */
+/** Flows in: rises a few dp, unblurs from a slight squash and fades up, [index] steps after the
+ * first item, every time [key] changes (a new page). Content trails the shape: shape lands first,
+ * content fades in a beat later. Off under tests and reduced motion. */
 fun Modifier.riseIn(index: Int, key: Any?, enabled: Boolean): Modifier = composed {
     val progress = remember(key) { Animatable(if (enabled) 0f else 1f) }
     LaunchedEffect(key, enabled) {
         if (!enabled) { progress.snapTo(1f); return@LaunchedEffect }
-        delay(index.coerceAtMost(12) * 26L)
-        progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 300f))
+        delay((index.coerceAtMost(12) * 35L).coerceAtLeast(0L))
+        progress.animateTo(1f, Fluid.stackOpen())
     }
     graphicsLayer {
         val p = progress.value
         alpha = p.coerceIn(0f, 1f)
-        translationY = (1f - p) * 12.dp.toPx()
+        translationY = (1f - p) * 10.dp.toPx()
+        val squash = 1f + (0.04f * p * (1f - p))
+        scaleX = squash; scaleY = 1f / squash.coerceAtLeast(0.01f)
     }
 }
+
+/** A chip that lifts and glows when selected, on a chip-swap spring. */
+@Composable
+fun RowScope.LiquidChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
+    val container by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        Fluid.chipSwap(), label = "chip")
+    val ink by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        Fluid.chipSwap(), label = "chipInk")
+    val lifted by animateFloatAsState(if (selected) -2f else 0f, Fluid.snappy(), label = "chipLift")
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = Fluid.pill,
+        color = container,
+        contentColor = ink,
+        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 44.dp)
+            .graphicsLayer { translationY = lifted }
+            .semantics { contentDescription = text },
+    ) {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+            Text(text, style = MaterialTheme.typography.labelLarge, color = ink,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A row of [LiquidChip]s. */
+@Composable
+fun LiquidChipRow(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(top = DesignTokens.gapMd.dp), horizontalArrangement = Arrangement.spacedBy(DesignTokens.gapXs.dp), content = content)
 
 /** Section header, like the phone's Settings app: small primary-coloured title. */
 @Composable
@@ -209,10 +256,15 @@ fun SettingSwitch(title: String, checked: Boolean, note: String? = null, enabled
 /** A full-width Material button. */
 @Composable
 fun ActionButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "actionPress")
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp),
+        modifier = modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp).heightIn(min = DesignTokens.touchControl.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(source, ripple(), enabled, role = Role.Button, onClick = onClick),
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 2,
             textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
@@ -224,17 +276,22 @@ fun ActionButton(text: String, modifier: Modifier = Modifier, enabled: Boolean =
 fun RowScope.Chip(text: String, selected: Boolean = false, description: String? = null, onClick: () -> Unit) {
     val container by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        Fluid.liquid(), label = "chip")
+        Fluid.chipSwap(), label = "chip")
     val ink by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        Fluid.liquid(), label = "chipInk")
+        Fluid.chipSwap(), label = "chipInk")
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "chipPress")
     Surface(
         selected = selected,
         onClick = onClick,
         shape = CircleShape,
         color = container,
         contentColor = ink,
-        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 48.dp)
+        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 44.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(source, ripple(), role = Role.Button, onClick = onClick)
             .semantics { description?.let { contentDescription = it } },
     ) {
         Box(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -244,10 +301,10 @@ fun RowScope.Chip(text: String, selected: Boolean = false, description: String? 
     }
 }
 
-/** A row of [Chip]s. */
+/** A row of [Chip]s with liquid spacing. */
 @Composable
 fun ChipRow(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(0.dp), content = content)
+    Row(Modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp), horizontalArrangement = Arrangement.spacedBy(DesignTokens.gapXs.dp), content = content)
 
 /**
  * A titled slider over whole-number steps. The thumb follows the finger smoothly; [onChange] runs
@@ -338,7 +395,7 @@ fun SettingsCard(
 ) {
     var open by rememberSaveable(title) { mutableStateOf(startOpen) }
     val source = remember { MutableInteractionSource() }
-    val turn by animateFloatAsState(if (open) 180f else 0f, Fluid.snappy(), label = "chevron")
+    val turn by animateFloatAsState(if (open) 180f else 0f, Fluid.shapeRest(), label = "chevron")
     Column(modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -363,8 +420,8 @@ fun SettingsCard(
         }
         AnimatedVisibility(
             open,
-            enter = expandVertically(Fluid.liquid()) + fadeIn(spring(stiffness = 300f)),
-            exit = shrinkVertically(Fluid.liquid()) + fadeOut(spring(stiffness = 600f)),
+            enter = expandVertically(Fluid.contentIn()) + fadeIn(Fluid.barFade()),
+            exit = shrinkVertically(Fluid.contentOut()) + fadeOut(Fluid.barFade()),
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -401,17 +458,22 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, modifier: Modifie
 fun PillChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
     val container by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        Fluid.liquid(), label = "pill")
+        Fluid.chipSwap(), label = "pill")
     val ink by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        Fluid.liquid(), label = "pillInk")
+        Fluid.chipSwap(), label = "pillInk")
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "pillPress")
     Surface(
         selected = selected,
         onClick = onClick,
         shape = CircleShape,
         color = container,
         contentColor = ink,
-        modifier = Modifier.padding(end = 8.dp).heightIn(min = 40.dp),
+        modifier = Modifier.padding(end = 8.dp).heightIn(min = 44.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(source, ripple(), role = Role.Button, onClick = onClick),
     ) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
             Text(text, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1)
@@ -419,10 +481,10 @@ fun PillChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
     }
 }
 
-/** A horizontally scrolling row of [PillChip]s. */
+/** A horizontally scrolling row of [PillChip]s with liquid spacing. */
 @Composable
 fun ScrollChips(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) =
-    Row(modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()), content = content)
+    Row(modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp).horizontalScroll(rememberScrollState()), content = content)
 
 /** The phone's standard Material bottom navigation bar. */
 @Composable

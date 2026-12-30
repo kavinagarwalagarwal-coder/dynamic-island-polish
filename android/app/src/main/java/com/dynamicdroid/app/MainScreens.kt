@@ -101,10 +101,10 @@ internal fun MainActivity.MainScreen() {
                 transitionSpec = {
                     val forward = PAGE_ORDER.indexOf(targetState) >= PAGE_ORDER.indexOf(initialState)
                     if (reduce) fadeIn(tween(120)) togetherWith fadeOut(tween(80))
-                    else (fadeIn(spring(dampingRatio = 0.9f, stiffness = 360f)) +
-                        slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 360f)) { w -> (if (forward) w else -w) / 8 }) togetherWith
-                        (fadeOut(spring(dampingRatio = 1f, stiffness = 460f)) +
-                            slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = 400f)) { w -> (if (forward) -w else w) / 8 })
+                    else (fadeIn(spring(dampingRatio = MotionSpecs.expand.dampingRatio(), stiffness = MotionSpecs.expand.stiffness())) +
+                        slideInHorizontally(spring(dampingRatio = MotionSpecs.expand.dampingRatio(), stiffness = MotionSpecs.expand.stiffness())) { w -> (if (forward) w else -w) / 6 }) togetherWith
+                        (fadeOut(spring(dampingRatio = MotionSpecs.collapse.dampingRatio(), stiffness = MotionSpecs.collapse.stiffness())) +
+                            slideOutHorizontally(spring(dampingRatio = MotionSpecs.collapse.dampingRatio(), stiffness = MotionSpecs.collapse.stiffness())) { w -> (if (forward) -w else w) / 6 })
                 },
                 label = "page",
                 modifier = Modifier.fillMaxSize(),
@@ -676,7 +676,7 @@ private fun MainActivity.SetupGuideCard() {
 private fun MainActivity.SetupStepRow(step: SetupStep, done: Boolean, isNext: Boolean, onClick: () -> Unit) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp).pressSpring(source, 0.985f)
+        Modifier.fillMaxWidth().padding(top = 8.dp).liquidPress(source, 0.985f)
             .defaultMinSize(minHeight = 56.dp)
             .background(if (isNext) Fluid.surface else Color.Transparent, Fluid.pill)
             .clickable(source, androidx.compose.material3.ripple(color = Fluid.foreground), !done, role = Role.Button, onClick = onClick)
