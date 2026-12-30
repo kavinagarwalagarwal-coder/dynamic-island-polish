@@ -94,9 +94,9 @@ class OnboardingOverlay(
 
     private val finger = FingerView(host)
     private val captionView = TextView(host).apply {
-        textSize = 13f; setTextColor(NothingStyle.background); typeface = NothingStyle.body
-        setPadding(dpi(14f), dpi(7f), dpi(14f), dpi(7f))
-        background = GradientDrawable().apply { setColor(NothingStyle.foreground); cornerRadius = dp(16f) }
+        textSize = DesignTokens.typeStatus; setTextColor(DesignTokens.colourTextPrimary); typeface = NothingStyle.body
+        setPadding(dpi(DesignTokens.gapSm), dpi(DesignTokens.gapXs), dpi(DesignTokens.gapSm), dpi(DesignTokens.gapXs))
+        background = GradientDrawable().apply { setColor(NothingStyle.foreground); cornerRadius = dp(DesignTokens.radiusRow) }
         alpha = 0f
     }
     private val bigLogo = LogoMarkView(host).apply { visibility = GONE }
@@ -107,31 +107,31 @@ class OnboardingOverlay(
             return false
         }
     }.apply {
-        background = NothingStyle.panel().apply { cornerRadius = dp(28f) }
+        background = NothingStyle.panel().apply { cornerRadius = dp(DesignTokens.radiusCard) }
         clipToOutline = true
         addView(island, LayoutParams(-1, -1))
         addView(bigLogo, LayoutParams(dpi(150f), dpi(150f), Gravity.CENTER))
         addView(captionView, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dpi(16f) })
         addView(finger, LayoutParams(dpi(FingerView.SIZE_DP), dpi(FingerView.SIZE_DP)))
     }
-    private val counter = text(13f, NothingStyle.muted)
-    private val title = text(26f, NothingStyle.foreground).apply {
+    private val counter = text(DesignTokens.typeLabel, DesignTokens.colourTextSecondary)
+    private val title = text(DesignTokens.typeTitle, DesignTokens.colourTextPrimary).apply {
         typeface = android.graphics.Typeface.create(NothingStyle.body, android.graphics.Typeface.BOLD)
         ViewCompat.setAccessibilityHeading(this, true)
     }
-    private val body = text(16f, NothingStyle.muted).apply { setLineSpacing(0f, 1.15f) }
-    private val tryHint = text(13f, NothingStyle.muted).apply { text = host.getString(R.string.onb_try) }
+    private val body = text(DesignTokens.typeBody, DesignTokens.colourTextSecondary).apply { setLineSpacing(0f, 1.15f) }
+    private val tryHint = text(DesignTokens.typeLabel, DesignTokens.colourTextSecondary).apply { text = host.getString(R.string.onb_try) }
     private val textBlock = LinearLayout(host).apply {
         orientation = LinearLayout.VERTICAL
         addView(title, LinearLayout.LayoutParams(-1, -2))
-        addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(10f) })
-        addView(tryHint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(14f) })
+        addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(DesignTokens.gapMd) })
+        addView(tryHint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(DesignTokens.gapLg) })
     }
     private val dots = PageDots(host, steps.size)
     private val back = flatButton(host.getString(R.string.onb_back)) { back() }
     private val next = Button(host).apply {
-        isAllCaps = false; textSize = 16f; typeface = NothingStyle.body
-        setTextColor(NothingStyle.background); minHeight = dpi(52f); minWidth = dpi(132f)
+        isAllCaps = false; textSize = DesignTokens.typeBody; typeface = NothingStyle.body
+        setTextColor(NothingStyle.background); minHeight = dpi(DesignTokens.touchControl); minWidth = dpi(DesignTokens.touchControl)
         background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(NothingStyle.sheen, NothingStyle.aqua),
@@ -153,7 +153,7 @@ class OnboardingOverlay(
         }
         addView(top, LinearLayout.LayoutParams(-1, -2))
         addView(stage, LinearLayout.LayoutParams(-1, dpi(290f)).apply { topMargin = dpi(18f) })
-        addView(textBlock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(26f) })
+        addView(textBlock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(DesignTokens.gapXl) })
         addView(View(host), LinearLayout.LayoutParams(-1, 0, 1f))
         addView(dots, LinearLayout.LayoutParams(-1, dpi(14f)).apply { bottomMargin = dpi(18f) })
         val bottom = LinearLayout(host).apply {
@@ -167,7 +167,7 @@ class OnboardingOverlay(
     }
 
     init {
-        setBackgroundColor(NothingStyle.background)
+        setBackgroundColor(DesignTokens.colourSurface)
         isClickable = true // nothing underneath reacts while the tour is up
         addView(column, LayoutParams(-1, -1))
         island.callbacks = callbacks
@@ -178,7 +178,7 @@ class OnboardingOverlay(
     /** Keep the sheet clear of the status bar, cutout and navigation bar. */
     @Suppress("DEPRECATION")
     private fun padFor(insets: android.view.WindowInsets?) {
-        val side = dpi(22f)
+        val side = dpi(DesignTokens.gapPage)
         val l = insets?.systemWindowInsetLeft ?: 0
         val t = maxOf(insets?.systemWindowInsetTop ?: 0, insets?.stableInsetTop ?: 0)
         val r = insets?.systemWindowInsetRight ?: 0
@@ -388,8 +388,8 @@ class OnboardingOverlay(
     }
 
     private fun flatButton(label: String, click: () -> Unit) = Button(host).apply {
-        text = label; isAllCaps = false; textSize = 15f; typeface = NothingStyle.body
-        setTextColor(NothingStyle.foreground); minHeight = dpi(48f); minWidth = dpi(48f)
+        text = label; isAllCaps = false; textSize = DesignTokens.typeLabel; typeface = NothingStyle.body
+        setTextColor(NothingStyle.foreground); minHeight = dpi(DesignTokens.touchControl); minWidth = dpi(DesignTokens.touchControl)
         background = null
         contentDescription = label
         setOnClickListener { click() }
@@ -466,7 +466,7 @@ class OnboardingOverlay(
         }
 
         override fun onDraw(canvas: Canvas) {
-            val dot = 6f * d; val gap = 8f * d; val active = 20f * d
+            val dot = DesignTokens.gapXs * d; val gap = DesignTokens.gapSm * d; val active = DesignTokens.gapMd * d
             val total = (count - 1) * (dot + gap) + active
             var x = (width - total) / 2f
             val cy = height / 2f
