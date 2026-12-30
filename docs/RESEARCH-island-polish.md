@@ -991,3 +991,53 @@ easy to hit without moving the thumb far; the card feels wide; Home/Back/Recents
 from the bottom edge; ringer/silent, Wi-Fi and earbud pills stay off the island while music,
 timer, download and charging still show; and a download or a charge finishes with the round end
 cap on its bar.
+
+## 25. Live Activities: order, ride and parcel tracking
+
+The island now reads Android's own order and delivery notifications, the way iPhone apps run
+Live Activities. No third-party service, account, network call or app SDK is added.
+
+**One rule, no brand list needed.** `OrderTracking` is a pure mapper. Any ongoing or promoted
+notification that carries Android 16 progress points, or reads like an order (order, delivery,
+out for delivery, on the way, arriving, rider, driver, parcel, shipment, trip, ride, ETA,
+preparing, placed...), becomes an order card. `deliveryHints` is only an optional list of known
+delivery and ride apps; an unknown app with the same words works the same way. Browser and store
+downloads that say "download" or "order" stay downloads. Chats, syncs and generic ongoing posts
+stay in the shade.
+
+**Android 16 data first.** `IslandNotificationListener` copies `Notification.ProgressStyle` from
+the notification extras (`android.progressPoints`, `android.progressSegments`, progress and max,
+styled-by-progress) into `ProgressStyleData`. With two or more points the points map straight to
+the steps (up to four: Placed, Preparing, On the way, Arriving), and the current step is the last
+point the progress has passed. On older Android the card falls back to the notification's
+progress numbers, title, text and subtext: step words pick the step, minutes ("12 min") or a
+clock time ("7:45 PM") become the ETA, and the app's short critical text (when it has one) wins.
+
+**Order activity on the island.** New `IslandMode.ORDER`, kept by `IslandQuiet` and controlled by
+the existing "live updates" switch. `IslandStack.rank` puts a call first, then an order, then
+music, timer, download and the rest, so with music live the order takes the pill and music stays
+one tap away in the stack (`+N` list and cycle). The compact pill shows the app icon, the order
+title, the ETA or current step, and fills the gesture bar with the order track; the camera ring
+shows the same track as an arc. The expanded card (pill and gesture bar styles) shows the app
+icon, title, ETA in the accent colour, status line, the progress track with step marks and the
+100% end cap, the step names with the current one highlighted, and up to three buttons from the
+notification's own actions (pressed with the existing squish). Tapping the card body opens the
+source app with the notification's content intent. Nothing is allocated per frame: the step list
+is built once per notification update.
+
+**Tests.**
+- JVM `OrderTrackingTest`: Android 16 progress points map to steps; plain-text ETA and step
+  derivation (placed, preparing, out for delivery, arriving, delivered, ride); generic apps
+  without the hint list; downloads, chats and syncs stay out; `IslandQuiet` keeps orders and drops
+  ringer/Wi-Fi/silent; `IslandStack` puts an order above music and keeps music in the stack.
+- Instrumented `IslandOrderActivityTest`: an order reaches `IslandBus` while ringer, Wi-Fi and
+  silent stay dropped; the pill shows and expands; the card draws with steps; the notification
+  action fires its action intent; the card body fires the content intent; the gesture bar shows
+  the order track and opens the same card.
+
+**What Kavin should check on his phone:** with Swiggy/Zomato/Blinkit/Zepto (food and groceries),
+Uber/Rapido/Ola (rides) or Amazon/Flipkart/Blue Dart (parcels) installed, place or start an order
+and check that the pill shows the ETA or current step and the track; tap it to see the steps,
+the highlighted current step and the buttons; tap a button and the card body to open the app;
+start music too and check the order leads the pill while music is still in the `+N` list; lock
+and unlock and confirm it hides and returns; try both PILL and GESTURE_BAR styles.

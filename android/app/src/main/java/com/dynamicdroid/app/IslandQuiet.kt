@@ -38,6 +38,7 @@ internal object IslandQuiet {
         IslandMode.NAVIGATION,
         IslandMode.ALARM,
         IslandMode.LIVE,
+        IslandMode.ORDER,
         IslandMode.MESSAGE,
     )
 

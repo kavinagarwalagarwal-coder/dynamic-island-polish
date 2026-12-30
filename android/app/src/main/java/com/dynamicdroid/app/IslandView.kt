@@ -472,6 +472,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             IslandMode.RECORDING, IslandMode.VOICE_MEMO -> dp(if (hasActions) 156f else 116f)
             IslandMode.DOWNLOAD, IslandMode.NAVIGATION, IslandMode.ALARM, IslandMode.CHARGING ->
                 dp(if (hasActions) 156f else 120f)
+            IslandMode.ORDER -> dp(if (hasActions) 188f else 132f)
             else -> dp(if (hasActions) 156f else 116f)
         }
     }
@@ -482,6 +483,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun gestureBarFraction(a: LiveActivity): Float? = when (a.mode) {
         IslandMode.TIMER -> if (isLiveTimer(a)) timerFraction(a).coerceIn(0f, 1f) else null
         IslandMode.DOWNLOAD -> a.progress?.coerceIn(0f, 1f)
+        IslandMode.ORDER -> (a.order?.progress ?: a.progress)?.coerceIn(0f, 1f)
         IslandMode.MUSIC -> {
             if (a.durationMs > 0L) (a.livePositionMs().toFloat() / a.durationMs).coerceIn(0f, 1f) else null
         }
@@ -1315,6 +1317,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             }), r, screenCenter())
             IslandMode.HOME -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 112f else 176f), r, screenCenter())
             IslandMode.DOWNLOAD -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 104f else 168f), r, screenCenter())
+            IslandMode.ORDER -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 144f else 200f), r, screenCenter())
             IslandMode.NAVIGATION -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 112f else 168f), r, screenCenter())
             IslandMode.ALARM -> Spec(w, band + dp(if (visibleActions(a).isEmpty()) 112f else 168f), r, screenCenter())
             IslandMode.DEVICE, IslandMode.RINGER, IslandMode.EVENT,
@@ -1720,7 +1723,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     IslandMode.VOICE_MEMO -> drawVoiceMemoExpanded(canvas, a, alpha, stagger(ea, 0.22f))
                     IslandMode.DEVICE, IslandMode.DOWNLOAD, IslandMode.ALARM, IslandMode.RINGER,
                     IslandMode.EVENT, IslandMode.TORCH, IslandMode.SLEEP, IslandMode.HOME,
-                    IslandMode.LIVE, IslandMode.NAVIGATION, IslandMode.HOTSPOT ->
+                    IslandMode.LIVE, IslandMode.NAVIGATION, IslandMode.HOTSPOT, IslandMode.ORDER ->
                         drawExtraExpanded(canvas, a, alpha, stagger(ea, 0.22f))
                     else -> drawGenericExpanded(canvas, a, alpha)
                     }
@@ -1954,7 +1957,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     private fun compactLabel(a: LiveActivity): String = when (a.mode) {
         IslandMode.MUSIC, IslandMode.CALL, IslandMode.NAVIGATION, IslandMode.DOWNLOAD,
-        IslandMode.LIVE, IslandMode.HOME -> a.title
+        IslandMode.LIVE, IslandMode.HOME, IslandMode.ORDER -> a.title
         IslandMode.CHARGING -> "Charging"
         IslandMode.RECORDING -> "Recording"
         IslandMode.VOICE_MEMO -> a.title.ifBlank { "Recording" }
@@ -1973,6 +1976,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         IslandMode.NAVIGATION -> a.subtitle.substringBefore(" · ").ifBlank { a.chronometerText() }
         IslandMode.HOME -> a.batteryPercent?.let { "$it%" }
         IslandMode.LIVE -> a.shortText ?: a.chronometerText()
+        IslandMode.ORDER -> orderShort(a).takeIf { it.isNotBlank() }
         IslandMode.EVENT, IslandMode.TORCH -> a.progress?.let { "${(it * 100f + 0.5f).toInt()}%" } ?: a.chronometerText()
         else -> a.chronometerText()
     }
@@ -1990,7 +1994,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun compactNumber(a: LiveActivity) = when (a.mode) {
         IslandMode.MUSIC, IslandMode.CALL, IslandMode.TIMER, IslandMode.DOWNLOAD,
         IslandMode.CHARGING, IslandMode.RECORDING, IslandMode.VOICE_MEMO,
-        IslandMode.HOME, IslandMode.EVENT, IslandMode.TORCH, IslandMode.LIVE -> true
+        IslandMode.HOME, IslandMode.EVENT, IslandMode.TORCH, IslandMode.LIVE, IslandMode.ORDER -> true
         else -> false
     }
 
@@ -2003,6 +2007,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private fun ringFraction(a: LiveActivity): Float = when (a.mode) {
         IslandMode.TIMER -> if (isLiveTimer(a)) timerFraction(a) else 1f
         IslandMode.DOWNLOAD -> a.progress?.coerceIn(0f, 1f) ?: 1f
+        IslandMode.ORDER -> (a.order?.progress ?: a.progress)?.coerceIn(0f, 1f) ?: 1f
         IslandMode.MUSIC -> {
             if (a.durationMs > 0L) {
                 val pos = if (seeking) a.durationMs * seekFraction else a.livePositionMs()
@@ -2171,6 +2176,21 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         canvas.drawRoundRect(b, r, r, fillPaint)
         fillPaint.style = Paint.Style.FILL
         drawGestureBarArt(canvas, a, alpha)
+        if (a.mode == IslandMode.ORDER) {
+            val label = orderShort(a)
+            if (label.isNotBlank()) {
+                val right = b.right - (if (stackCount > 0 && b.width() >= dp(96f)) dp(22f) else dp(8f))
+                val left = b.left + b.height() + dp(2f)
+                if (right - left > dp(24f)) {
+                    smallPaint.textSize = dp(10f)
+                    smallPaint.textAlign = Paint.Align.LEFT
+                    text(canvas, label, right, b.centerY() + dp(3.5f), right - left, smallPaint,
+                        Color.WHITE, alpha, alignRight = true)
+                    smallPaint.textSize = sp(12f)
+                    smallPaint.textAlign = Paint.Align.LEFT
+                }
+            }
+        }
         if (stackCount > 0 && b.width() >= dp(96f)) {
             smallPaint.textSize = dp(9.5f)
             smallPaint.textAlign = Paint.Align.RIGHT
@@ -2220,6 +2240,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         IslandMode.CALL, IslandMode.DOWNLOAD -> a.subtitle.ifBlank { a.appLabel }
         IslandMode.CHARGING -> a.subtitle.ifBlank { "Charging" }
         IslandMode.RECORDING -> a.appLabel.ifBlank { "Screen" }
+        IslandMode.ORDER -> a.order?.let { it.steps.getOrNull(it.currentStep) }?.ifBlank { a.subtitle }
+            ?: a.subtitle.ifBlank { a.appLabel }
         else -> a.subtitle.ifBlank { a.appLabel }
     }
 
@@ -2230,6 +2252,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         IslandMode.DOWNLOAD -> a.progress?.let { "${(it * 100f + 0.5f).toInt()}%" }
         IslandMode.CHARGING -> (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull())?.let { "$it%" }
+        IslandMode.ORDER -> orderShort(a).takeIf { it.isNotBlank() }
         else -> a.chronometerText()
     }
 
@@ -2242,6 +2265,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         IslandMode.CHARGING -> (a.batteryPercent ?: a.title.filter { it.isDigit() }.toIntOrNull())?.let {
             (it / 100f).coerceIn(0f, 1f)
         }
+        IslandMode.ORDER -> (a.order?.progress ?: a.progress)?.coerceIn(0f, 1f)
         else -> a.progress?.coerceIn(0f, 1f)
     }
 
@@ -2272,12 +2296,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         if (value != null) {
             statusNumberPaint.textAlign = Paint.Align.RIGHT
             text(canvas, value, rr, top + dp(35f), valueW, statusNumberPaint,
-                if (a.mode == IslandMode.CHARGING || a.mode == IslandMode.DOWNLOAD) Color.WHITE else GREY, alpha)
+                if (a.mode == IslandMode.CHARGING || a.mode == IslandMode.DOWNLOAD || a.mode == IslandMode.ORDER) Color.WHITE else GREY, alpha)
             statusNumberPaint.textAlign = Paint.Align.LEFT
         }
         text(canvas, gestureStatus(a), tx, top + dp(55f), rr - tx, bodyPaint, GREY, late)
         val progress = gestureCardProgress(a)
         if (progress != null) drawCardBar(canvas, l, rr, top + dp(76f), progress, late)
+        if (a.mode == IslandMode.ORDER && a.order != null) drawOrderSteps(canvas, a.order, l, rr, top + dp(99f), late)
         val actions = visibleActions(a)
         if (a.mode == IslandMode.MUSIC) {
             val cy = rect.bottom - dp(16f) - dp(24f)
@@ -2819,6 +2844,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (actions.isNotEmpty()) drawActions(canvas, a, l, actionY, rr, late)
                 a.progress?.let { drawCardBar(canvas, l, rr, rect.bottom - dp(16f), it, late) }
             }
+            IslandMode.ORDER -> drawOrderExpanded(canvas, a, alpha, late)
             else -> Unit
         }
     }
@@ -2829,6 +2855,85 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         RingerState.DND_ON -> "Do Not Disturb"
         RingerState.DND_OFF -> "Do Not Disturb off"
         else -> "Ring"
+    }
+
+    /**
+     * An order, ride or parcel: app icon and title, the ETA in the accent colour, the status line,
+     * a progress track with step marks, the step names with the current one highlighted, and any
+     * action the notification itself offers.
+     */
+    private fun drawOrderExpanded(canvas: Canvas, a: LiveActivity, alpha: Int, late: Int) {
+        val pad = dp(IslandMotion.EXPANDED_MARGIN_DP)
+        val l = rect.left + pad
+        val rr = rect.right - pad
+        val top = rect.top
+        val icon = dp(40f)
+        val cy = top + dp(36f)
+        val img = a.artwork ?: a.appIcon
+        if (img != null) drawImage(canvas, img, l, cy - icon / 2f, icon, dp(10f), alpha)
+        else drawLetterTile(canvas, a, l, cy - icon / 2f, icon, dp(10f), alpha)
+        val tx = l + icon + dp(12f)
+        val short = orderShort(a)
+        val statusW = if (short.isNotBlank()) min(dp(110f), smallPaint.measureText(short) + dp(8f)) else 0f
+        text(canvas, a.title.ifBlank { a.appLabel }, tx, cy + dp(5f), rr - tx - statusW - dp(8f),
+            titlePaint, Color.WHITE, alpha)
+        if (short.isNotBlank()) text(canvas, short, rr, cy + dp(4f), statusW, smallPaint, tintNow(), late,
+            alignRight = true)
+        val line = a.subtitle.ifBlank { a.detail }
+        if (line.isNotBlank() && line != short) {
+            text(canvas, line, l, top + dp(78f), rr - l, bodyPaint, GREY, alpha)
+        }
+        val order = a.order
+        val fraction = (order?.progress ?: a.progress ?: 0f).coerceIn(0f, 1f)
+        drawCardBar(canvas, l, rr, top + dp(98f), fraction, late)
+        if (order != null) drawOrderSteps(canvas, order, l, rr, top + dp(118f), late)
+        val actions = visibleActions(a)
+        if (actions.isNotEmpty()) drawActions(canvas, a, l, rect.bottom - dp(16f) - dp(48f), rr, late)
+    }
+
+    /** Step names under the order track: the current step is highlighted in the accent colour. */
+    private fun drawOrderSteps(canvas: Canvas, order: OrderInfo, l: Float, rr: Float, y: Float, alpha: Int) {
+        val steps = order.steps
+        if (steps.isEmpty()) return
+        val n = steps.size
+        val span = rr - l
+        if (span <= dp(40f)) return
+        val paint = smallPaint
+        val base = paint.textSize
+        paint.textSize = sp(10.5f)
+        paint.textAlign = Paint.Align.LEFT
+        val current = order.currentStep.coerceIn(0, n - 1)
+        val tint = tintNow()
+        val done = 0xCCFFFFFF.toInt()
+        val future = 0x66FFFFFF.toInt()
+        val maxW = max(dp(20f), span / n - dp(4f))
+        for (i in 0 until n) {
+            val color = when {
+                i == current -> tint
+                i < current -> done
+                else -> future
+            }
+            when (i) {
+                0 -> text(canvas, steps[i], l, y, maxW, paint, color, alpha)
+                n - 1 -> text(canvas, steps[i], rr, y, maxW, paint, color, alpha, alignRight = true)
+                else -> {
+                    val frac = if (n == 1) 0f else i.toFloat() / (n - 1)
+                    paint.textAlign = Paint.Align.CENTER
+                    text(canvas, steps[i], l + span * frac, y, maxW, paint, color, alpha, center = true)
+                    paint.textAlign = Paint.Align.LEFT
+                }
+            }
+        }
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = base
+    }
+
+    /** The pill's short order text: the ETA, else the current step. */
+    private fun orderShort(a: LiveActivity): String {
+        val o = a.order
+        o?.eta?.takeIf { it.isNotBlank() }?.let { return it }
+        o?.let { info -> info.steps.getOrNull(info.currentStep)?.let { return it } }
+        return a.shortText.orEmpty()
     }
 
     /**
@@ -4531,6 +4636,12 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 val app = a.appLabel.takeIf { it.isNotBlank() && it != "System" }
                 "Recording ${a.title.ifBlank { "audio" }}, ${a.chronometerText() ?: "0:00"}" +
                     (app?.let { " in $it" } ?: "")
+            }
+            a.mode == IslandMode.ORDER -> {
+                val o = a.order
+                val step = o?.steps?.getOrNull(o.currentStep) ?: a.subtitle
+                val eta = o?.eta?.takeIf { it.isNotBlank() }
+                "${a.appLabel}: ${a.title}, $step" + (eta?.let { ", $it" } ?: "")
             }
             a.mode == IslandMode.CHARGING -> {
                 val eta = a.chargeMinutes?.let { m ->

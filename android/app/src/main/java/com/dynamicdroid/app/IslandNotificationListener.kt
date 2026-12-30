@@ -134,9 +134,28 @@ class IslandNotificationListener : NotificationListenerService() {
             ?: AppStyle.label(this, sbn.packageName)
         val text = (extras.getCharSequence(Notification.EXTRA_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()
+        // Android 16 Live Updates: a ProgressStyle track with points, or a promoted ongoing post.
+        val template = extras.getString(Notification.EXTRA_TEMPLATE)
+        val shortCritical = extras.getCharSequence(LiveSignals.EXTRA_SHORT_CRITICAL_TEXT)
+        val requestPromoted = extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false)
+        val liveUpdate = LiveSignals.isLiveUpdate(
+            template, n.flags, requestPromoted, sbn.packageName, sbn.isOngoing, shortCritical != null,
+        )
+        val order = OrderTracking.info(OrderSignal(
+            packageName = sbn.packageName,
+            category = n.category,
+            ongoing = sbn.isOngoing,
+            liveUpdate = liveUpdate,
+            title = title,
+            text = text,
+            subText = subText,
+            progress = progress,
+            shortText = shortCritical?.toString(),
+            progressStyle = progressStyleData(extras),
+        ))
         // The allowlist is the only way in. Screen recording and hotspot notifications are real
         // ongoing activities too; a chat, email, promo or generic post stays in the shade.
-        val mode = IslandNotificationRules.modeFor(
+        val mode = if (order != null) IslandMode.ORDER else IslandNotificationRules.modeFor(
             category = n.category,
             ongoing = sbn.isOngoing,
             progress = progress,
@@ -193,9 +212,19 @@ class IslandNotificationListener : NotificationListenerService() {
             artwork = largeIcon(n),
             accent = AppStyle.accent(this, sbn.packageName),
             contentIntent = n.contentIntent,
-            progress = if (mode == IslandMode.DOWNLOAD) progress else null,
-            detail = subText,
-            shortText = if (mode == IslandMode.LIVE) subText.takeIf { it.length <= 12 } else null,
+            progress = when (mode) {
+                IslandMode.DOWNLOAD -> progress
+                IslandMode.ORDER -> order?.progress
+                else -> null
+            },
+            detail = if (mode == IslandMode.ORDER) text.ifBlank { subText } else subText,
+            shortText = when (mode) {
+                IslandMode.LIVE -> subText.takeIf { it.length <= 12 }
+                IslandMode.ORDER -> order?.eta?.takeIf { it.isNotBlank() }
+                    ?: order?.let { it.steps.getOrNull(it.currentStep) }
+                else -> null
+            },
+            order = order,
             actions = actions,
             chronometerBase = base,
             chronometerCountDown = nativeCountDown || parsedRemaining != null || deadline != null,
@@ -356,6 +385,39 @@ class IslandNotificationListener : NotificationListenerService() {
     private fun largeIcon(n: Notification): Bitmap? = runCatching {
         n.getLargeIcon()?.loadDrawable(this)?.toBitmap(160, 160)
     }.getOrNull()
+
+    /**
+     * Android 16's ProgressStyle keeps its track and points in the notification extras.
+     * Returns null for every other notification and on older Android, where the keys are absent.
+     */
+    private fun progressStyleData(extras: android.os.Bundle): ProgressStyleData? {
+        val template = extras.getString(Notification.EXTRA_TEMPLATE)
+        val hasPoints = extras.containsKey("android.progressPoints")
+        if (template != LiveSignals.PROGRESS_STYLE && !hasPoints) return null
+        val max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0).takeIf { it > 0 } ?: 100
+        val points = bundleList(extras, "android.progressPoints").mapNotNull { b ->
+            val position = b.getInt("position", -1)
+            if (position >= 0) position else null
+        }
+        val segments = bundleList(extras, "android.progressSegments").mapNotNull { b ->
+            val length = b.getInt("length", 0)
+            if (length > 0) length else null
+        }
+        return ProgressStyleData(
+            progress = extras.getInt(Notification.EXTRA_PROGRESS, 0),
+            max = max,
+            indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
+            styledByProgress = extras.getBoolean("android.styledByProgress", false),
+            pointPositions = points,
+            segmentLengths = segments,
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun bundleList(extras: android.os.Bundle, key: String): List<android.os.Bundle> = runCatching {
+        if (Build.VERSION.SDK_INT >= 33) extras.getParcelableArrayList(key, android.os.Bundle::class.java).orEmpty()
+        else extras.getParcelableArrayList<android.os.Bundle>(key).orEmpty()
+    }.getOrDefault(emptyList())
 
     private fun mediaArtwork(metadata: MediaMetadata?, n: Notification): Bitmap? {
         val bitmapArt = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)

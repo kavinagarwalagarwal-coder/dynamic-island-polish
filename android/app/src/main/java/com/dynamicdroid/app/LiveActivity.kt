@@ -19,6 +19,8 @@ enum class IslandMode {
     HOME,
     /** An app's live trip, order, score or flight, and the hotspot. */
     LIVE,
+    /** A delivery, grocery, parcel or ride order with steps and an ETA. */
+    ORDER,
     /** Screen or voice recording in progress. */
     RECORDING,
     // From the polished island branch: one-glyph pings, hardware keys and privacy dots.
@@ -118,6 +120,8 @@ data class LiveActivity(
     val batteryPercent: Int? = null,
     /** Platform time-to-full in minutes, null when the platform cannot estimate it. */
     val chargeMinutes: Int? = null,
+    /** Order tracking: steps, the current step, ETA and track fill. Null for other activities. */
+    val order: OrderInfo? = null,
 ) {
     val isPing: Boolean get() = IslandScenarios.isPing(mode)
     val isBar: Boolean get() = IslandScenarios.isBar(mode)

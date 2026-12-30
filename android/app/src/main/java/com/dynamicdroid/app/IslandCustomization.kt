@@ -53,7 +53,7 @@ object IslandCustomization {
         IslandMode.EVENT -> 22; IslandMode.TORCH -> 50; IslandMode.SLEEP -> 12; IslandMode.HOME -> 5
         // A recording is something to know about at all times, like a call; a live trip or order
         // ranks with navigation.
-        IslandMode.RECORDING -> 90; IslandMode.LIVE -> 58
+        IslandMode.RECORDING -> 90; IslandMode.LIVE -> 58; IslandMode.ORDER -> 75
         // Merged ping and privacy modes share the alert priority.
         else -> 20
     }
@@ -169,10 +169,12 @@ object IslandFilterRules {
 object IslandStack {
     fun rank(mode: IslandMode): Int = when (mode) {
         IslandMode.CALL -> 0
-        IslandMode.MUSIC -> 1
-        IslandMode.TIMER -> 2
-        IslandMode.DOWNLOAD -> 3
-        else -> 4
+        // A live order or ride leads the pill; music stays one tap away in the stack.
+        IslandMode.ORDER -> 1
+        IslandMode.MUSIC -> 2
+        IslandMode.TIMER -> 3
+        IslandMode.DOWNLOAD -> 4
+        else -> 5
     }
 
     /** Newest first inside one rank: [newestFirst] is in arrival order, oldest first. */

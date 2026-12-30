@@ -133,7 +133,7 @@ data class IslandFeatureSet(
         IslandMode.TORCH -> torch
         IslandMode.SLEEP -> sleep
         IslandMode.HOME -> homeCard
-        IslandMode.LIVE -> liveUpdates
+        IslandMode.LIVE, IslandMode.ORDER -> liveUpdates
         IslandMode.RECORDING -> recording
         // Merged ping and privacy modes have no switch in main's screen yet.
         else -> true
