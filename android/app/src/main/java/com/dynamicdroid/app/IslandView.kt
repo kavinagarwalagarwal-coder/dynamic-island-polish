@@ -1125,9 +1125,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         }
         if (isAbsorbing) return
         hideForIntro()
-        val spec = specFor(presentation, activity)
-        val d = min(spec.h, dp(34f))
-        shapeSprings.forEach { it.stiffness = 260f; it.dampingRatio = 0.55f }
+        val geoSpec = specFor(presentation, activity)
+        val d = min(geoSpec.h, dp(34f))
+        val spring = MotionSpecs.intro
+        shapeSprings.forEach { it.tune(spring.responseS, spring.bounce) }
         widthS.target = d; heightS.target = d; radiusS.target = d / 2f
         centerS.target = cameraCenter()
         topS.target = topFor(presentation, activity)
@@ -1143,12 +1144,14 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             introHoldUntil = 0L
             return
         }
-        introHoldUntil = 0L
-        val spec = specFor(presentation, activity)
-        widthS.stiffness = 150f; widthS.dampingRatio = 0.6f
-        heightS.stiffness = 170f; heightS.dampingRatio = 0.72f
-        radiusS.stiffness = 170f; radiusS.dampingRatio = 0.85f
-        centerS.stiffness = IslandMotion.SHAPE_K; centerS.dampingRatio = IslandMotion.CENTER_DAMPING_RATIO
+    introHoldUntil = 0L
+    val spec = specFor(presentation, activity)
+    val expand = MotionSpecs.expand
+    widthS.tune(expand.responseS, expand.bounce)
+    heightS.tune(expand.responseS, expand.bounce)
+    radiusS.tune(expand.responseS, expand.bounce)
+    centerS.tune(expand.responseS, expand.bounce)
+    topS.tune(expand.responseS, expand.bounce)
         widthS.target = spec.w; heightS.target = spec.h; radiusS.target = spec.r
         centerS.target = spec.cx
         topS.target = topFor(presentation, activity)
@@ -1161,9 +1164,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** The calm rest spring, used once a shape has landed and between gestures. */
     private fun restoreShapeSprings() {
-        val k = IslandMotion.stiffnessFor(IslandMotion.SHAPE_RESPONSE_S)
-        val ratio = IslandMotion.SHAPE_DAMPING_RATIO
-        shapeSprings.forEach { it.stiffness = k; it.dampingRatio = ratio }
+        val spec = MotionSpecs.shapeRest
+        shapeSprings.forEach { it.tune(spec.responseS, spec.bounce) }
     }
 
     /**

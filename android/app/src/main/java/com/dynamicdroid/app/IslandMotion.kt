@@ -210,3 +210,49 @@ object IslandMotion {
         return IslandLayout(limited, true, limited, gap)
     }
 }
+
+/**
+ * One motion language, everywhere. Every named spec is a perceptual duration (seconds) and a
+ * bounce (0 = no overshoot, 0.3 = lively), the way Apple describes springs. Stiffness and damping
+ * ratio are derived from them, so retuning one spec retunes every surface that uses it.
+ *
+ * Split: spatial springs (shape, position, radius) carry a small bounce and a soft beat; effects
+ * springs (fades, colour, press) are fast and flat, never bouncing. Content always trails the
+ * shell: out first, then in after a short beat.
+ */
+object MotionSpecs {
+    /** Open: soft beat with a small bounce, like Apple's spring(response: 0.36, bounce: 0.22). */
+    val expand = Timing(responseS = 0.36f, bounce = 0.22f)
+    /** Close: quicker and almost flat, so a card folds away without a wave. */
+    val collapse = Timing(responseS = 0.26f, bounce = 0.02f)
+    /** Content trails the shell: fades in 110 ms after a 25 ms beat, eased at both ends. */
+    val contentIn = Timing(responseS = 0.11f, bounce = 0f)
+    /** Content leaves first, faster than the shell shrinks, so it never squashes. */
+    val contentOut = Timing(responseS = 0.08f, bounce = 0f)
+    /** Chip swap: an activity trades places with the pill, a quick cross-fade under a move. */
+    val chipSwap = Timing(responseS = 0.24f, bounce = 0.05f)
+    /** Stack list: rows rise and fade in one after another, 35 ms apart. */
+    val stackOpen = Timing(responseS = 0.34f, bounce = 0f)
+    /** Press: squish on touch-down, spring back on release. Stiff, lands on the first frame. */
+    val press = Timing(responseS = 0.09f, bounce = 0.62f)
+    /** Bar/ring fade-in: fast, no bounce, so a live activity is visible at once. */
+    val barFade = Timing(responseS = 0.11f, bounce = 0.18f)
+    /** Colour tint cross-fade on track change. */
+    val tintBlend = Timing(responseS = 0.32f, bounce = 0.1f)
+    /** Artwork cross-fade under a track change. */
+    val artFade = Timing(responseS = 0.30f, bounce = 0.1f)
+    /** Sheen sweep across the expanded pill. */
+    val sheen = Timing(responseS = 0.45f, bounce = 0f)
+    /** Shape rest spring: used between gestures and after the intro lands. */
+    val shapeRest = Timing(responseS = 0.30f, bounce = 0.22f)
+    /** Wake intro: dot appears, pops to a circle, stretches sideways into the pill. */
+    val intro = Timing(responseS = 0.16f, bounce = 0.3f)
+
+    /** Apple's spring model: perceptual duration and bounce instead of stiffness and damping. */
+    data class Timing(val responseS: Float, val bounce: Float) {
+        /** Stiffness: (2 * PI / response)^2. */
+        fun stiffness(): Float = (2f * kotlin.math.PI.toFloat() / responseS.coerceAtLeast(0.05f)) * (2f * kotlin.math.PI.toFloat() / responseS.coerceAtLeast(0.05f))
+        /** Damping ratio: 1 - bounce, clamped to [0.05, 1]. */
+        fun dampingRatio(): Float = (1f - bounce).coerceIn(0.05f, 1f)
+    }
+}

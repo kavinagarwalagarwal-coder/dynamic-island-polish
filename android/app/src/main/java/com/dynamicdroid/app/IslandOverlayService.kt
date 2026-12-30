@@ -97,6 +97,10 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     private val ringerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!features.ringer) return
+            // Ringer/silent/DND are noisy system chatter: IslandQuiet blocks them at the service,
+            // so this receiver can never put a pill on the island. The switch stays for backwards
+            // compatibility but the rule is absolute.
+            if (!IslandQuiet.keeps(IslandMode.RINGER)) return
             val am = getSystemService(AudioManager::class.java) ?: return
             val state = when (am.ringerMode) {
                 AudioManager.RINGER_MODE_VIBRATE -> RingerState.VIBRATE

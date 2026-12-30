@@ -281,8 +281,9 @@ private fun Modifier.border1() = this.then(Modifier.border(1.dp, Fluid.line, Flu
 // -------------------------------------------------------------------- Islands
 
 /**
- * The short settings page: a search field, five real switches, a live preview of the island and a
- * test button. Everything else lives under Advanced, so the page stays calm and scannable.
+ * The short settings page: four clear groups — Styles, Live activities, Quiet pills, Behaviour —
+ * each with plain labels and one-line notes, plus a live preview of the island at the top that
+ * updates as you change options.
  */
 @Composable
 private fun MainActivity.IslandsPage(flow: Flow) {
@@ -363,10 +364,8 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         return
     }
 
-    SettingsCard(stringResource(R.string.settings_filtering), null, flow.next(), startOpen = true) {
-        rows.take(quickCount).forEach { row ->
-            SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
-        }
+    // Styles: the live preview sits here, followed by the style picker.
+    SettingsCard(stringResource(R.string.settings_style), null, flow.next(), startOpen = true) {
         Label(stringResource(R.string.island_style))
         Segmented(listOf(
             IslandStyle.GESTURE_BAR to stringResource(R.string.island_style_gesture_bar),
@@ -376,16 +375,6 @@ private fun MainActivity.IslandsPage(flow: Flow) {
             IslandFeatures.setIslandStyle(this@IslandsPage, it); applyFeaturesUpdate()
         }
         Note(stringResource(R.string.island_style_note), size = 13)
-        ActionButton(blockLabel) { chooseBlockedApps() }
-        if (quiet) {
-            ChipRow {
-                Chip(stringResource(R.string.rules_quiet_from, minuteLabel(IslandCustomization.quietStart(this@IslandsPage)))) { chooseTime(true) }
-                Chip(stringResource(R.string.rules_quiet_until, minuteLabel(IslandCustomization.quietEnd(this@IslandsPage)))) { chooseTime(false) }
-            }
-            Note(stringResource(R.string.settings_quiet_note,
-                minuteLabel(IslandCustomization.quietStart(this@IslandsPage)),
-                minuteLabel(IslandCustomization.quietEnd(this@IslandsPage))), size = 13)
-        }
     }
     Column(flow.next()) {
         Heading(stringResource(R.string.settings_preview))
@@ -403,11 +392,83 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         }
         ActionButton(stringResource(R.string.fit_test)) { testFit() }
     }
-    SettingsCard(stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_note), flow.next()) {
-        rows.drop(quickCount).forEach { row ->
+
+    // Live activities: which kinds of ongoing notification show as an island.
+    SettingsCard(stringResource(R.string.settings_live_activities), stringResource(R.string.settings_live_activities_note), flow.next()) {
+        rows.filter { row ->
+            val key = when (row.title) {
+                R.string.feature_show_music -> "show_music"
+                R.string.feature_show_calls -> "show_calls"
+                R.string.feature_show_timers -> "show_timers"
+                R.string.feature_downloads -> "downloads"
+                R.string.feature_alarms -> "alarms"
+                R.string.feature_show_navigation -> "show_navigation"
+                R.string.feature_live -> "show_live"
+                R.string.feature_recording -> "show_recording"
+                else -> ""
+            }
+            key.isNotEmpty()
+        }.forEach { row ->
             SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
         }
     }
+
+    // Quiet pills: the island filters out ringer, silent, Wi-Fi, connected-device and other noisy
+    // system chatter so it never pill-pop on them.
+    SettingsCard(stringResource(R.string.settings_quiet_pills), stringResource(R.string.settings_quiet_pills_note), flow.next()) {
+        SettingSwitch(getString(R.string.settings_quiet), quiet, null) { on -> saveQuiet(on) }
+        if (quiet) {
+            ChipRow {
+                Chip(stringResource(R.string.rules_quiet_from, minuteLabel(IslandCustomization.quietStart(this@IslandsPage)))) { chooseTime(true) }
+                Chip(stringResource(R.string.rules_quiet_until, minuteLabel(IslandCustomization.quietEnd(this@IslandsPage)))) { chooseTime(false) }
+            }
+            Note(stringResource(R.string.settings_quiet_note,
+                minuteLabel(IslandCustomization.quietStart(this@IslandsPage)),
+                minuteLabel(IslandCustomization.quietEnd(this@IslandsPage))), size = 13)
+        }
+        SettingSwitch(getString(R.string.feature_ringer), f.ringer, stringResource(R.string.feature_ringer_note)) { on ->
+            IslandFeatures.setBoolean(this@IslandsPage, "ringer", on); applyFeaturesUpdate()
+        }
+    }
+
+    // Behaviour: cooldown, block list, lock screen, haptics, etc.
+    SettingsCard(stringResource(R.string.settings_behaviour), stringResource(R.string.settings_behaviour_note), flow.next()) {
+        SettingSwitch(getString(R.string.settings_island_on), settings.overlayOn, stringResource(R.string.settings_island_on_note)) { on -> setIslandOn(on) }
+        SettingSwitch(getString(R.string.settings_cooldown), cooldown, stringResource(R.string.settings_cooldown_note)) { on ->
+            IslandCustomization.setCooldownEnabled(this@IslandsPage, on); refreshCustomization()
+        }
+        SettingSwitch(getString(R.string.feature_hide_media), f.hideForMedia, stringResource(R.string.feature_hide_media_note)) { on -> setFeature("hide_for_media", on) }
+        SettingSwitch(getString(R.string.feature_landscape), f.landscapeSeeThrough, stringResource(R.string.feature_landscape_note)) { on -> setFeature("landscape_see_through", on) }
+        SettingSwitch(getString(R.string.feature_lock), f.lockScreen, stringResource(R.string.feature_lock_note)) { on -> setFeature("lock_screen", on) }
+        SettingSwitch(getString(R.string.feature_burn_in), f.burnInCare, stringResource(R.string.feature_burn_in_note)) { on -> setFeature("burn_in", on) }
+        SettingSwitch(getString(R.string.haptic_tap), f.hapticTap, null) { on -> setFeature("haptic_tap", on) }
+        SettingSwitch(getString(R.string.haptic_hold), f.hapticHold, null) { on -> setFeature("haptic_hold", on) }
+        SettingSwitch(getString(R.string.haptic_swipe), f.hapticSwipe, null) { on -> setFeature("haptic_swipe", on) }
+        SettingSwitch(getString(R.string.haptic_dnd), f.quietHapticsInDnd, null) { on -> setFeature("haptic_dnd_quiet", on) }
+        ActionButton(blockLabel) { chooseBlockedApps() }
+    }
+
+    SettingsCard(stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_note), flow.next()) {
+        rows.drop(quickCount).filter { row ->
+            val key = when (row.title) {
+                R.string.feature_show_music -> "show_music"
+                R.string.feature_show_calls -> "show_calls"
+                R.string.feature_show_timers -> "show_timers"
+                R.string.feature_downloads -> "downloads"
+                R.string.feature_alarms -> "alarms"
+                R.string.feature_show_navigation -> "show_navigation"
+                R.string.feature_live -> "show_live"
+                R.string.feature_recording -> "show_recording"
+                R.string.feature_ringer -> "ringer"
+                R.string.feature_home_card -> "home_card"
+                else -> ""
+            }
+            key.isEmpty()
+        }.forEach { row ->
+            SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
+        }
+    }
+
     // Errors the island recorded (it carries on after them); one tap copies the report.
     val errors = remember(tick) { CrashLog.read(this@IslandsPage) }
     AnimatedVisibility(errors != null, flow.next(), enter = fadeIn() + expandVertically(Fluid.liquid()), exit = fadeOut() + shrinkVertically(Fluid.liquid())) {

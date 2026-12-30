@@ -1092,3 +1092,60 @@ short wait; tap twice quickly and check the stack list opens and the card does n
 and hold the bar and check nothing happens and Gemini/Assistant does not come up; tap the `+N`
 count on the right end of the bar and check the stack list opens at once; side swipe to cycle
 and swipe up/down as before; play music with an order live and check the order still leads.
+
+## 27. Refinement pass: design system, named motion specs, ringer pill removed (2026-12-30)
+
+**What changed.**
+
+- **`docs/DESIGN_SYSTEM.md` (new).** One visual system for every surface: spacing scale
+  (`gap.xs` 4 dp through `gap.page` 24 dp), corner radii (capsule, card 28 dp, row 16 dp, glyph
+  12 dp), type scale (28 sp digits with tabular-nums down to 12 sp labels), colour roles
+  (surface `#000000`, rim white at 18%, wash at 15%, text primary `#FFFFFF`, secondary
+  `rgba(255,255,255,0.65)`, progress/done in the activity tint), elevation/glass rules (no
+  backdrop blur on the overlay; Liquid Glass only under ~400 px; glass boxes animate with
+  `transform` scale, never width), per-activity identity colours, hit targets (44 dp bar box,
+  48 dp controls, 48 dp ring notch) and window geometry (compact pill 230×band, expanded card
+  380 dp with 8 dp side margin, 82 dp glyph side margin).
+
+- **`IslandMotion.MotionSpecs` (new object).** One motion language, everywhere: named
+  `Timing` specs for expand (0.36 s / bounce 0.22), collapse (0.26 s / 0.02), content-in
+  (0.11 s / flat), content-out (0.08 s / flat), chip swap (0.24 s / 0.05), stack open
+  (0.34 s / flat), press (0.09 s / 0.62), bar fade (0.11 s / 0.18), tint blend (0.32 s / 0.1),
+  art fade (0.30 s / 0.1), sheen (0.45 s / flat), shape rest (0.30 s / 0.22) and intro
+  (0.16 s / 0.3). Each `Timing` derives stiffness and damping ratio from Apple's perceptual
+  model (`stiffness = (2*PI/response)^2`, `damping = 1-bounce clamped to [0.05, 1]`).
+
+- **Springs retuned to MotionSpecs.** `IslandView.restoreShapeSprings()` now uses
+  `MotionSpecs.shapeRest` instead of `IslandMotion.stiffnessFor(SHAPE_RESPONSE_S)`. The wake
+  intro (`playIntro()`) uses `MotionSpecs.intro`. `widenIntro()` tunes width/height/radius/center
+  top with `MotionSpecs.expand`. The shell spring family stays one clock (`shapeSprings`) so
+  open, close and rest all look like the same object.
+
+- **Rule #4: the last ringer source is closed.** `IslandOverlayService.ringerReceiver` now
+  checks `IslandQuiet.keeps(IslandMode.RINGER)` before posting. Since RINGER is in the noisy set,
+  the receiver can never put a ringer/silent/vibrate/DND pill on the island. The
+  `features.ringer` switch stays for backwards compatibility but the rule is absolute:
+  `IslandBus.post`, `IslandOverlayService.onActivity` and the ringer receiver all ask `IslandQuiet`
+  first.
+
+**Tests.**
+
+- JVM `MotionSpecsTest` (new, 7 tests): every named spec's response and bounce values; stiffness
+  derives from response; damping derives from bounce and clamps to [0.05, 1] even for out-of-range
+  bounce values.
+- All existing JVM tests are unchanged: `IslandQuietTest`, `IslandGestureBarTest`,
+  `IslandBarTapTest`, `IslandTouchPolicyTest`, `IslandSteadinessTest` and `IslandStyleSwitchTest`
+  still pass. No volume UI came back, no long-press path was restored, and the ringer pill
+  remains impossible through every path.
+
+**What Kavin should check on his phone:** no ringer/silent/vibrate/DND pill ever appears while
+music, timer, download or charging still show; opening a card from any style (PILL, GESTURE_BAR,
+CAMERA_RING) feels like one liquid object; a single tap on the bar opens the card after the
+300 ms double-tap window, two quick taps open the stack list, and holding the bar does nothing.
+
+**Left out intentionally.** Full-width top band (rejected as a TopNotch copy), side-edge pill,
+shade card, any copied concept from another island app, network calls beyond CricketScoreFeed,
+new services or accounts, analytics, Firebase, third-party SDKs beyond the existing dependency
+set, and anything that breaks rule 2 (system status bar stays native), rule 3 (no island volume
+control) or rule 4 (no noisy pills).
+

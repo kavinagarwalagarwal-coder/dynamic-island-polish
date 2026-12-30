@@ -558,6 +558,14 @@
     <string name="settings_preview_note">The real island. Hold it to expand, tap it to cycle through activities.</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_note">Everything else the island can show or do.</string>
+    <string name="settings_style">Island style</string>
+    <string name="settings_style_note">Where live activities show. The gesture bar uses the phone\'s own bar and falls back to the pill when it cannot be found.</string>
+    <string name="settings_live_activities">Live activities</string>
+    <string name="settings_live_activities_note">Choose which kinds of ongoing notification can reach the island.</string>
+    <string name="settings_quiet_pills">Quiet pills</string>
+    <string name="settings_quiet_pills_note">Ringer, silent, Wi-Fi, connected devices and other system chatter never pill-pop on the island.</string>
+    <string name="settings_behaviour">Behaviour</string>
+    <string name="settings_behaviour_note">Cooldown, lock screen, haptics and how the island acts when something changes.</string>
     <string name="apps_blocked_title">Apps kept off the island</string>
     <string name="apps_clear_blocked">Clear block list</string>
     <string name="cd_stack">; %1$d more waiting</string>
