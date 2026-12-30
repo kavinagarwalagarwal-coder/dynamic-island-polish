@@ -264,7 +264,9 @@ class IslandOrderActivityTest {
         val bar = barRectFor(v)
         assertTrue("The bar must be visible with an order", bar.width() > 80f * density)
         touch(v, bar.centerX(), bar.centerY())
-        SystemClock.sleep(100)
+        // A single tap waits out the double-tap window before it opens the card.
+        SystemClock.sleep(IslandBarTap.DOUBLE_TAP_WINDOW_MS + 120)
+        instrumentation.waitForIdleSync()
         assertTrue("A tap on the bar must open the card: ${rec.events}", rec.events.contains("expand"))
         instrumentation.runOnMainSync { v.show(a, Presentation.EXPANDED) }
         settleAndDraw(v)

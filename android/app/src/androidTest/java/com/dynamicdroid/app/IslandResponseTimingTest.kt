@@ -192,6 +192,9 @@ class IslandResponseTimingTest {
             val u = MotionEvent.obtain(now, now, MotionEvent.ACTION_UP, handle.centerX(), handle.centerY(), 0)
             v.dispatchTouchEvent(u); u.recycle()
         }
+        // A single tap waits out the double-tap window first; let the main looper run it.
+        SystemClock.sleep(IslandBarTap.DOUBLE_TAP_WINDOW_MS + 60)
+        instrumentation.waitForIdleSync()
         ms = runUntil(v, node, frames = growFrames) {
             v.presentation == Presentation.EXPANDED && spring(v, "expandedA") >= 0.99f && gate(v) >= 1f
         }

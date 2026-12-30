@@ -18,6 +18,8 @@ import android.graphics.Typeface
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextPaint
@@ -119,19 +121,22 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val gestureBarRect = RectF()
     /** The only part that takes touches while compact: a small box on the bar itself. */
     private val gestureBarHit = RectF()
+    /** The +N count on the bar's right end: a direct tap target for the stack list. */
+    private val barStackHit = RectF()
     private val gestureCardRect = RectF()
     private var gestureDownBar = false
     private var gestureDownCard = false
-    private var gestureLongFired = false
+    private var gestureDownOnStack = false
     private var gestureDownAt = 0L
-    private val gestureLongPress = Runnable {
-        if (tracking && !dragging && !gestureLongFired && gestureDownBar) {
-            gestureLongFired = true
-            feedback.firm()
-            pressS.target = 1f
-            if (stackCount > 0) callbacks?.onStackRequest() else callbacks?.onExpandRequest()
-        }
-    }
+    /** Single tap opens the card, double tap opens the stack; a hold does nothing. */
+    private val barTap = IslandBarTap()
+    private var barTapTimeout: Runnable? = null
+    private val barHandler = Handler(Looper.getMainLooper())
+    private val debuggable = (context.applicationInfo.flags and
+        android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    /** Holds swallowed by the island, for the debug check. */
+    internal var holdsConsumed = 0
+        private set
     private val cameraRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -454,6 +459,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             density, viewH,
         )
         gestureBarHit.set(hit.left, hit.top, hit.right, hit.bottom)
+        // The +N count at the bar's right end is its own tap target for the stack list, with the
+        // same 44 dp height as the bar's box, grown upward.
+        barStackHit.setEmpty()
+        if (stackCount > 0 && gestureBarRect.width() >= dp(IslandGestureBar.MIN_STACK_BADGE_BAR_WIDTH_DP)) {
+            val w = max(dp(IslandGestureBar.STACK_TOUCH_DP), gestureBarHit.width() * 0.34f)
+            barStackHit.set(gestureBarHit.right - w, gestureBarHit.top, gestureBarHit.right, gestureBarHit.bottom)
+        }
     }
 
     private fun gestureCardWidth() = min(
@@ -645,7 +657,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         isConcealed = hidden
         if (hidden) {
             tracking = false; seeking = false
-            removeCallbacks(longPress)
+            cancelBarTap()
             pendingTap?.let { removeCallbacks(it) }; pendingTap = null
         }
         concealS.target = if (hidden) 0f else 1f
@@ -663,7 +675,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         screenHidden = hidden
         if (hidden) {
             tracking = false; seeking = false
-            removeCallbacks(longPress)
+            cancelBarTap()
             pendingTap?.let { removeCallbacks(it) }; pendingTap = null
             concealS.snap(0f)
             barFade.snap(0f)
@@ -822,19 +834,52 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var tracking = false
     private var dragging = false
-    private var longFired = false
     private var seeking = false
     private var seekFraction = 0f
     private var downX = 0f
     private var downY = 0f
-    private val longPress = Runnable {
-        if (tracking && !dragging && presentation == Presentation.COMPACT) {
-            if (traceMotion) android.util.Log.d("DDEvent", "long-press stack")
-            longFired = true
-            feedback.firm()
-            pressS.target = 1f
-            // Long press opens the stack list; with no stack it opens the card.
-            if (stackCount > 0) callbacks?.onStackRequest() else callbacks?.onExpandRequest()
+    private var downAt = 0L
+    private var circleDownAt = 0L
+
+    /** A press and hold: swallow it whole. No stack, no card, nothing from the system. */
+    private fun swallowHold(where: String): Boolean {
+        cancelBarTap()
+        holdsConsumed++
+        if (debuggable) android.util.Log.d("DDIsland", "$where hold consumed: no stack, no assistant")
+        return true
+    }
+
+    private fun cancelBarTap() {
+        barTapTimeout?.let { barHandler.removeCallbacks(it) }
+        barTapTimeout = null
+        barTap.reset()
+    }
+
+    /**
+     * Tap timing on the bar: one tap opens the card once the double-tap window has passed, two
+     * quick taps open the stack list at once. The first tap never fires the card when a second
+     * tap follows, so the two actions never overlap.
+     */
+    private fun onBarTap(x: Float, y: Float) {
+        barTapTimeout?.let { barHandler.removeCallbacks(it) }
+        barTapTimeout = null
+        when (barTap.onTap(SystemClock.uptimeMillis(), x, y, dp(IslandBarTap.DOUBLE_TAP_SLOP_DP))) {
+            IslandBarTap.Action.STACK -> {
+                feedback.firm()
+                callbacks?.onStackRequest()
+            }
+            IslandBarTap.Action.WAIT -> {
+                val r = Runnable {
+                    barTapTimeout = null
+                    if (barTap.onTimeout(SystemClock.uptimeMillis()) == IslandBarTap.Action.CARD) {
+                        if (presentation == Presentation.EXPANDED) callbacks?.onCollapseRequest()
+                        else callbacks?.onExpandRequest()
+                    }
+                }
+                barTapTimeout = r
+                barHandler.postDelayed(r, IslandBarTap.DOUBLE_TAP_WINDOW_MS + 20L)
+            }
+            else -> Unit
         }
     }
 
@@ -1048,7 +1093,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         Choreographer.getInstance().removeFrameCallback(this)
         running = false; delayedFrame = false; lastFrame = 0L
         tracking = false; seeking = false
-        removeCallbacks(longPress)
+        cancelBarTap()
         pendingTap?.let { removeCallbacks(it) }; pendingTap = null
         pressS.snap(1f); stretchS.snap(0f); absorbS.snap(0f)
         removeCallbacks(introWiden)
@@ -1443,7 +1488,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     override fun onDetachedFromWindow() {
         finishTouch()
-        removeCallbacks(gestureLongPress)
+        cancelBarTap()
         pendingTap?.let { removeCallbacks(it) }; pendingTap = null
         removeCallbacks(introWiden); introHoldUntil = 0L
         Choreographer.getInstance().removeFrameCallback(this)
@@ -3937,17 +3982,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         return try { handleTouch(local) } finally { local.recycle() }
     }
 
-    /** A detached circle: tap swaps it into the pill, long-press opens its app. */
+    /** A detached circle: a tap swaps it into the pill; a hold does nothing. */
     private var circleDown: LiveActivity? = null
     /** A touch that started on the +N bubble: it only ever counts as a tap. */
     private var bubbleDown = false
-    private var circleLongFired = false
-    private val circleLongPress = Runnable {
-        val a = circleDown ?: return@Runnable
-        circleLongFired = true
-        feedback.firm()
-        callbacks?.onOpen(a)
-    }
 
     private fun viewCenter() = (if (width > 0) width else resources.displayMetrics.widthPixels) / 2f / fit.scale
 
@@ -3976,10 +4014,11 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             MotionEvent.ACTION_DOWN -> {
                 if (isConcealed) return false
                 if (activity == null) return false
-                gestureLongFired = false
                 gestureDownBar = false; gestureDownCard = false
+                gestureDownOnStack = false
                 if (gestureBarHit.contains(e.x, e.y)) {
                     gestureDownBar = true
+                    gestureDownOnStack = stackCount > 0 && barStackHit.contains(e.x, e.y)
                 } else if (presentation == Presentation.EXPANDED && card.contains(e.x, e.y)) {
                     gestureDownCard = true
                     pressedAction = actionHits.firstOrNull { it.first.contains(e.x, e.y) }?.second
@@ -3992,7 +4031,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 }
                 tracking = true
                 dragging = false
-                longFired = false
                 downX = e.x
                 downY = e.y
                 gestureDownAt = SystemClock.uptimeMillis()
@@ -4000,10 +4038,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 velocityTracker.clear()
                 velocityTracker.addMovement(e)
                 pressS.snap(if (gestureDownCard) 0.985f else 0.94f)
-                if (gestureDownBar) {
-                    removeCallbacks(gestureLongPress)
-                    postDelayed(gestureLongPress, LONG_PRESS_MS)
-                }
                 callbacks?.onInteraction()
                 settled = false
                 kick()
@@ -4017,7 +4051,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
                     dragging = true
                     pressedAction = null; pressedMedia = null; pressedRow = null
-                    removeCallbacks(gestureLongPress)
+                    cancelBarTap()
                 }
                 if (dragging) {
                     if (gestureDownBar && presentation != Presentation.EXPANDED && dy < 0f && abs(dy) > abs(dx)) {
@@ -4045,7 +4079,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 if (dragging && wasBar) show(activity, presentation)
                 val swipe = IslandGestureBar.swipe(dx / density, dy / density, stackCount > 0)
                 when {
-                    cancelled || gestureLongFired -> Unit
+                    cancelled -> Unit
                     wasBar -> {
                         if (dragging) {
                             when (swipe) {
@@ -4056,17 +4090,19 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                                 }
                                 IslandGestureBar.Swipe.NONE -> Unit
                             }
-                        } else if (!gestureLongFired && e.actionMasked == MotionEvent.ACTION_UP &&
+                        } else if (e.actionMasked != MotionEvent.ACTION_UP ||
                             SystemClock.uptimeMillis() - gestureDownAt >= LONG_PRESS_MS) {
-                            // The delayed runnable also fires on a live window; this keeps a
-                            // long press working when the view is driven directly.
-                            gestureLongFired = true
-                            feedback.firm()
-                            if (stackCount > 0) callbacks?.onStackRequest() else callbacks?.onExpandRequest()
+                            // A press and hold on the bar is swallowed whole: no stack, no card
+                            // and nothing for the system in our touch area.
+                            swallowHold("Bar")
+                        } else if (gestureDownOnStack) {
+                            // The +N count on the bar opens the stack list at once.
+                            cancelBarTap()
+                            feedback.tick()
+                            callbacks?.onStackRequest()
                         } else {
                             feedback.tick()
-                            if (presentation == Presentation.EXPANDED) callbacks?.onCollapseRequest()
-                            else callbacks?.onExpandRequest()
+                            onBarTap(e.x, e.y)
                         }
                     }
                     wasCard -> {
@@ -4141,9 +4177,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     }
                     if (c != null) {
                         circleDown = c.activity
-                        circleLongFired = false
-                        removeCallbacks(circleLongPress)
-                        postDelayed(circleLongPress, LONG_PRESS_MS)
+                        circleDownAt = SystemClock.uptimeMillis()
                         return true
                     }
                 }
@@ -4152,7 +4186,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     bubbleDown = true
                     tracking = true
                     dragging = false
-                    longFired = false
                     downX = e.x
                     downY = e.y
                     callbacks?.onInteraction()
@@ -4172,7 +4205,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 }
                 tracking = true
                 dragging = false
-                longFired = false
+                downAt = SystemClock.uptimeMillis()
                 downX = e.x
                 downY = e.y
                 cycleS.snap(0f)
@@ -4194,7 +4227,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 // expanded card (seeking) needs the taller window, and it is already that tall.
                 if (presentation != Presentation.COMPACT) callbacks?.onDragSpace(true)
                 pressS.snap(if (presentation == Presentation.EXPANDED) 0.985f else 0.94f)
-                if (presentation == Presentation.COMPACT) postDelayed(longPress, LONG_PRESS_MS)
                 callbacks?.onInteraction()
                 settled = false
                 kick()
@@ -4210,7 +4242,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     if (traceMotion) android.util.Log.d("DDMotion", "drag-start dx=$dx dy=$dy")
                     dragging = true
                     pressedAction = null; pressedMedia = null; pressedRow = null
-                    removeCallbacks(longPress)
                 }
                 if (seeking) {
                     seekFraction = fractionAt(e.x)
@@ -4237,12 +4268,10 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 val circle = circleDown
                 if (circle != null) {
                     circleDown = null
-                    removeCallbacks(circleLongPress)
-                    if (!circleLongFired) {
+                    if (SystemClock.uptimeMillis() - circleDownAt < LONG_PRESS_MS) {
                         feedback.tick()
                         callbacks?.onSwap(circle)
-                    }
-                    circleLongFired = false
+                    } else swallowHold("Circle")
                     return true
                 }
                 if (bubbleDown) {
@@ -4259,7 +4288,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 val a = activity
                 if (traceMotion) android.util.Log.d("DDMotion", "up drag=$dragging dx=$dx dy=$dy pres=$presentation")
                 when {
-                    longFired -> Unit
                     dragging && abs(dx) > dp(36f) && abs(dx) > abs(dy) &&
                         presentation == Presentation.COMPACT -> {
                         feedback.tick()
@@ -4303,8 +4331,13 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                         show(activity, Presentation.COMPACT)
                     }
                     !dragging -> {
-                        performClick()
-                        onTapUp(e.x, e.y)
+                        if (SystemClock.uptimeMillis() - downAt >= LONG_PRESS_MS) {
+                            // A hold anywhere on the island shows nothing.
+                            swallowHold("Island")
+                        } else {
+                            performClick()
+                            onTapUp(e.x, e.y)
+                        }
                     }
                 }
                 seeking = false
@@ -4314,8 +4347,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                 bubbleDown = false
                 if (circleDown != null) {
                     circleDown = null
-                    circleLongFired = false
-                    removeCallbacks(circleLongPress)
                     return true
                 }
                 // A downward pull leaves the window (SystemUI owns the zone above it and a taller
@@ -4348,8 +4379,6 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         callbacks?.onDragSpace(false)
         tracking = false
         pressedAction = null; pressedMedia = null; pressedRow = null; pressedAudio = null
-        removeCallbacks(longPress)
-        removeCallbacks(gestureLongPress)
         cycleS.target = 0f
         pressS.target = 1f
         stretchS.target = 0f
@@ -4746,6 +4775,10 @@ internal object IslandGestureBar {
     const val BAR_TOUCH_HEIGHT_DP = 44f
     const val BAR_TOUCH_PAD_X_DP = 12f
     const val CARD_GAP_DP = 8f
+    /** The +N count on the bar opens the stack list; its tap target is a normal thumb box. */
+    const val STACK_TOUCH_DP = 44f
+    /** Below this bar width the +N count is not drawn, so it is not a target either. */
+    const val MIN_STACK_BADGE_BAR_WIDTH_DP = 96f
     const val WINDOW_PAD_DP = 24f
     /** The open card: wide enough to read as a card, never a full-width band. */
     const val CARD_WIDTH_MAX_DP = 372f
@@ -4821,4 +4854,48 @@ internal object IslandGestureBar {
     /** Radius of the album art on the bar: it fills the bar's height and never pokes out. */
     fun barArtRadiusPx(barHeightPx: Float, density: Float): Float =
         max(1f, barHeightPx / 2f - 1f * density)
+}
+
+/**
+ * Tap timing for the gesture bar. One tap opens the compact card, two quick taps within the
+ * platform's double-tap window open the stack list. The single tap waits out that window, so a
+ * double tap never fires the card and a single tap never fires the stack.
+ */
+internal class IslandBarTap(private val windowMs: Long = DOUBLE_TAP_WINDOW_MS) {
+    enum class Action { NONE, WAIT, CARD, STACK }
+
+    private var firstAt = -1L
+    private var firstX = 0f
+    private var firstY = 0f
+
+    /** A tap finished at ([now], [x], [y]); [slopPx] is the farthest a double tap may drift. */
+    fun onTap(now: Long, x: Float, y: Float, slopPx: Float): Action {
+        val second = firstAt >= 0L && now - firstAt in 0L..windowMs &&
+            abs(x - firstX) <= slopPx && abs(y - firstY) <= slopPx
+        if (second) {
+            reset()
+            return Action.STACK
+        }
+        firstAt = now
+        firstX = x
+        firstY = y
+        return Action.WAIT
+    }
+
+    /** The double-tap window ran out: a waiting single tap opens the card. */
+    fun onTimeout(now: Long): Action {
+        if (firstAt < 0L || now - firstAt < windowMs) return Action.NONE
+        reset()
+        return Action.CARD
+    }
+
+    fun reset() {
+        firstAt = -1L
+    }
+
+    companion object {
+        /** The platform's normal double-tap window: quick, yet forgiving for two taps. */
+        const val DOUBLE_TAP_WINDOW_MS = 300L
+        const val DOUBLE_TAP_SLOP_DP = 48f
+    }
 }

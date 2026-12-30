@@ -1041,3 +1041,54 @@ and check that the pill shows the ETA or current step and the track; tap it to s
 the highlighted current step and the buttons; tap a button and the card body to open the app;
 start music too and check the order leads the pill while music is still in the `+N` list; lock
 and unlock and confirm it hides and returns; try both PILL and GESTURE_BAR styles.
+
+## 26. Dual activity switching: double tap instead of long press (2026-12-30)
+
+Kavin: a long press on the island bar for dual activity switching opened the phone's Assistant
+(Gemini) instead of our stack list. Dual activity switching no longer uses a long press.
+
+### What changed
+- **Bar taps.** One tap on the gesture bar opens the card. Two quick taps open the activity
+  stack list (the same list long press opened before: one row per live activity, tap a row to
+  bring it forward). Timing is in `IslandBarTap` (pure, unit tested): a second tap within the
+  platform's normal double-tap window (300 ms) and within 48 dp of the first tap is a double
+  tap. **Choice: the single tap waits out the double-tap window.** The first tap does not open
+  the card when a second tap arrives, so a double tap never opens the card and a single tap
+  never opens the stack. This costs the 300 ms wait on a single tap, the same wait the open
+  card body already has for its own double tap, and it has no flicker.
+- **Holds do nothing.** All long-press actions in `IslandView` are gone: the gesture bar, the
+  pill, the camera ring, the detached circles and the open card. The view takes the whole touch
+  stream (down, moves, up) and swallows a hold: no stack, no card, no callback. In a debug
+  build it logs `DDIsland: Bar hold consumed: no stack, no assistant` and counts the hold in
+  `holdsConsumed`.
+- **Second way in.** The `+N` count at the right end of the bar (already drawn when a stack
+  waits) is now its own 44 dp tap target, grown upward with the bar's box. One tap on `+N`
+  opens the stack list at once. This matches the pill's `+N` bubble and the camera ring's count
+  notch, so all three styles behave the same.
+- Swipe up to expand, swipe down to collapse and side swipe to cycle are unchanged. Dismiss is
+  still only through a notification action or a swipe-away.
+
+### Note on the phone's own hold-for-Gemini gesture
+The app's view can only swallow touches that reach it. On phones where the system's Assistant
+hold is read from a global input monitor near the bottom centre (Pixel Launcher's
+`NavHandleLongPressInputConsumer`), the system can still start Gemini on a long hold of the
+screen. If Gemini still opens on a hold of the bar, turn off the hold-for-Gemini gesture in the
+phone's Assistant/Gemini settings. Nothing in this app calls Assistant or sends touches to it.
+
+### Tests
+- JVM `IslandBarTapTest` (6 tests): single tap opens the card after the window, double tap opens
+  the stack at once and never the card, taps too far apart in time or space are two single
+  taps, a third tap starts a fresh pair, a reset leaves nothing behind.
+- Instrumented `IslandInteractionTest.barHoldShowsNothingAndDoubleTapOpensOnlyTheStackList`:
+  a hold on the bar is consumed whole (down, moves, up), shows nothing, keeps the activity live
+  and compact, and increments `holdsConsumed`; one tap opens only the card after the window;
+  two quick taps open only the stack list; one tap on the `+N` box opens the stack at once.
+- `IslandInteractionTest.gestureBarShowsBarHandleCardAndControls`, `IslandOrderActivityTest`
+  and `IslandResponseTimingTest` updated for the delayed single tap. All pass on the API 35 AVD.
+- Debug build logcat shows `DDIsland: Bar hold consumed: no stack, no assistant` on each hold.
+
+**What Kavin should check on his phone:** tap the bar once and check the card opens after a
+short wait; tap twice quickly and check the stack list opens and the card does not flash; press
+and hold the bar and check nothing happens and Gemini/Assistant does not come up; tap the `+N`
+count on the right end of the bar and check the stack list opens at once; side swipe to cycle
+and swipe up/down as before; play music with an order live and check the order still leads.

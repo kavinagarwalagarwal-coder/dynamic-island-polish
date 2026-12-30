@@ -174,7 +174,9 @@ class IslandInteractionTest {
         assertFalse("A tap well above the bar must pass through",
             region.contains(bar.centerX().toInt(), (bar.top - 40f * density).toInt()))
         touch(v, bar.centerX(), bar.top - 6f * density)
-        SystemClock.sleep(100)
+        // A single tap waits out the double-tap window, then opens the card.
+        SystemClock.sleep(IslandBarTap.DOUBLE_TAP_WINDOW_MS + 120)
+        instrumentation.waitForIdleSync()
         assertTrue("The high tap must open the card: ${rec.events}", rec.events.contains("expand"))
     }
 
@@ -434,9 +436,10 @@ class IslandInteractionTest {
         val call = live("c", IslandMode.CALL, "Mom")
         assertNull("Calls use the steady pulse, not progress", v.gestureBarFractionForTest(call))
 
-        // Tap the handle: the compact card opens.
+        // Tap the handle: the compact card opens after the double-tap window.
         touch(v, handle.centerX(), handle.centerY())
-        SystemClock.sleep(100)
+        SystemClock.sleep(IslandBarTap.DOUBLE_TAP_WINDOW_MS + 120)
+        instrumentation.waitForIdleSync()
         assertTrue("Handle tap should expand: ${rec.events}", rec.events.contains("expand"))
 
         rec.events.clear()
@@ -491,22 +494,26 @@ class IslandInteractionTest {
         assertFalse("Swipe up on card must not dismiss: ${rec.events}", rec.events.contains("dismiss:t"))
         assertEquals("Activity remains available", timer.key, v.activity?.key)
 
-        // Stack: a long press on the bar opens the stack list, and nothing floats above the bar.
+        // Stack: two quick taps on the bar open the stack list, and nothing floats above the bar.
         instrumentation.runOnMainSync { v.setStack(2); v.show(music, Presentation.COMPACT) }
         settle(v); draw(v)
         val stackBar = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
         assertFalse("The bar must still take touches with a stack", stackBar.isEmpty)
-        val pressAt = SystemClock.uptimeMillis()
+        rec.events.clear()
+        val firstAt = SystemClock.uptimeMillis()
         instrumentation.runOnMainSync {
-            val d = MotionEvent.obtain(pressAt, pressAt, MotionEvent.ACTION_DOWN, stackBar.centerX(), stackBar.centerY(), 0)
-            v.dispatchTouchEvent(d); d.recycle()
+            for (i in 0..1) {
+                val t = firstAt + i * 100L
+                val d = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, stackBar.centerX(), stackBar.centerY(), 0)
+                v.dispatchTouchEvent(d); d.recycle()
+                val up = MotionEvent.obtain(t, t + 30L, MotionEvent.ACTION_UP, stackBar.centerX(), stackBar.centerY(), 0)
+                v.dispatchTouchEvent(up); up.recycle()
+            }
         }
-        SystemClock.sleep(500)
-        instrumentation.runOnMainSync {
-            val up = MotionEvent.obtain(pressAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, stackBar.centerX(), stackBar.centerY(), 0)
-            v.dispatchTouchEvent(up); up.recycle()
-        }
-        assertTrue("A long press on the bar opens the stack list: ${rec.events}", rec.events.contains("stack"))
+        SystemClock.sleep(IslandBarTap.DOUBLE_TAP_WINDOW_MS + 120)
+        instrumentation.waitForIdleSync()
+        assertTrue("A double tap on the bar opens the stack list: ${rec.events}", rec.events.contains("stack"))
+        assertFalse("A double tap must not also open the card: ${rec.events}", rec.events.contains("expand"))
 
         rec.events.clear()
         touch(v, handle.centerX(), handle.centerY(), handle.centerX() + 60f * density, handle.centerY())
@@ -525,7 +532,7 @@ class IslandInteractionTest {
         val introS = IslandView::class.java.getDeclaredField("introS").apply { isAccessible = true }.get(v) as Spring
         assertEquals("Gesture bar skips the wake intro", 1f, introS.value, 0.001f)
 
-        // Long press on the handle opens the stack list too.
+        // A hold on the handle shows nothing at all.
         rec.events.clear()
         val t0 = SystemClock.uptimeMillis()
         instrumentation.runOnMainSync {
@@ -537,7 +544,92 @@ class IslandInteractionTest {
             val up = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, handle.centerX(), handle.centerY(), 0)
             v.dispatchTouchEvent(up); up.recycle()
         }
-        assertTrue("Long press on handle should open the stack: ${rec.events}", rec.events.contains("stack"))
+        assertTrue("A hold on the handle must show nothing: ${rec.events}", rec.events.isEmpty())
+    }
+
+    /**
+     * Kavin: a long press on the bar opened the phone's Assistant instead of our stack, so dual
+     * activity switching moved to a double tap. A hold on the bar is now swallowed whole by the
+     * view: no stack, no card, the activity stays live. A double tap opens only the stack list,
+     * a single tap opens only the card, and the +N count on the bar opens the stack in one tap.
+     */
+    @Test fun barHoldShowsNothingAndDoubleTapOpensOnlyTheStackList() {
+        val rec = Recorder()
+        val v = create(rec)
+        val density = context.resources.displayMetrics.density
+        val music = live("m", IslandMode.MUSIC, "Song", duration = 240_000L)
+        instrumentation.runOnMainSync {
+            v.applyFeatures(IslandFeatureSet(islandStyle = IslandStyle.GESTURE_BAR))
+            v.setGestureBarForTest(24f * density)
+            v.setStack(2)
+            v.show(music, Presentation.COMPACT)
+        }
+        settle(v); draw(v)
+        val handle = IslandView::class.java.getDeclaredField("gestureBarHit").apply { isAccessible = true }.get(v) as RectF
+        assertFalse("The bar must take touches with a stack", handle.isEmpty)
+
+        // 1. A press and hold: the view consumes the whole stream and shows nothing.
+        rec.events.clear()
+        val pressAt = SystemClock.uptimeMillis()
+        var downConsumed = false
+        var movesConsumed = true
+        var upConsumed = false
+        instrumentation.runOnMainSync {
+            val d = MotionEvent.obtain(pressAt, pressAt, MotionEvent.ACTION_DOWN, handle.centerX(), handle.centerY(), 0)
+            downConsumed = v.dispatchTouchEvent(d); d.recycle()
+            for (i in 1..5) {
+                val m = MotionEvent.obtain(pressAt, pressAt + i * 80L, MotionEvent.ACTION_MOVE, handle.centerX(), handle.centerY(), 0)
+                movesConsumed = movesConsumed && v.dispatchTouchEvent(m); m.recycle()
+            }
+        }
+        SystemClock.sleep(500)
+        instrumentation.runOnMainSync {
+            val u = MotionEvent.obtain(pressAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, handle.centerX(), handle.centerY(), 0)
+            upConsumed = v.dispatchTouchEvent(u); u.recycle()
+        }
+        assertTrue("The bar must take the hold's touch-down", downConsumed)
+        assertTrue("The bar must keep every move of the hold", movesConsumed)
+        assertTrue("The bar must take the hold's touch-up", upConsumed)
+        assertTrue("A hold on the bar must show nothing: ${rec.events}", rec.events.isEmpty())
+        assertEquals("The activity must stay live after a hold", music.key, v.activity?.key)
+        assertEquals("The bar must stay compact after a hold", Presentation.COMPACT, v.presentation)
+        assertTrue("The debug build must count the consumed hold", v.holdsConsumed >= 1)
+
+        // 2. One tap: the card opens after the double-tap window, and never the stack.
+        rec.events.clear()
+        touch(v, handle.centerX(), handle.centerY())
+        SystemClock.sleep(IslandBarTap.DOUBLE_TAP_WINDOW_MS + 120)
+        instrumentation.waitForIdleSync()
+        assertEquals("A single tap opens only the card: ${rec.events}", listOf("expand"), rec.events)
+
+        // 3. Two quick taps: the stack list opens at once, and never the card.
+        rec.events.clear()
+        instrumentation.runOnMainSync { v.show(music, Presentation.COMPACT) }
+        settle(v); draw(v)
+        val firstAt = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync {
+            for (i in 0..1) {
+                val t = firstAt + i * 110L
+                val d = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, handle.centerX(), handle.centerY(), 0)
+                v.dispatchTouchEvent(d); d.recycle()
+                val u = MotionEvent.obtain(t, t + 30L, MotionEvent.ACTION_UP, handle.centerX(), handle.centerY(), 0)
+                v.dispatchTouchEvent(u); u.recycle()
+            }
+        }
+        SystemClock.sleep(IslandBarTap.DOUBLE_TAP_WINDOW_MS + 120)
+        instrumentation.waitForIdleSync()
+        assertEquals("A double tap opens only the stack list: ${rec.events}", listOf("stack"), rec.events)
+
+        // 4. The +N count on the bar's right end opens the stack list with one tap, at once.
+        rec.events.clear()
+        draw(v)
+        val stackHit = IslandView::class.java.getDeclaredField("barStackHit").apply { isAccessible = true }.get(v) as RectF
+        assertFalse("The bar must publish a +N touch box when a stack waits", stackHit.isEmpty)
+        assertTrue("The +N touch box must be a thumb target: ${stackHit.width() / density} x ${stackHit.height() / density} dp",
+            stackHit.width() >= 44f * density - 1f && stackHit.height() >= 44f * density - 1f)
+        touch(v, stackHit.centerX(), stackHit.centerY())
+        SystemClock.sleep(80)
+        assertEquals("One tap on +N opens the stack list at once: ${rec.events}", listOf("stack"), rec.events)
     }
 
     @Test fun gestureBarZeroInsetStaysActiveAndFitsItsWindow() {
