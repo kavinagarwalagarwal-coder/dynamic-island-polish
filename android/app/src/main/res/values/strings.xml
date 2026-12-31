@@ -196,6 +196,9 @@
     <string name="glass_choose">Choose wallpaper image</string>
     <string name="glass_inside">Wallpaper inside pill</string>
     <string name="glass_refraction">Liquid Glass refraction</string>
+    <string name="glass_quality_off">Off</string>
+    <string name="glass_quality_simple">Simple (cheap)</string>
+    <string name="glass_quality_full">Full (chromatic)</string>
     <string name="glass_x">Wallpaper horizontal position</string>
     <string name="glass_y">Wallpaper vertical position</string>
     <string name="glass_strength">Wallpaper strength</string>

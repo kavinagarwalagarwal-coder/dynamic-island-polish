@@ -555,6 +555,21 @@ private fun MainActivity.LookPage(flow: Flow) {
             applyWallpaperUpdate(); tick++
         }
         Note(remember(tick, wallpaperStyle) { WallpaperRecovery.status(this@LookPage) }, size = 13)
+        // Glass quality: OFF disables the lens entirely, SIMPLE is the cheap default,
+        // FULL adds chromatic aberration at extra GPU cost.
+        ChipRow {
+            GlassQuality.values().forEach { q ->
+                val selected = wallpaperStyle.glassQuality == q
+                Chip(stringResource(when (q) {
+                    GlassQuality.OFF -> R.string.glass_quality_off
+                    GlassQuality.SIMPLE -> R.string.glass_quality_simple
+                    GlassQuality.FULL -> R.string.glass_quality_full
+                }), selected = selected) {
+                    wallpaperStyle = wallpaperStyle.copy(glassQuality = q)
+                    applyWallpaperUpdate(); tick++
+                }
+            }
+        }
         wallpaperPreview?.let { view -> Box(Modifier.fillMaxWidth().height(180.dp)) { HostedIsland(view, Modifier.fillMaxSize()) } }
         val percent = stringResource(R.string.unit_percent)
         SliderSetting({ stringResource(R.string.slider_title, stringResource(R.string.glass_x), it, "%") }, (wallpaperStyle.x * 100).toInt(), 0..100,

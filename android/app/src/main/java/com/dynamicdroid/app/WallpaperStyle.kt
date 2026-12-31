@@ -7,6 +7,9 @@ data class WallpaperStyle(
     val x: Float = .5f,
     val y: Float = .5f,
     val strength: Float = .45f,
+    /** Glass refraction quality: OFF = flat black shell (no GPU cost), SIMPLE = single-tap
+     *  refraction (cheap), FULL = multi-tap with chromatic aberration (expensive). */
+    val glassQuality: GlassQuality = GlassQuality.SIMPLE,
 ) {
     fun safe(): WallpaperStyle {
         fun bounded(value: Float, fallback: Float, low: Float, high: Float) =
@@ -15,3 +18,7 @@ data class WallpaperStyle(
             strength = bounded(strength, .45f, .15f, .65f))
     }
 }
+
+/** Liquid glass refraction quality tiers. SIMPLE is the default so the effect stays cheap
+ *  on battery and doesn't spike the GPU during springs. */
+enum class GlassQuality { OFF, SIMPLE, FULL }

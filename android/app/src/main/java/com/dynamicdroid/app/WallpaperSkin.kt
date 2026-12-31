@@ -17,12 +17,14 @@ object WallpaperSkinStore {
 
     fun read(context: Context): WallpaperStyle = prefs(context).let { p ->
         WallpaperStyle(p.getBoolean("enabled", false), p.getBoolean("glass", true),
-            p.getFloat("x", .5f), p.getFloat("y", .5f), p.getFloat("strength", .45f)).safe()
+            p.getFloat("x", .5f), p.getFloat("y", .5f), p.getFloat("strength", .45f),
+            GlassQuality.values()[p.getInt("glass_quality", GlassQuality.SIMPLE.ordinal).coerceIn(0, GlassQuality.values().size - 1)]).safe()
     }
     fun save(context: Context, style: WallpaperStyle) {
         val s = style.safe()
         prefs(context).edit().putBoolean("enabled", s.enabled).putBoolean("glass", s.glass)
-            .putFloat("x", s.x).putFloat("y", s.y).putFloat("strength", s.strength).apply()
+            .putFloat("x", s.x).putFloat("y", s.y).putFloat("strength", s.strength)
+            .putInt("glass_quality", s.glassQuality.ordinal).apply()
     }
     /** Release old segmentation assets on upgrade, retaining the user's original selected photo. */
     fun migrate(context: Context) {

@@ -1702,7 +1702,8 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             liquidGlass.draw(canvas, wallpaperStage, rect, r, bodyAlpha, renderer,
                 resizing = shapeSprings.any { !it.isAtRest } || !pressS.isAtRest ||
                     !stretchS.isAtRest || !introS.isAtRest || !concealS.isAtRest,
-                highlight = true)
+                highlight = true,
+                quality = renderer.style.glassQuality)
         }
 
         val ca = compactA.value.coerceIn(0f, 1f)
