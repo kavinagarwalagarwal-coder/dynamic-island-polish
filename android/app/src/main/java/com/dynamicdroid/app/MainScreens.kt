@@ -587,6 +587,24 @@ private fun MainActivity.LookPage(flow: Flow) {
             applyWallpaperUpdate(); tick++
         }
     }
+    // Live liquid glass: refracts actual screen content instead of a still wallpaper image.
+    // Opt-in only, battery-aware, and requires Android 14+ (Upside Down Cake).
+    SettingsCard(stringResource(R.string.live_glass_heading), stringResource(R.string.live_glass_note), flow.next()) {
+        val liveActive = LiveScreenFrames.isActive
+        SettingSwitch(stringResource(R.string.live_glass_start), liveActive,
+            note = stringResource(R.string.live_glass_active),
+            enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { on ->
+            if (on) {
+                requestLiveScreenGlass()
+            } else {
+                LiveScreenCaptureService.stop(this@LookPage)
+            }
+        }
+        if (!liveActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ActionButton(stringResource(R.string.live_glass_start)) { requestLiveScreenGlass() }
+        }
+        Note(stringResource(R.string.live_glass_requires_android_14), size = 13)
+    }
     SettingsCard(stringResource(R.string.dot_section), stringResource(R.string.dot_note), flow.next()) { DotMusicSection() }
 }
 

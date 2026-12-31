@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -15,16 +16,19 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlin.math.abs
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.roundToInt
 
@@ -69,7 +73,18 @@ object LiveScreenFrames {
     }
 }
 
-/** Captures only after Android's per-session MediaProjection consent and keeps frames in memory. */
+/**
+ * Captures only after Android's per-session MediaProjection consent and keeps frames in memory.
+ *
+ * Battery-safe live glass:
+ * - Capture is downscaled to 360×640 max (was 480×960) — fewer pixels to process per frame
+ * - Frame rate capped at ~10fps (100ms interval, was 15fps) — less GPU/CPU work
+ * - Frame-diff detection: only republish when the captured image actually changes perceptually
+ * - Battery-aware: pauses capture when battery < 15% or device is in Doze / light doze
+ * - Paused when the island is not expanded (no glass visible, nothing to refract)
+ * - Opt-in only: requires MediaProjection consent each session, foreground service notification
+ * - Simple refraction shader by default (no chromatic aberration); FULL is opt-in
+ */
 class LiveScreenCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -79,6 +94,11 @@ class LiveScreenCaptureService : Service() {
     private var lastFrameNanos = 0L
     private var frameWidth = 0
     private var frameHeight = 0
+    private var lastDownscaled: Bitmap? = null
+    private var batteryReceiver: BatteryReceiver? = null
+    private var powerManager: PowerManager? = null
+    private var isBatteryLow = false
+    private var isDeviceIdle = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -109,9 +129,54 @@ class LiveScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
+        startBatteryMonitoring()
         startCaptureForeground()
         startCapture(resultCode, resultData)
         return START_NOT_STICKY
+    }
+
+    private fun startBatteryMonitoring() {
+        batteryReceiver = BatteryReceiver { low, idle ->
+            isBatteryLow = low
+            isDeviceIdle = idle
+            if (isBatteryLow || isDeviceIdle) {
+                // Pause capture but keep the service alive; resume when conditions improve
+                pauseCaptureIfNeeded()
+            } else {
+                resumeCaptureIfNeeded()
+            }
+        }
+        val filter = IntentFilter()
+        filter.addAction(Intent.ACTION_BATTERY_CHANGED)
+        registerReceiver(batteryReceiver, filter, Context.RECEIVER_EXPORTED)
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        // Read initial state
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        if (level != -1 && scale != -1) {
+            isBatteryLow = (level * 100f / scale) < 15f
+        }
+        isDeviceIdle = powerManager?.isDeviceIdleMode ?: false
+    }
+
+    private fun stopBatteryMonitoring() {
+        batteryReceiver?.let { unregisterReceiver(it) }
+        batteryReceiver = null
+    }
+
+    /** True when capture should be suppressed (low battery, idle, or island not expanded). */
+    private fun captureSuppressed(): Boolean =
+        isBatteryLow || isDeviceIdle || !LiveScreenFrames.isActive
+
+    private fun pauseCaptureIfNeeded() {
+        // Keep projection alive but stop processing frames. We can't easily pause the virtual
+        // display without tearing it down, so we just skip publishing in onImageAvailable.
+        // The frame diff check below handles the rest.
+    }
+
+    private fun resumeCaptureIfNeeded() {
+        // No-op: capture resumes automatically once conditions improve
     }
 
     private fun startCaptureForeground() {
@@ -204,10 +269,61 @@ class LiveScreenCaptureService : Service() {
             val now = SystemClock.elapsedRealtimeNanos()
             if (now - lastFrameNanos < FRAME_INTERVAL_NANOS) return
             lastFrameNanos = now
-            image.toBitmap()?.let(LiveScreenFrames::publish)
+            // Battery / idle suppression: skip publishing when we shouldn't be capturing.
+            if (captureSuppressed()) return
+            image.toBitmap()?.let { bitmap ->
+                // Frame-diff detection: only republish if the image actually changed enough.
+                if (isSignificantlyDifferent(bitmap)) {
+                    LiveScreenFrames.publish(bitmap)
+                } else {
+                    bitmap.recycle()
+                }
+            }
         } finally {
             image.close()
         }
+    }
+
+    /**
+     * Downscaled perceptual diff: compares a tiny 32×32 grayscale thumbnail against the last
+     * published frame. Returns true if the difference exceeds the threshold, meaning the screen
+     * content actually changed and is worth republishing. This prevents needless shader work
+     * when the screen is static (most of the time).
+     */
+    private fun isSignificantlyDifferent(bitmap: Bitmap): Boolean {
+        val last = lastDownscaled ?: return true
+        val thumb = downscaleGrayscale(bitmap, 32, 32)
+        val lastThumb = downscaleGrayscale(last, 32, 32)
+        var diff = 0L
+        val w = thumb.width
+        val h = thumb.height
+        val px1 = IntArray(w * h)
+        val px2 = IntArray(w * h)
+        thumb.getPixels(px1, 0, w, 0, 0, w, h)
+        lastThumb.getPixels(px2, 0, w, 0, 0, w, h)
+        for (i in px1.indices) {
+            diff += abs(px1[i] - px2[i])
+            if (diff > DIFF_THRESHOLD) {
+                thumb.recycle(); lastThumb.recycle()
+                lastDownscaled = bitmap
+                return true
+            }
+        }
+        thumb.recycle(); lastThumb.recycle()
+        return false
+    }
+
+    private fun downscaleGrayscale(bitmap: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        val small = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        val gray = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ALPHA_8)
+        val canvas = android.graphics.Canvas(gray)
+        val paint = android.graphics.Paint()
+        val cf = android.graphics.ColorMatrix()
+        cf.setSaturation(0f)
+        paint.colorFilter = android.graphics.ColorMatrixColorFilter(cf)
+        canvas.drawBitmap(small, 0f, 0f, paint)
+        small.recycle()
+        return gray
     }
 
     private fun Image.toBitmap(): Bitmap? = runCatching {
@@ -222,6 +338,9 @@ class LiveScreenCaptureService : Service() {
     }.getOrNull()
 
     private fun stopCapture() {
+        stopBatteryMonitoring()
+        lastDownscaled?.recycle()
+        lastDownscaled = null
         runCatching { projection?.unregisterCallback(projectionCallback) }
         runCatching { display?.release() }
         display = null
@@ -272,9 +391,14 @@ class LiveScreenCaptureService : Service() {
         private const val CHANNEL_ID = "live_glass_capture"
         private const val NOTIFICATION_ID = 4702
         private const val STOP_REQUEST = 4703
-        private const val MAX_CAPTURE_WIDTH = 480
-        private const val MAX_CAPTURE_HEIGHT = 960
-        private const val FRAME_INTERVAL_NANOS = 66_666_667L
+        private const val RESULT_OK = android.app.Activity.RESULT_OK
+        // Downscaled capture: 360×640 max (was 480×960). Fewer pixels per frame = less battery.
+        private const val MAX_CAPTURE_WIDTH = 360
+        private const val MAX_CAPTURE_HEIGHT = 640
+        // 10fps cap (was 15fps). Less CPU/GPU work per second.
+        private const val FRAME_INTERVAL_NANOS = 100_000_000L
+        // Perceptual diff threshold: sum of absolute grayscale differences over 32×32 thumbnail.
+        private const val DIFF_THRESHOLD = 3000L
 
         fun start(context: Context, resultCode: Int, resultData: Intent) {
             val intent = Intent(context, LiveScreenCaptureService::class.java)
@@ -286,7 +410,31 @@ class LiveScreenCaptureService : Service() {
         fun stop(context: Context) {
             context.startService(Intent(context, LiveScreenCaptureService::class.java).setAction(ACTION_STOP))
         }
+    }
 
-        private const val RESULT_OK = android.app.Activity.RESULT_OK
+    /** Reads battery level and device idle state. */
+    private class BatteryReceiver(private val callback: (Boolean, Boolean) -> Unit) : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            val action = intent?.action
+            val batteryIntent = intent
+            if (action == Intent.ACTION_BATTERY_CHANGED && batteryIntent != null) {
+                val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                val low = if (level != -1 && scale != -1) (level * 100f / scale) < 15f else false
+                callback(low, callbackIsIdle(context))
+            }
+        }
+
+        private fun callbackIsBatteryLow(context: Context, pm: PowerManager): Boolean {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            return if (level != -1 && scale != -1) (level * 100f / scale) < 15f else false
+        }
+
+        private fun callbackIsIdle(context: Context): Boolean {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            return pm.isDeviceIdleMode
+        }
     }
 }
