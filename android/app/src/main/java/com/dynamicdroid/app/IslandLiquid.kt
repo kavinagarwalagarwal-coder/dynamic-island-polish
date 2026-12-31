@@ -18,21 +18,22 @@ import kotlin.math.sin
 internal object IslandLiquid {
 
     /**
-     * Open: one soft beat with a small bounce, like Apple's `spring(response: 0.36, bounce: 0.22)`.
-     * Bounce 0.22 is a 0.78 damping ratio, about 2% overshoot: it settles and never wobbles.
+     * Open: one soft beat with a small bounce, like Apple's `spring(response: 0.36, bounce: 0.25)`.
+     * Bounce 0.25 is a 0.75 damping ratio, about 3% overshoot: it settles with a visible
+     * wobble so the island reads as a drop of liquid, not a rigid rectangle.
      */
     const val OPEN_RESPONSE_S = 0.36f
-    const val OPEN_BOUNCE = 0.22f
+    const val OPEN_BOUNCE = 0.25f
 
     /** Close: quicker and almost flat (about 0.3% overshoot), so a card folds away without a wave. */
     const val CLOSE_RESPONSE_S = 0.26f
     const val CLOSE_BOUNCE = 0.02f
 
-    /** Largest squash, as a fraction of the shape. Small on purpose: subtle, never rubbery. */
-    const val MAX_SQUASH = 0.04f
+    /** Largest squash, as a fraction of the shape. Visible but never rubbery. */
+    const val MAX_SQUASH = 0.08f
 
     /** Speed, in shape lengths per second, that reaches the largest squash. */
-    const val SQUASH_SPEED = 9f
+    const val SQUASH_SPEED = 7f
 
     /** A spring described the way Apple does: a perceptual duration and a bounce. */
     data class Timing(val responseS: Float, val bounce: Float)

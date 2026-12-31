@@ -221,8 +221,8 @@ object IslandMotion {
  * shell: out first, then in after a short beat.
  */
 object MotionSpecs {
-    /** Open: soft beat with a small bounce, like Apple's spring(response: 0.36, bounce: 0.22). */
-    val expand = Timing(responseS = 0.36f, bounce = 0.22f)
+    /** Open: soft beat with a small bounce, like Apple's spring(response: 0.36, bounce: 0.28). */
+    val expand = Timing(responseS = 0.36f, bounce = 0.25f)
     /** Close: quicker and almost flat, so a card folds away without a wave. */
     val collapse = Timing(responseS = 0.26f, bounce = 0.02f)
     /** Content trails the shell: fades in 110 ms after a 25 ms beat, eased at both ends. */

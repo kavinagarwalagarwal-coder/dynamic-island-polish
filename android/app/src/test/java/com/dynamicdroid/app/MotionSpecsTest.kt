@@ -9,7 +9,7 @@ class MotionSpecsTest {
     @Test fun expandIsSoftBeatWithSmallBounce() {
         val s = MotionSpecs.expand
         assertEquals(0.36f, s.responseS, 0.001f)
-        assertEquals(0.22f, s.bounce, 0.001f)
+        assertEquals(0.25f, s.bounce, 0.001f)
     }
 
     @Test fun collapseIsQuickAndFlat() {
