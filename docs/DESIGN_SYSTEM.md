@@ -116,7 +116,7 @@ swipes still work over the bar.
 | `expanded.width` | 380 dp | card width, keeps 8 dp side margin |
 | `expanded.height` | band + content | varies by activity, min 104 dp |
 | `circle.size` | 28 dp | limited width / minimal detached |
-| `bar.width` | 108–140 dp | about a third of screen, clamped |
+| `bar.width` | 116–140 dp | about a third of screen, clamped |
 | `bar.height` | 7 dp (min 2 px) | drawn bar, under the 44 dp touch box |
 | `glyph.sideMargin` | 82 dp | island never enters the clock/battery zone |
 

@@ -62,7 +62,7 @@ object DesignTokens {
     val idleHeight = 37f
     val expandedWidth = 380f
     val expandedSideMargin = 8f
-    val barWidthMin = 108f
+    val barWidthMin = 116f
     val barWidthMax = 140f
     val barDrawnHeight = 7f // min 2px
     val glyphSideMargin = 82f

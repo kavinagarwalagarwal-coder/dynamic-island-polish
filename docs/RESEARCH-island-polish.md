@@ -1149,3 +1149,49 @@ new services or accounts, analytics, Firebase, third-party SDKs beyond the exist
 set, and anything that breaks rule 2 (system status bar stays native), rule 3 (no island volume
 control) or rule 4 (no noisy pills).
 
+
+## 28. Night pass: ringer paths, companion UI fixes, real screenshots, v4.0.0
+
+**Ringer and silent paths (rule #4).** Every path that can carry a ringer, silent or vibrate
+activity to the island is gated, and the gate is checked twice:
+
+- `IslandBus.post` drops anything `IslandQuiet` marks noisy. Listener replay now filters too, and
+  the bus map is swept, so a stale noisy activity cannot come back after an update.
+- `IslandOverlayService.onActivity`, `showTransient` and `render` drop noisy activities. `render`
+  sweeps `ongoing`, the transient card and the transient queue before any style draws: pill,
+  gesture bar, camera ring, open card, stack list.
+- The service ringer receiver keeps `IslandQuiet.keeps(IslandMode.RINGER)`. `SystemSignals` no
+  longer builds a silent pill at all; its AudioManager callback only clears an old one.
+- Debug and demo sources (`DebugDemo`, `DebugActivityReceiver`, the service `demo` intent) post
+  through `IslandBus.post`, so they are filtered. The Playground ringer chip only feeds the
+  in-app preview view; `MainActivity` never posts to the bus.
+- Tests: JVM `IslandQuietPathsTest` (5 tests: gate present, source allowlist, stale sweep) and
+  instrumented `IslandQuietFilterTest` (every ringer state and silent, and each style with a
+  real `IslandView`: none shows, music still shows).
+
+**Companion UI fixes (`FluidUi.kt`).**
+
+- `Chip`, `PillChip`, `ActionButton` and `LiquidChip` had both the Material `onClick` and an
+  extra `.clickable(...)`, so one tap fired twice. The duplicate is removed; the press squash
+  reads the shared `MutableInteractionSource` passed to the Surface/Button, so squash and ripple
+  stay. `FluidUiClickTest` (4 tests) checks one tap fires one click for each control.
+- `Chip` minimum touch height is back to `DesignTokens.touchControl` (48 dp). `PillChip` stays
+  at 44 dp.
+- `LiquidChip` is now used for the timer preset row; `LiquidChipRow` was unused and is removed.
+- `MotionSpecs.artFade` drives `IslandView.artFade` (album-art crossfade) and
+  `MotionSpecs.tintBlend` drives `IslandView.tintMix` (activity tint wash). `sheen` was a fixed
+  800 ms gradient sweep, not a spring, so its unused spec is deleted.
+- `DesignTokens.barWidthMin` is 116 dp to match `IslandGestureBar.BAR_WIDTH_MIN_DP`;
+  `DESIGN_SYSTEM.md` updated. The `barFade` comment now says bounce 0.18 (not "no bounce").
+
+**Real screenshots and README.** `scripts/capture-screenshots.sh` installs the debug build on a
+Pixel API 35 emulator, enables the accessibility overlay host, posts real demo activities
+(including a new `order` demo with steps and buttons, and music with generated album art) and
+saves real screen captures to `docs/screenshots/`: compact gesture bar with music art, compact
+pill, open music card with controls, order tracking card, activity stack, camera ring style,
+lock-screen hidden state, and the Islands settings page. README rewritten around them.
+
+**Release v4.0.0.** `versionName` 4.0.0 (`4.0.0.<run>` on CI) and `versionCode` 4000 + run number,
+above the old 100 + run scheme. GitHub release "DynamicDroid v4", tag `v4.0.0`, with
+`DynamicDroid-v4.0.0-debug.apk` from the same main commit.
+

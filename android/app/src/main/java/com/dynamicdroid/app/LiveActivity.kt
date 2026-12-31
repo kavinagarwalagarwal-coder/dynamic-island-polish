@@ -185,7 +185,9 @@ object IslandBus {
     var listener: Listener? = null
         set(value) {
             field = value
-            value?.let { l -> ongoing.values.lastOrNull()?.let(l::onActivity) }
+            // Replay only through the quiet filter, so a stale noisy activity can never come back.
+            value?.let { l -> ongoing.values.lastOrNull { IslandQuiet.keeps(it) }?.let(l::onActivity) }
+            ongoing.entries.removeAll { !IslandQuiet.keeps(it.value) }
         }
 
     /** Set by the overlay service; told when notification access connects or drops. */

@@ -146,6 +146,7 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
     }
 
     private fun showTransient(next: LiveActivity) {
+        if (!IslandQuiet.keeps(next)) return
         stackListOpen = false
         transient = next
         handler.removeCallbacks(clearTransient)
@@ -394,15 +395,15 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
             runCatching {
                 val debug = Class.forName("com.dynamicdroid.app.DebugDemo")
                 val key = intent.getStringExtra("id") ?: "demo-${intent.getStringExtra("demo")}"
-                val activity = debug.getMethod("build", Intent::class.java, String::class.java)
-                    .invoke(null, intent, key) as LiveActivity
+                val activity = debug.getMethod("build", android.content.Context::class.java, Intent::class.java, String::class.java)
+                    .invoke(null, this, intent, key) as LiveActivity
                 if (intent.getBooleanExtra("expand", true)) demoExpandKey = key
                 handler.postDelayed({ IslandBus.post(activity) }, 600L)
                 // A second card for the same shot: --es second <mode>.
                 intent.getStringExtra("second")?.let { mode ->
                     val secondIntent = Intent(intent).putExtra("mode", mode).putExtra("demo", mode)
-                    val second = debug.getMethod("build", Intent::class.java, String::class.java)
-                        .invoke(null, secondIntent, "demo-second-$mode") as LiveActivity
+                    val second = debug.getMethod("build", android.content.Context::class.java, Intent::class.java, String::class.java)
+                        .invoke(null, this, secondIntent, "demo-second-$mode") as LiveActivity
                     // Posted as a real activity: render() decides whether it takes the
                     // second card or the pill.
                     handler.postDelayed({ IslandBus.post(second) }, 900L)
@@ -493,6 +494,12 @@ class IslandOverlayService : Service(), IslandBus.Listener, IslandView.Callbacks
 
     private fun render(absorb: Boolean = false) {
         val view = island ?: return
+        // Defensive sweep: drop any noisy system pill that was already held in state (for
+        // example carried over from an older build). No style can draw it after this: pill,
+        // gesture bar, camera ring, open card or the stack list all read from this state.
+        ongoing.entries.removeAll { !IslandQuiet.keeps(it.value) }
+        transient?.takeIf { !IslandQuiet.keeps(it) }?.let { transient = null }
+        transientQueue.removeAll { !IslandQuiet.keeps(it) }
         // A finished countdown is a calm state: the island goes away instead of sitting at 0:00.
         ongoing.entries.firstOrNull {
             it.value.mode == IslandMode.TIMER && it.value.pausedTimerMs == null && it.value.clockMs() == 0L

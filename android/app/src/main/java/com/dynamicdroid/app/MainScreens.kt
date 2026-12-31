@@ -262,7 +262,7 @@ private fun MainActivity.HomePage(flow: Flow) {
         Note(stringResource(R.string.timer_presets))
         ChipRow {
             listOf(5, 10, 15, 25).forEach { mins ->
-                Chip(stringResource(R.string.timer_preset_minutes, mins)) { startTimerPreset(mins) }
+                LiquidChip(stringResource(R.string.timer_preset_minutes, mins)) { startTimerPreset(mins) }
             }
         }
         Label(stringResource(R.string.home_real_timer))
