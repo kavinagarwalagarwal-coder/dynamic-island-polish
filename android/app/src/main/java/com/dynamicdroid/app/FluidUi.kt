@@ -134,7 +134,7 @@ object Fluid {
     /** A press: stiff, lands on the first frame, slight overshoot. */
     fun <T> snappy() = spring<T>(dampingRatio = MotionSpecs.press.dampingRatio(), stiffness = MotionSpecs.press.stiffness())
     /** Soft and liquid: sections and content flowing in, trails the shape. */
-    fun <T> liquid() = spring<T>(dampingRatio = MotionSpecs.contentIn.dampingRatio(), stiffness = MotionSpecs.contentIn.stiffness())
+    fun <T> liquid() = spring<T>(dampingRatio = MotionSpecs.shapeRest.dampingRatio(), stiffness = MotionSpecs.shapeRest.stiffness())
     /** Chip swap: an activity trades places, quick cross-fade under a move. */
     fun <T> chipSwap() = spring<T>(dampingRatio = MotionSpecs.chipSwap.dampingRatio(), stiffness = MotionSpecs.chipSwap.stiffness())
     /** Stack open: rows rise and fade in one after another. */
@@ -180,131 +180,6 @@ fun Modifier.riseIn(index: Int, key: Any?, enabled: Boolean): Modifier = compose
     }
 }
 
-/** A chip that lifts and glows when selected, on a chip-swap spring. */
-@Composable
-fun RowScope.LiquidChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
-    val container by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        Fluid.chipSwap(), label = "chip")
-    val ink by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        Fluid.chipSwap(), label = "chipInk")
-    val lifted by animateFloatAsState(if (selected) -2f else 0f, Fluid.snappy(), label = "chipLift")
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        shape = Fluid.pill,
-        color = container,
-        contentColor = ink,
-        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 44.dp)
-            .graphicsLayer { translationY = lifted }
-            .semantics { contentDescription = text },
-    ) {
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.labelLarge, color = ink,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/** A row of [LiquidChip]s. */
-@Composable
-fun LiquidChipRow(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(top = DesignTokens.gapMd.dp), horizontalArrangement = Arrangement.spacedBy(DesignTokens.gapXs.dp), content = content)
-
-/** Section header, like the phone's Settings app: small primary-coloured title. */
-@Composable
-fun Heading(text: String, modifier: Modifier = Modifier, top: Dp = 22.dp) = Text(
-    text, modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = top, bottom = 2.dp).semantics { heading() },
-    style = MaterialTheme.typography.titleSmall,
-    color = MaterialTheme.colorScheme.primary,
-)
-
-@Composable
-fun Note(
-    text: String,
-    modifier: Modifier = Modifier,
-    size: Int = 13,
-    color: Color? = null,
-) = Text(
-    text, modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp),
-    style = MaterialTheme.typography.bodyMedium,
-    color = color ?: MaterialTheme.colorScheme.onSurfaceVariant,
-)
-
-@Composable
-fun Label(text: String, modifier: Modifier = Modifier) = Text(
-    text, modifier.fillMaxWidth().padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
-    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
-)
-
-/** A Settings-style row: title, optional supporting line, and the standard Material switch. */
-@Composable
-fun SettingSwitch(title: String, checked: Boolean, note: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    ListItem(
-        modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .toggleable(checked, source, ripple(), enabled, Role.Switch, onChange),
-        headlineContent = { Text(title, style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = note?.let { { Text(it, style = MaterialTheme.typography.bodyMedium) } },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
-}
-
-/** A full-width Material button. */
-@Composable
-fun ActionButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val down by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "actionPress")
-    FilledTonalButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp).heightIn(min = DesignTokens.touchControl.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(source, ripple(), enabled, role = Role.Button, onClick = onClick),
-    ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 2,
-            textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** A Material filter chip that fills its share of a row. */
-@Composable
-fun RowScope.Chip(text: String, selected: Boolean = false, description: String? = null, onClick: () -> Unit) {
-    val container by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        Fluid.chipSwap(), label = "chip")
-    val ink by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        Fluid.chipSwap(), label = "chipInk")
-    val source = remember { MutableInteractionSource() }
-    val down by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "chipPress")
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        shape = CircleShape,
-        color = container,
-        contentColor = ink,
-        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 44.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(source, ripple(), role = Role.Button, onClick = onClick)
-            .semantics { description?.let { contentDescription = it } },
-    ) {
-        Box(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.labelLarge, color = ink,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/** A row of [Chip]s with liquid spacing. */
-@Composable
-fun ChipRow(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp), horizontalArrangement = Arrangement.spacedBy(DesignTokens.gapXs.dp), content = content)
 
 /**
  * A titled slider over whole-number steps. The thumb follows the finger smoothly; [onChange] runs
@@ -351,6 +226,33 @@ fun SliderSetting(
         )
     }
 }
+
+/** Section header, like the phone's Settings app: small primary-coloured title. */
+@Composable
+fun Heading(text: String, modifier: Modifier = Modifier, top: Dp = 22.dp) = Text(
+    text, modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = top, bottom = 2.dp).semantics { heading() },
+    style = MaterialTheme.typography.titleSmall,
+    color = MaterialTheme.colorScheme.primary,
+)
+
+@Composable
+fun Note(
+    text: String,
+    modifier: Modifier = Modifier,
+    size: Int = 13,
+    color: Color? = null,
+) = Text(
+    text, modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp),
+    style = MaterialTheme.typography.bodyMedium,
+    color = color ?: MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+@Composable
+fun Label(text: String, modifier: Modifier = Modifier) = Text(
+    text, modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+)
 
 /** Mutually exclusive choices, stacked or side by side, with standard Material radio buttons. */
 @Composable
@@ -453,6 +355,72 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, modifier: Modifie
     }
 }
 
+/** A Material filter chip that fills its share of a row. */
+@Composable
+fun RowScope.Chip(text: String, selected: Boolean = false, description: String? = null, onClick: () -> Unit) {
+    val container by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        Fluid.chipSwap(), label = "chip")
+    val ink by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        Fluid.chipSwap(), label = "chipInk")
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "chipPress")
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = CircleShape,
+        color = container,
+        contentColor = ink,
+        modifier = Modifier.weight(1f).padding(horizontal = 3.dp, vertical = 3.dp).heightIn(min = 48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .semantics { description?.let { contentDescription = it } },
+    ) {
+        Box(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+            Text(text, style = MaterialTheme.typography.labelLarge, color = ink,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A row of [Chip]s with liquid spacing. */
+@Composable
+fun ChipRow(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp), horizontalArrangement = Arrangement.spacedBy(DesignTokens.gapXs.dp), content = content)
+
+/** Setting toggle with plain label and one-line note. */
+@Composable
+fun SettingSwitch(title: String, checked: Boolean, note: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    ListItem(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(checked, source, ripple(), enabled, Role.Switch, onChange),
+        headlineContent = { Text(title, style = MaterialTheme.typography.bodyLarge) },
+        supportingContent = note?.let { { Text(it, style = MaterialTheme.typography.bodyMedium) } },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+/** A full-width Material button. */
+@Composable
+fun ActionButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.95f else 1f, Fluid.snappy(), label = "actionPress")
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().padding(top = DesignTokens.gapSm.dp).heightIn(min = DesignTokens.touchControl.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 2,
+            textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** A chip that sizes to its text, for horizontally scrolling rows. */
 @Composable
 fun PillChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
@@ -471,9 +439,8 @@ fun PillChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
         shape = CircleShape,
         color = container,
         contentColor = ink,
-        modifier = Modifier.padding(end = 8.dp).heightIn(min = 44.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(source, ripple(), role = Role.Button, onClick = onClick),
+        modifier = Modifier.padding(end = 8.dp).heightIn(min = 48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
             Text(text, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1)

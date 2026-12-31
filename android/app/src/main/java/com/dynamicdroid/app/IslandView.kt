@@ -587,7 +587,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     // spring instead of cutting; the bar, handle, ring, wash and progress use tintNow().
     private var tintFrom = accent
     private var tintTo = accent
-    private val tintMix = Spring(1f, 320f, 0.9f, 0.002f)
+    private val tintMix = Spring(1f, MotionSpecs.tintBlend.stiffness(), MotionSpecs.tintBlend.dampingRatio(), 0.002f)
     private var tintKey: String? = null
     // The shell is always the screen's off-pixel black (#000000), in both themes and looks.
     private val baseColor = Color.BLACK
@@ -754,7 +754,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
     private var swapFade = false
     // A new cover fades in under the old one on a track change: the art cross-fades, never cuts.
     private var prevArt: Bitmap? = null
-    private val artFade = Spring(1f, 300f, 0.9f, 0.004f)
+    private val artFade = Spring(1f, MotionSpecs.artFade.stiffness(), MotionSpecs.artFade.dampingRatio(), 0.004f)
     private val springs = listOf(
         widthS, heightS, radiusS, topS, centerS, expandedA, compactA,
         pressS, stretchS, absorbS, introS, concealS, minimalS, outgoingS, cycleS, stackS, ringFade, barFade, tintMix,
@@ -4723,7 +4723,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         /** Secondary text: the system's white at 70%, like the shade's supporting line. */
         private val GREY = 0xB3FFFFFF.toInt()
         private const val LONG_PRESS_MS = 350L
-        private const val SHEEN_MS = 800L
+        private const val SHEEN_MS = 450L
         private const val INTRO_HOLD_MS = 190L
         private const val ROLL_MS = 320L
         private const val DESC_THROTTLE_MS = 5_000L
