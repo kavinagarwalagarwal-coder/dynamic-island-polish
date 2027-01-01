@@ -3237,7 +3237,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
 
     /** Screen recording: the red capture dot, shared by the pill and the card. */
     private fun drawRecordDot(canvas: Canvas, cx: Float, cy: Float, r: Float, alpha: Int) {
-        fillPaint.color = withAlpha(NothingStyle.red, alpha)
+        fillPaint.color = withAlpha(IslandFeatures.phoneStyle(features.look).red, alpha)
         canvas.drawCircle(cx, cy, r, fillPaint)
     }
 
@@ -3268,7 +3268,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val x = rect.centerX() - size / 2f
         val y = rect.bottom - dp(16f) - size
         val pressed = pressedAction == stop
-        fillPaint.color = withAlpha(NothingStyle.red, alpha * (if (pressed) 255 else 220) / 255)
+        fillPaint.color = withAlpha(IslandFeatures.phoneStyle(features.look).red, alpha * (if (pressed) 255 else 220) / 255)
         canvas.drawRoundRect(x, y, x + size, y + size, size / 2f, size / 2f, fillPaint)
         fillPaint.color = withAlpha(Color.WHITE, alpha)
         val s = dp(14f)
@@ -3412,7 +3412,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     answer?.let { actionHits.add(hitRect(cx - half, cy - half, cx + half, cy + half) to it) }
                 }
                 CallControl.DECLINE, CallControl.END -> {
-                    drawCallButton(canvas, cx - half, cy - half, btn, NothingStyle.red, true, alpha)
+                    drawCallButton(canvas, cx - half, cy - half, btn, IslandFeatures.phoneStyle(features.look).red, true, alpha)
                     val target = if (control == CallControl.DECLINE) incomingDecline ?: end else end
                     target?.let { actionHits.add(hitRect(cx - half, cy - half, cx + half, cy + half) to it) }
                 }
@@ -3424,7 +3424,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
                     }
                     val pressed = pressedAudio == control
                     fillPaint.color = when {
-                        control == CallControl.MUTE && on -> withAlpha(NothingStyle.red, alpha * 210 / 255)
+                        control == CallControl.MUTE && on -> withAlpha(IslandFeatures.phoneStyle(features.look).red, alpha * 210 / 255)
                         on -> withAlpha(Color.WHITE, alpha * 62 / 255)
                         pressed -> withAlpha(Color.WHITE, alpha * 40 / 255)
                         else -> withAlpha(Color.WHITE, alpha * 16 / 255)
@@ -3722,7 +3722,7 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
             val x = l + i * (w + gap)
             val pressed = pressedAction == action
             fillPaint.color = if (actionDanger(action.label)) {
-                withAlpha(NothingStyle.red, alpha * (if (pressed) 96 else 46) / 255)
+                withAlpha(IslandFeatures.phoneStyle(features.look).red, alpha * (if (pressed) 96 else 46) / 255)
             } else {
                 withAlpha(Color.WHITE, alpha * (if (pressed) 110 else 56) / 255)
             }

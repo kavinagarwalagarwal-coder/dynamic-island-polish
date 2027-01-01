@@ -107,7 +107,7 @@ class OnboardingOverlay(
             return false
         }
     }.apply {
-        background = NothingStyle.panel().apply { cornerRadius = dp(DesignTokens.radiusCard) }
+        background = NothingStyle.panel(NothingStyle.surface).apply { cornerRadius = dp(DesignTokens.radiusCard) }
         clipToOutline = true
         addView(island, LayoutParams(-1, -1))
         addView(bigLogo, LayoutParams(dpi(150f), dpi(150f), Gravity.CENTER))

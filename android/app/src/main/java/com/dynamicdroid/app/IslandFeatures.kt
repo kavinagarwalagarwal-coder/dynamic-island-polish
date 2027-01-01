@@ -13,9 +13,10 @@ enum class MotionStyle { APPLE, LIQUID, BOUNCY, SMOOTH }
 
 /**
  * The island's overall look. APPLE follows Apple's Dynamic Island (SF-like semibold type, app
- * colours, plain black body); NOTHING is the original monochrome, monospace, dot-matrix look.
+ * colours, plain black body); NOTHING is the original monochrome, monospace, dot-matrix look;
+ * ONE_UI is Samsung's rounded, bold, blue-accent look; OXYGEN is OnePlus's minimal, red-accent look.
  */
-enum class IslandLook { APPLE, NOTHING }
+enum class IslandLook { APPLE, NOTHING, ONE_UI, OXYGEN }
 
 /** Where the compact live indicator lives: the system gesture bar, the camera ring or the pill. */
 enum class IslandStyle { GESTURE_BAR, CAMERA_RING, PILL }
@@ -249,15 +250,23 @@ object IslandFeatures {
      * afterwards. Apple: plain black body with the album art in its corner, a resting pill, Apple's
      * spring and smooth scenes. Nothing: dot-matrix music, blurred art, pixel scenes and liquid motion.
      */
+    fun phoneStyle(look: IslandLook): PhoneStyle = when (look) {
+        IslandLook.NOTHING -> NothingStyle
+        IslandLook.ONE_UI -> OneUIStyle
+        IslandLook.OXYGEN -> OxygenStyle
+        IslandLook.APPLE -> NothingStyle
+    }
+
     fun setLook(context: Context, look: IslandLook) {
         val apple = look == IslandLook.APPLE
+        val nothing = look == IslandLook.NOTHING
         p(context).edit()
             .putString("look", look.name)
-            .putBoolean("dot_music", !apple)
-            .putBoolean("artwork_backdrop", !apple)
+            .putBoolean("dot_music", nothing)
+            .putBoolean("artwork_backdrop", nothing)
             .putBoolean("idle_pill", apple)
             .putBoolean("edge_glow", false)
-            .putBoolean("pixel_scenes", !apple)
+            .putBoolean("pixel_scenes", nothing)
             .putString("motion", (if (apple) MotionStyle.APPLE else MotionStyle.LIQUID).name)
             .apply()
     }

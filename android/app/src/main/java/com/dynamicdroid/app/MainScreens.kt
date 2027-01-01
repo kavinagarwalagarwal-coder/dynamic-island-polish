@@ -477,11 +477,33 @@ private fun MainActivity.LookPage(flow: Flow) {
     val f = features
     @Composable fun toggle(title: Int, key: String, checked: Boolean, note: Int? = null) =
         SettingSwitch(stringResource(title), checked, note?.let { stringResource(it) }) { setFeature(key, it) }
+    SettingsCard(stringResource(R.string.look_title), stringResource(R.string.look_note), flow.next(), startOpen = true) {
+        Segmented(listOf(
+            IslandLook.APPLE to stringResource(R.string.look_apple),
+            IslandLook.NOTHING to stringResource(R.string.look_nothing),
+            IslandLook.ONE_UI to stringResource(R.string.look_oneui),
+            IslandLook.OXYGEN to stringResource(R.string.look_oxygen),
+        ), f.look) {
+            IslandFeatures.setLook(this@LookPage, it); applyFeaturesUpdate(); tick++
+        }
+    }
     SettingsCard(stringResource(R.string.look_colours), stringResource(R.string.look_hint), flow.next()) {
         SettingSwitch(stringResource(R.string.look_match), theme.enabled) { theme = theme.copy(enabled = it); applyThemeUpdate() }
         Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            val a by animateColorAsState(Color(if (theme.enabled) theme.accent else NothingStyle.red), Fluid.liquid(), label = "swatchA")
-            val b by animateColorAsState(Color(if (theme.enabled) theme.secondary else NothingStyle.muted), Fluid.liquid(), label = "swatchB")
+            val defaultAccent = when (f.look) {
+                IslandLook.NOTHING -> NothingStyle.red
+                IslandLook.ONE_UI -> OneUIStyle.aqua
+                IslandLook.OXYGEN -> OxygenStyle.aqua
+                IslandLook.APPLE -> android.graphics.Color.WHITE
+            }
+            val defaultMuted = when (f.look) {
+                IslandLook.NOTHING -> NothingStyle.muted
+                IslandLook.ONE_UI -> OneUIStyle.muted
+                IslandLook.OXYGEN -> OxygenStyle.muted
+                IslandLook.APPLE -> android.graphics.Color.GRAY
+            }
+            val a by animateColorAsState(Color(if (theme.enabled) theme.accent else defaultAccent), Fluid.liquid(), label = "swatchA")
+            val b by animateColorAsState(Color(if (theme.enabled) theme.secondary else defaultMuted), Fluid.liquid(), label = "swatchB")
             Swatch(a, stringResource(R.string.theme_colour))
             Swatch(b, stringResource(R.string.theme_colour))
             Text(stringResource(R.string.look_swatches), style = TextStyle(fontFamily = Fluid.body, fontSize = 13.sp, color = Fluid.muted))
