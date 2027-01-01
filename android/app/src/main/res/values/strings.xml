@@ -561,6 +561,11 @@
     <string name="settings_preview_note">The real island. Hold it to expand, tap it to cycle through activities.</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_note">Everything else the island can show or do.</string>
+    <string name="settings_essentials">Essentials</string>
+    <string name="settings_quiet_hours">Quiet hours</string>
+    <string name="settings_search_results">%1$d results</string>
+    <string name="settings_clear_search">Clear</string>
+    <string name="more_pointer">Most controls are on the Islands tab. This page covers setup, permissions and troubleshooting.</string>
     <string name="settings_style">Island style</string>
     <string name="settings_style_note">Where live activities show. The gesture bar uses the phone\'s own bar and falls back to the pill when it cannot be found.</string>
     <string name="settings_live_activities">Live activities</string>

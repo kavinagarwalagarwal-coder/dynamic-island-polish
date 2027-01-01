@@ -2197,32 +2197,36 @@ class IslandView(context: Context) : View(context), Choreographer.FrameCallback 
         val pulse = gesturePulse()
         val frac = gestureBarFraction(a)
         val tint = tintFor(a)
-        // Soft glow in the activity colour, behind the bar and on the bar's own shape.
+        // Soft glow behind the bar, in the activity colour.
         fillPaint.color = withAlpha(tint, (alpha * (0.16f + 0.14f * pulse)).toInt())
         canvas.drawRoundRect(b.left - dp(3f), b.top - dp(6f), b.right + dp(3f), b.bottom + dp(6f),
             r + dp(6f), r + dp(6f), fillPaint)
-        // Track: strong enough for the bar to read on a busy wallpaper.
-        fillPaint.color = withAlpha(tint, (alpha * (0.30f + 0.12f * pulse)).toInt())
-        canvas.drawRoundRect(b, r, r, fillPaint)
-        // The rest of the bar is a solid tint, so the bar itself is clearly a bar.
-        fillPaint.color = withAlpha(tint, (alpha * 0.55f).toInt())
+        // Base track: dim enough that progress stands out, strong enough to read on wallpaper.
+        fillPaint.color = withAlpha(tint, (alpha * 0.22f).toInt())
         canvas.drawRoundRect(b, r, r, fillPaint)
         if (frac != null) {
-            // Progress is a brighter part of the same bar, never a faint wash.
+            // Progress: a bright portion of the bar, left-aligned, never a faint wash.
             fillPaint.color = withAlpha(lighten(tint), alpha)
             val fillW = max(b.height(), b.width() * frac).coerceAtMost(b.width())
             canvas.drawRoundRect(b.left, b.top, b.left + fillW, b.bottom, r, r, fillPaint)
+            // Dim the unfilled remainder so the bar still reads as one filled track.
+            fillPaint.color = withAlpha(tint, (alpha * 0.14f).toInt())
+            canvas.drawRoundRect(b.left + fillW, b.top, b.right, b.bottom, r, r, fillPaint)
         } else {
-            fillPaint.color = withAlpha(tint, (alpha * pulse).toInt())
+            // No progress: the bar rests at a steady, subtle level.
+            fillPaint.color = withAlpha(tint, (alpha * 0.30f).toInt())
             canvas.drawRoundRect(b, r, r, fillPaint)
         }
-        // A hairline rim separates the bar from a dark or a light background.
+        // A hairline rim separates the bar from the background.
         val ink = if (ColorUtils.calculateLuminance(tint) > 0.55) Color.BLACK else Color.WHITE
         fillPaint.style = Paint.Style.STROKE
         fillPaint.strokeWidth = dp(1f)
         fillPaint.color = withAlpha(ink, (alpha * 0.24f).toInt())
         canvas.drawRoundRect(b, r, r, fillPaint)
         fillPaint.style = Paint.Style.FILL
+        // A faint brighter line along the top edge: the bar is the island's handle — pull up.
+        fillPaint.color = withAlpha(Color.WHITE, (alpha * 0.18f).toInt())
+        canvas.drawLine(b.left + r, b.top, b.right - r, b.top, fillPaint)
         drawGestureBarArt(canvas, a, alpha)
         if (a.mode == IslandMode.ORDER) {
             val label = orderShort(a)
@@ -4766,10 +4770,10 @@ internal object IslandGestureBar {
         else -> Swipe.NONE
     }
 
-    const val BAR_WIDTH_MIN_DP = 116f
-    const val BAR_WIDTH_MAX_DP = 140f
-    /** Height of the live bar: thick enough to carry the album art and the progress inside it. */
-    const val BAR_HEIGHT_DP = 24f
+    const val BAR_WIDTH_MIN_DP = 130f
+    const val BAR_WIDTH_MAX_DP = 156f
+    /** Height of the live bar: tall enough to read at a glance and tap comfortably. */
+    const val BAR_HEIGHT_DP = 30f
     const val BOTTOM_GAP_DP = 5f
     /**
      * The bar's tap target: a comfortable thumb height, small so it blocks little. It grows upward

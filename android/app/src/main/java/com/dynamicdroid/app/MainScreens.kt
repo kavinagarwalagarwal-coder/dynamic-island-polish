@@ -54,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
@@ -260,11 +261,6 @@ private fun MainActivity.HomePage(flow: Flow) {
                 focusedContainerColor = Fluid.surface, unfocusedContainerColor = Fluid.surface),
         )
         Note(stringResource(R.string.timer_presets))
-        ChipRow {
-            listOf(5, 10, 15, 25).forEach { mins ->
-                LiquidChip(stringResource(R.string.timer_preset_minutes, mins)) { startTimerPreset(mins) }
-            }
-        }
         Label(stringResource(R.string.home_real_timer))
         ScrollChips {
             listOf(5, 10, 15, 25).forEach { mins -> PillChip(stringResource(R.string.timer_preset_minutes, mins)) { startTimerPreset(mins) } }
@@ -307,17 +303,19 @@ private fun MainActivity.IslandsPage(flow: Flow) {
     )
 
     // One row model for the quick switches and the deep ones, so search can look at them all.
-    data class Toggle(val title: Int, val checked: Boolean, val note: Int? = null, val apply: (Boolean) -> Unit)
+    // One row model for every toggle, so search and the cards can't drift apart.
+    data class Toggle(val title: Int, val key: String, val checked: Boolean, val note: Int? = null, val apply: (Boolean) -> Unit)
     fun toggle(title: Int, key: String, checked: Boolean, note: Int? = null) =
-        Toggle(title, checked, note) { setFeature(key, it) }
+        Toggle(title, key, checked, note) { setFeature(key, it) }
+    fun toggleCustom(title: Int, key: String, checked: Boolean, note: Int? = null, apply: (Boolean) -> Unit) =
+        Toggle(title, key, checked, note, apply)
     val rows = listOf(
-        Toggle(R.string.settings_island_on, settings.overlayOn, R.string.settings_island_on_note) { setIslandOn(it) },
+        toggleCustom(R.string.settings_island_on, "island_on", settings.overlayOn, R.string.settings_island_on_note) { setIslandOn(it) },
         toggle(R.string.feature_cricket_pill, "cricket_pill", f.cricketPill, R.string.feature_cricket_pill_note),
-        Toggle(R.string.settings_cooldown, cooldown, R.string.settings_cooldown_note) {
+        toggleCustom(R.string.settings_cooldown, "cooldown", cooldown, R.string.settings_cooldown_note) {
             IslandCustomization.setCooldownEnabled(this@IslandsPage, it); refreshCustomization()
         },
-        Toggle(R.string.settings_quiet, quiet) { saveQuiet(it) },
-        // Deep options: real, but folded away under Advanced.
+        toggleCustom(R.string.settings_quiet, "quiet", quiet, null) { saveQuiet(it) },
         toggle(R.string.feature_show_music, "show_music", f.music),
         toggle(R.string.feature_show_calls, "show_calls", f.calls),
         toggle(R.string.feature_show_timers, "show_timers", f.timers),
@@ -339,9 +337,12 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         toggle(R.string.haptic_swipe, "haptic_swipe", f.hapticSwipe),
         toggle(R.string.haptic_dnd, "haptic_dnd_quiet", f.quietHapticsInDnd),
     )
-    val quickCount = 4
     val blockLabel = if (blocked.isEmpty()) stringResource(R.string.settings_block_list_none)
     else stringResource(R.string.settings_block_list_count, blocked.size)
+
+@Composable
+    fun renderRow(t: Toggle) = SettingSwitch(getString(t.title), t.checked, t.note?.let(::getString)) { on -> t.apply(on) }
+    fun rowsIn(vararg keys: String) = rows.filter { it.key in keys }
 
     if (q.isNotEmpty()) {
         val found = rows.filter { getString(it.title).contains(q, ignoreCase = true) }
@@ -349,19 +350,31 @@ private fun MainActivity.IslandsPage(flow: Flow) {
             getString(R.string.settings_block_list) to blockLabel,
             getString(R.string.fit_test) to getString(R.string.fit_test),
         ).filter { it.first.contains(q, ignoreCase = true) }
-        SettingsCard(stringResource(R.string.settings_search), q, flow.next(), startOpen = true) {
-            if (found.isEmpty() && actions.isEmpty()) Note(stringResource(R.string.settings_search_empty, q))
-            found.forEach { row ->
-                SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
+        Column(flow.next()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.settings_search_results, found.size + actions.size),
+                    Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = { query = "" }) { Text(stringResource(R.string.settings_clear_search)) }
             }
-            if (actions.any { it.first == getString(R.string.settings_block_list) }) {
-                ActionButton(blockLabel) { chooseBlockedApps() }
-            }
-            if (actions.any { it.first == getString(R.string.fit_test) }) {
-                ActionButton(stringResource(R.string.fit_test)) { testFit() }
+            if (found.isEmpty() && actions.isEmpty()) {
+                Note(stringResource(R.string.settings_search_empty, q))
+            } else {
+                found.forEach { renderRow(it) }
+                if (actions.any { it.first == getString(R.string.settings_block_list) }) {
+                    ActionButton(blockLabel) { chooseBlockedApps() }
+                }
+                if (actions.any { it.first == getString(R.string.fit_test) }) {
+                    ActionButton(stringResource(R.string.fit_test)) { testFit() }
+                }
             }
         }
         return
+    }
+
+    // Essentials: the master switch, the cricket pill and the cooldown, up front.
+    SettingsCard(stringResource(R.string.settings_essentials), null, flow.next(), startOpen = true) {
+        rowsIn("island_on", "cricket_pill", "cooldown").forEach { renderRow(it) }
     }
 
     // Styles: the live preview sits here, followed by the style picker.
@@ -413,60 +426,30 @@ private fun MainActivity.IslandsPage(flow: Flow) {
         }
     }
 
-    // Quiet pills: the island filters out ringer, silent, Wi-Fi, connected-device and other noisy
-    // system chatter so it never pill-pop on them.
-    SettingsCard(stringResource(R.string.settings_quiet_pills), stringResource(R.string.settings_quiet_pills_note), flow.next()) {
-        SettingSwitch(getString(R.string.settings_quiet), quiet, null) { on -> saveQuiet(on) }
+    // Quiet hours: from the start time to the end time the island shows calls and nothing else.
+    SettingsCard(stringResource(R.string.settings_quiet_hours),
+        stringResource(R.string.settings_quiet_note,
+            minuteLabel(IslandCustomization.quietStart(this@IslandsPage)),
+            minuteLabel(IslandCustomization.quietEnd(this@IslandsPage))),
+        flow.next(), startOpen = true) {
+        renderRow(rowsIn("quiet").first())
         if (quiet) {
             ChipRow {
                 Chip(stringResource(R.string.rules_quiet_from, minuteLabel(IslandCustomization.quietStart(this@IslandsPage)))) { chooseTime(true) }
                 Chip(stringResource(R.string.rules_quiet_until, minuteLabel(IslandCustomization.quietEnd(this@IslandsPage)))) { chooseTime(false) }
             }
-            Note(stringResource(R.string.settings_quiet_note,
-                minuteLabel(IslandCustomization.quietStart(this@IslandsPage)),
-                minuteLabel(IslandCustomization.quietEnd(this@IslandsPage))), size = 13)
-        }
-        SettingSwitch(getString(R.string.feature_ringer), f.ringer, stringResource(R.string.feature_ringer_note)) { on ->
-            IslandFeatures.setBoolean(this@IslandsPage, "ringer", on); applyFeaturesUpdate()
         }
     }
 
-    // Behaviour: cooldown, block list, lock screen, haptics, etc.
-    SettingsCard(stringResource(R.string.settings_behaviour), stringResource(R.string.settings_behaviour_note), flow.next()) {
-        SettingSwitch(getString(R.string.settings_island_on), settings.overlayOn, stringResource(R.string.settings_island_on_note)) { on -> setIslandOn(on) }
-        SettingSwitch(getString(R.string.settings_cooldown), cooldown, stringResource(R.string.settings_cooldown_note)) { on ->
-            IslandCustomization.setCooldownEnabled(this@IslandsPage, on); refreshCustomization()
-        }
-        SettingSwitch(getString(R.string.feature_hide_media), f.hideForMedia, stringResource(R.string.feature_hide_media_note)) { on -> setFeature("hide_for_media", on) }
-        SettingSwitch(getString(R.string.feature_landscape), f.landscapeSeeThrough, stringResource(R.string.feature_landscape_note)) { on -> setFeature("landscape_see_through", on) }
-        SettingSwitch(getString(R.string.feature_lock), f.lockScreen, stringResource(R.string.feature_lock_note)) { on -> setFeature("lock_screen", on) }
-        SettingSwitch(getString(R.string.feature_burn_in), f.burnInCare, stringResource(R.string.feature_burn_in_note)) { on -> setFeature("burn_in", on) }
-        SettingSwitch(getString(R.string.haptic_tap), f.hapticTap, null) { on -> setFeature("haptic_tap", on) }
-        SettingSwitch(getString(R.string.haptic_hold), f.hapticHold, null) { on -> setFeature("haptic_hold", on) }
-        SettingSwitch(getString(R.string.haptic_swipe), f.hapticSwipe, null) { on -> setFeature("haptic_swipe", on) }
-        SettingSwitch(getString(R.string.haptic_dnd), f.quietHapticsInDnd, null) { on -> setFeature("haptic_dnd_quiet", on) }
+    // Behaviour: how the island acts, what it hides, and haptics. (Cooldown lives in Essentials.)
+    SettingsCard(stringResource(R.string.settings_behaviour), stringResource(R.string.settings_behaviour_note), flow.next(), startOpen = true) {
+        rowsIn("hide_for_media", "landscape_see_through", "lock_screen", "burn_in", "haptic_tap", "haptic_hold", "haptic_swipe", "haptic_dnd_quiet").forEach { renderRow(it) }
         ActionButton(blockLabel) { chooseBlockedApps() }
     }
 
+    // Advanced: the remaining device and content options that don't change everyday behaviour.
     SettingsCard(stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_note), flow.next()) {
-        rows.drop(quickCount).filter { row ->
-            val key = when (row.title) {
-                R.string.feature_show_music -> "show_music"
-                R.string.feature_show_calls -> "show_calls"
-                R.string.feature_show_timers -> "show_timers"
-                R.string.feature_downloads -> "downloads"
-                R.string.feature_alarms -> "alarms"
-                R.string.feature_show_navigation -> "show_navigation"
-                R.string.feature_live -> "show_live"
-                R.string.feature_recording -> "show_recording"
-                R.string.feature_ringer -> "ringer"
-                R.string.feature_home_card -> "home_card"
-                else -> ""
-            }
-            key.isEmpty()
-        }.forEach { row ->
-            SettingSwitch(getString(row.title), row.checked, row.note?.let(::getString)) { on -> row.apply(on) }
-        }
+        rowsIn("ringer", "show_torch", "show_sleep", "home_card").forEach { renderRow(it) }
     }
 
     // Errors the island recorded (it carries on after them); one tap copies the report.
@@ -591,19 +574,18 @@ private fun MainActivity.LookPage(flow: Flow) {
     // Opt-in only, battery-aware, and requires Android 14+ (Upside Down Cake).
     SettingsCard(stringResource(R.string.live_glass_heading), stringResource(R.string.live_glass_note), flow.next()) {
         val liveActive = LiveScreenFrames.isActive
-        SettingSwitch(stringResource(R.string.live_glass_start), liveActive,
-            note = stringResource(R.string.live_glass_active),
-            enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { on ->
-            if (on) {
-                requestLiveScreenGlass()
-            } else {
-                LiveScreenCaptureService.stop(this@LookPage)
-            }
-        }
-        if (!liveActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val sdk14 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        // One affordance per state: a big start button when off, a stop switch when on, and a
+        // disabled explanation on older phones — never two ways to start at once.
+        if (liveActive) {
+            SettingSwitch(stringResource(R.string.live_glass_stop_button), true,
+                note = stringResource(R.string.live_glass_active)) { LiveScreenCaptureService.stop(this@LookPage) }
+        } else if (sdk14) {
             ActionButton(stringResource(R.string.live_glass_start)) { requestLiveScreenGlass() }
+        } else {
+            SettingSwitch(stringResource(R.string.live_glass_start), false,
+                note = stringResource(R.string.live_glass_requires_android_14), enabled = false) {}
         }
-        Note(stringResource(R.string.live_glass_requires_android_14), size = 13)
     }
     SettingsCard(stringResource(R.string.dot_section), stringResource(R.string.dot_note), flow.next()) { DotMusicSection() }
 }
@@ -613,28 +595,12 @@ private fun MainActivity.LookPage(flow: Flow) {
 @Composable
 private fun MainActivity.MorePage(flow: Flow) {
     tick // re-read when permissions or the service change
-    val f = features
-    @Composable fun toggle(title: Int, key: String, checked: Boolean, note: Int? = null) =
-        SettingSwitch(stringResource(title), checked, note?.let { stringResource(it) }) { setFeature(key, it) }
     val state = remember(tick) { setupState() }
     val sdk = Build.VERSION.SDK_INT
+    Note(stringResource(R.string.more_pointer), size = 14)
     SettingsCard(stringResource(R.string.more_setup),
         stringResource(R.string.guide_progress, SetupPlan.doneCount(state, sdk), SetupPlan.steps(sdk).size), flow.next(),
         startOpen = !SetupPlan.ready(state, sdk)) { SetupGuideCard() }
-    SettingsCard(stringResource(R.string.more_behaviour), stringResource(R.string.feature_hide_media_note), flow.next()) {
-        toggle(R.string.feature_hide_media, "hide_for_media", f.hideForMedia)
-        toggle(R.string.feature_landscape, "landscape_see_through", f.landscapeSeeThrough, R.string.feature_landscape_note)
-        toggle(R.string.feature_lock, "lock_screen", f.lockScreen, R.string.feature_lock_note)
-        toggle(R.string.feature_burn_in, "burn_in", f.burnInCare, R.string.feature_burn_in_note)
-        Note(stringResource(R.string.feature_tuck_note), size = 13)
-    }
-    SettingsCard(stringResource(R.string.more_touch), null, flow.next()) {
-        toggle(R.string.haptic_tap, "haptic_tap", f.hapticTap)
-        toggle(R.string.haptic_hold, "haptic_hold", f.hapticHold)
-        toggle(R.string.haptic_swipe, "haptic_swipe", f.hapticSwipe)
-        toggle(R.string.haptic_up, "haptic_up", f.hapticUp)
-        toggle(R.string.haptic_dnd, "haptic_dnd_quiet", f.quietHapticsInDnd)
-    }
     SettingsCard(stringResource(R.string.more_permissions), stringResource(R.string.setup_fallback), flow.next()) {
         ActionButton(setupLabel("overlay")) { requestOverlay() }
         ActionButton(setupLabel("notifications")) { startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
