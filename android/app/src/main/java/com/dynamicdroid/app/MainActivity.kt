@@ -241,6 +241,16 @@ class MainActivity : AppCompatActivity() {
 
     internal fun showOnboarding() {
         if (onboarding != null) return
+        // First run: match the island's theme to the phone itself so it starts out native to
+        // the device (Samsung -> One UI, OnePlus -> OxygenOS, Nothing -> Nothing). A manual
+        // replay of the tour leaves the user's own choice alone.
+        if (!onboardingSeen()) {
+            val deviceLook = autoLookForDevice()
+            if (IslandFeatures.read(this).look != deviceLook) {
+                IslandFeatures.setLook(this, deviceLook)
+                applyFeaturesUpdate()
+            }
+        }
         val root: FrameLayout = findViewById(android.R.id.content) ?: return
         val connected = androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
         val tour = OnboardingOverlay(this, features, connected) { openSetup ->
@@ -255,6 +265,17 @@ class MainActivity : AppCompatActivity() {
         root.addView(tour, FrameLayout.LayoutParams(-1, -1))
         tour.requestApplyInsets()
         tour.enter()
+    }
+
+    /** The OS theme that best matches the phone model; unknown devices default to Apple. */
+    private fun autoLookForDevice(): IslandLook {
+        val mfg = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).lowercase()
+        return when {
+            mfg.contains("samsung") || mfg.contains("sm-") || mfg.contains("gt-") -> IslandLook.ONE_UI
+            mfg.contains("oneplus") || mfg.contains("one plus") -> IslandLook.OXYGEN
+            mfg.contains("nothing") -> IslandLook.NOTHING
+            else -> IslandLook.APPLE
+        }
     }
 
     override fun onResume() {
